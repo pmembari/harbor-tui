@@ -308,6 +308,7 @@ class AwsBrowser(App):
         self.selected = None
         self.details_data = {}
         self.generation = 0
+        self.capabilities = {}
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -321,8 +322,8 @@ class AwsBrowser(App):
                 yield Button("Open bucket", id="open-bucket")
             with Horizontal(classes="row"):
                 yield Button("Buckets (b)", id="buckets", variant="primary")
-                yield Button("AWS identity (i)", id="identity")
-                yield Button("EC2 instances (e)", id="instances")
+                yield Button("AWS identity (i)", id="identity", disabled=bool(self.cloud.endpoint))
+                yield Button("EC2 instances (e)", id="instances", disabled=bool(self.cloud.endpoint))
                 yield Button("Refresh (r)", id="refresh")
             with Horizontal(classes="row"):
                 yield Button("Back (Esc)", id="back")
@@ -453,19 +454,25 @@ class AwsBrowser(App):
     async def _load(self, operation, append=False):
         self.generation += 1
         generation = self.generation
+        operation_name = {"buckets": "ListBuckets", "objects": "ListObjectsV2", "identity": "GetCallerIdentity", "instances": "DescribeInstances"}[self.mode]
+        scope = self.bucket + "/" + self.prefix if self.mode == "objects" else ""
+        capability = operation_name + (":" + scope if scope else "")
         self._status(self._connection_label() + " | Loading...")
         try:
             result = await asyncio.to_thread(operation)
         except Exception as exc:
             if generation != self.generation:
                 return
-            self._status("Bucket discovery failed; session not verified by this request. Try Open bucket or Reconnect." if self.mode == "buckets" else "AWS request failed; check credentials, region and permissions")
-            self._details({"error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
+            denied = getattr(exc, "denied", False)
+            self.capabilities[capability] = "denied" if denied else "unknown"
+            self._status("Bucket discovery denied. Enter a known bucket and click Open bucket." if denied and self.mode == "buckets" else "Operation denied for this resource." if denied else "Operation failed; permission not established.")
+            self._details({"operation": operation_name, "scope": scope, "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""), "http_status": getattr(exc, "http_status", None), "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
                            "AWS request failed (" + type(exc).__name__ + ")"})
             self.render_rows()
             return
         if generation != self.generation:
             return
+        self.capabilities[capability] = "allowed"
         if self.mode == "objects":
             folders = [{"kind": "folder", "key": p} for p in result["folders"]]
             objects = [{"kind": "object", **obj} for obj in result["objects"]]
@@ -542,7 +549,7 @@ class AwsBrowser(App):
             "region": self.cloud.region or self.cloud.session.region_name,
             "endpoint": self.cloud.endpoint, "view": self.mode,
             "bucket": self.bucket, "prefix": self.prefix,
-            "rows": self.visible_rows, "details": self.details_data
+            "rows": self.visible_rows, "details": self.details_data, "observed_capabilities": self.capabilities
         }), indent=2, ensure_ascii=False, default=str)
 
     def _copy(self, text):

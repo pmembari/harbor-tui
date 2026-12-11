@@ -15,6 +15,14 @@ from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError, 
 class CloudError(RuntimeError):
     """Sanitized AWS error safe to display in the TUI."""
 
+    def __init__(self, message, *, code="", operation="", http_status=None):
+        super().__init__(message)
+        self.code, self.operation, self.http_status = code, operation, http_status
+
+    @property
+    def denied(self):
+        return self.code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Forbidden", "403")
+
 
 def check_endpoint(endpoint: str | None) -> str | None:
     if not endpoint:
@@ -59,7 +67,7 @@ def safe_error(exc: Exception) -> CloudError:
     if isinstance(exc, ClientError):
         code = str(exc.response.get("Error", {}).get("Code", "Unknown"))
         allowed = "".join(c for c in code if c.isalnum() or c in "_-")[:60]
-        return CloudError("AWS request rejected (" + (allowed or "Unknown") + "). Check identity, region and permissions.")
+        return CloudError("AWS request rejected (" + (allowed or "Unknown") + "). Check identity, region and permissions.", code=allowed, operation=exc.operation_name, http_status=exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode"))
     if isinstance(exc, BotoCoreError):
         return CloudError("AWS service unavailable or authentication failed. Verify profile, SSO session and network.")
     return CloudError("AWS operation failed (" + type(exc).__name__ + ").")
@@ -79,6 +87,8 @@ class Cloud:
             raise safe_error(exc) from None
 
     def client(self, service: str):
+        if self.endpoint and service != "s3":
+            raise CloudError("AWS-only service unavailable for a custom S3 endpoint.", code="UnsupportedProvider")
         kw = {}
         if service == "s3" and self.endpoint:
             kw["endpoint_url"] = self.endpoint
