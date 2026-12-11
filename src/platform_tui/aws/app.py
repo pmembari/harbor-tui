@@ -1118,6 +1118,15 @@ class AwsBrowser(App):
             if not target:
                 target = str(Path.home() / (Path(ctx["key"]).stem + "_aoi.tif"))
                 self.query_one("#aoi-output", Input).value = target
+            path = Path(target).expanduser()
+            if path.exists() and path.suffix.lower() in (".tif", ".tiff"):
+                index = 1
+                candidate = path
+                while candidate.exists():
+                    candidate = path.with_name(f"{path.stem}_{index}{path.suffix}")
+                    index += 1
+                target = str(candidate)
+                self.query_one("#aoi-output", Input).value = target
             self.log_event("AOIExport", "started", bands="all", destination=target)
             try:
                 result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
