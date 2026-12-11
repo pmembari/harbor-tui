@@ -266,6 +266,14 @@ def run(args, registry, credentials=None):
             return {"dry_run": True, "plan": plan}
         if not args.yes:
             raise ValueError("This writes to the registry; inspect --dry-run, then supply --yes")
+        from .permissions import check
+        auth = credentials if credentials is not None else resolve_auth(registry, args.username)
+        permission_api = HarborAPI(registry, *auth)
+        try:
+            check(permission_api, group + " " + action, args.name if group == "project" and action == "delete" else project)
+        finally:
+            permission_api.close()
+        credentials = auth
         if group == "artifact" and action == "push":
             executable = require_client("oras")
             return execute_client([executable, "push", destination, str(filename) + ":" + args.media_type, "--artifact-type", args.artifact_type])
