@@ -3,7 +3,7 @@ import getpass
 import json
 import os
 import shlex
-import shutil
+import asyncio
 import subprocess
 from urllib.parse import urlsplit
 
@@ -13,6 +13,7 @@ from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button
 from .client import Harbor, artifact_kind
+from .pull import probe_clients, resolve_pull
 
 class PullDialog(ModalScreen):
     def __init__(self, command):
@@ -30,7 +31,7 @@ class PullDialog(ModalScreen):
 
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("q", "quit", "Quit")]
     CSS = "DataTable { height: 2fr; } #details { height: 1fr; border: solid $primary; }"
     def __init__(self, harbor, engine):
         super().__init__()
@@ -126,26 +127,21 @@ class Browser(App):
     async def action_refresh(self):
         await self.load()
 
-    def action_pull(self):
+    async def action_clients(self):
+        clients = await asyncio.to_thread(probe_clients)
+        self.query_one("#metadata", Static).update("Local clients (registry authentication not checked):\n" + "\n".join(f"{name}: {status} {path or ''}" for name, (status, path) in clients.items()))
+
+    async def action_pull(self):
         if self.level != 2 or not self.selected:
             return
         item = self.selected
         host = urlsplit(self.harbor.url).netloc
         ref = host + "/" + self.repo
-        digest = item["digest"]
-        kind = artifact_kind(item)
-        if kind == "Helm":
-            tags = item.get("tags") or []
-            if not tags:
-                self.notify("Helm pull requires a version tag", severity="error")
-                return
-            command = ["helm", "pull", "oci://" + ref, "--version", tags[0]["name"]]
-        elif kind == "Image":
-            command = [self.engine, "pull", ref + "@" + digest]
-        else:
-            command = ["oras", "pull", ref + "@" + digest, "--output", "./harbor-downloads/" + digest.replace(":", "-")]
-        if not shutil.which(command[0]):
-            self.notify("Missing client: " + command[0], severity="error")
+        clients = await asyncio.to_thread(probe_clients)
+        try:
+            command = resolve_pull(artifact_kind(item), ref, item, clients, self.engine)
+        except ValueError as exc:
+            self.notify(str(exc), severity="error")
             return
         self.push_screen(PullDialog(command), lambda yes: self.run_pull(command) if yes else None)
 
@@ -162,7 +158,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", required=True)
     parser.add_argument("--username", required=True)
-    parser.add_argument("--engine", choices=["docker", "podman"], default="docker")
+    parser.add_argument("--engine", choices=["auto", "docker", "podman"], default="auto")
     args = parser.parse_args()
     url = args.registry if "://" in args.registry else "https://" + args.registry
     if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
