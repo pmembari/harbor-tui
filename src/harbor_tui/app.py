@@ -18,6 +18,7 @@ from .client import Harbor, artifact_kind
 from .pull import probe_clients, resolve_pull
 from .auth import docker_credentials
 from .management import Management
+from .explorer import RegistryExplorer
 from .diagnostics import report_error, empty_projects, SESSION_HINT
 from rich.text import Text
 from rich.syntax import Syntax
@@ -203,7 +204,7 @@ class ReconnectDialog(ModalScreen):
 
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit")]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }
     Header { background: #171d25; color: #5eead4; }
@@ -257,6 +258,7 @@ class Browser(App):
             yield Static("○ Connecting", id="connection")
             with Horizontal(classes="dialog-actions"):
                 yield Button("⚙ Platform operations (m)", id="manage")
+                yield Button("◇ Registry tree (t)", id="tree")
                 yield Button("↻ Reconnect (a)", id="reconnect")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
@@ -356,6 +358,8 @@ class Browser(App):
     def on_button_pressed(self, event):
         if event.button.id == "manage":
             self.action_manage()
+        elif event.button.id == "tree":
+            self.action_tree()
         elif event.button.id == "reconnect":
             self.action_reauth()
 
@@ -384,6 +388,9 @@ class Browser(App):
         await old.client.aclose()
         self.notify("Registry session refreshed", severity="information")
         await self.load()
+
+    def action_tree(self):
+        self.push_screen(RegistryExplorer(self.harbor))
 
     def action_manage(self):
         if self.credentials is None:
