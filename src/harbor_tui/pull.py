@@ -19,7 +19,7 @@ def probe_clients():
             result[name] = ("unavailable", path)
     return result
 
-def resolve_pull(kind, ref, item, clients, preferred="auto", destination="harbor-downloads"):
+def resolve_pull(kind, ref, item, clients, preferred="auto", destination="harbor-downloads", version=None):
     digest = item.get("digest", "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("Missing or unsupported artifact digest")
@@ -32,7 +32,14 @@ def resolve_pull(kind, ref, item, clients, preferred="auto", destination="harbor
         raise ValueError("No operational Docker or Podman engine. ORAS is not an image runtime.")
     if kind == "Helm":
         name = "helm"
-        args = ["pull", "oci://" + ref + "@" + digest, "--destination", str(Path(destination).expanduser().resolve())]
+        tags = [t.get("name") for t in (item.get("tags") or []) if isinstance(t, dict) and t.get("name")]
+        if not version:
+            if len(tags) != 1:
+                raise ValueError("Select a Helm chart version explicitly (artifact has zero or multiple tags)")
+            version = tags[0]
+        if tags and version not in tags:
+            raise ValueError("The chosen Helm version is not a tag on this artifact")
+        args = ["pull", "oci://" + ref, "--version", version, "--destination", str(Path(destination).expanduser().resolve())]
     else:
         name = "oras"
         args = ["pull", ref + "@" + digest, "--output", str(Path(destination).expanduser().resolve() / digest.replace(":", "-"))]
