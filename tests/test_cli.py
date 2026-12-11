@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from harbor_tui import cli
+from platform_tui.harbor import cli
 
 
 def test_nested_repository_encoding():
@@ -90,7 +90,7 @@ def test_tag_list_uses_api(monkeypatch):
 
 
 def test_tui_mode_passes_arguments(monkeypatch):
-    from harbor_tui import app
+    from platform_tui.harbor import app
     received = []
     monkeypatch.setattr(app, "main", lambda argv=None: received.extend(argv) or 0)
     assert cli.main(["--registry", "registry.example.org", "--download-dir", "./downloads"]) == 0

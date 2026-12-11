@@ -3,7 +3,7 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
-from platform_tui.raster_render import COLORMAPS, display_range, render, rgb
+from platform_tui.aws.raster_render import COLORMAPS, display_range, render, rgb
 
 
 def test_geokit_colormaps_ported():

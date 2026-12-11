@@ -7,7 +7,7 @@ from rich.text import Text
 from textual.containers import Vertical
 from textual.widgets import Static
 
-from platform_tui.app import AwsBrowser
+from platform_tui.aws.app import AwsBrowser
 
 
 class FakeCloud:
@@ -51,7 +51,7 @@ def test_preview_is_embedded_and_zoom_requests_a_new_window():
             calls.append(kwargs.copy())
             return sample_result(**kwargs)
 
-        with patch("platform_tui.app.raster_preview", side_effect=remote):
+        with patch("platform_tui.aws.app.raster_preview", side_effect=remote):
             app = AwsBrowser(FakeCloud())
             async with app.run_test(size=(140, 50)) as pilot:
                 await pilot.pause()
@@ -80,7 +80,7 @@ def test_preview_is_embedded_and_zoom_requests_a_new_window():
 def test_viewport_bounds_when_rasterio_installed():
     import pytest
     pytest.importorskip("rasterio")
-    from platform_tui.preview import viewport_window
+    from platform_tui.aws.preview import viewport_window
 
     whole = viewport_window(18293, 19691, zoom=1, has_overviews=True)
     assert whole.width == 18293
@@ -101,7 +101,7 @@ def test_remote_rasterio_preview_uses_only_s3_byte_ranges():
     rasterio = pytest.importorskip("rasterio")
     from rasterio.io import MemoryFile
     from rasterio.enums import Resampling
-    from platform_tui.preview import raster_preview
+    from platform_tui.aws.preview import raster_preview
 
     values = np.linspace(0, 1, 512 * 512, dtype="float32").reshape((512, 512))
     with MemoryFile() as mem:

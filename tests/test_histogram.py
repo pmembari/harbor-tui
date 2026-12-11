@@ -1,6 +1,6 @@
 import pytest
 
-from platform_tui.preview import sampled_histogram, histogram_text
+from platform_tui.aws.preview import sampled_histogram, histogram_text
 
 
 def test_histogram_counts_and_mask():
