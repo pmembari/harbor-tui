@@ -103,16 +103,12 @@ class RangeReader(io.RawIOBase):
         return len(data)
 
 def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews=True):
-    """Bounded geographic viewport; without overviews start from a 2048px region.
-
-    The center is normalized to the whole raster. A zoom of 1 fits the entire
-    raster when overviews are available, or a central bounded region otherwise.
-    """
+    """Geographic viewport: zoom 1 always fits the entire raster."""
     from rasterio.windows import Window
 
     zoom = max(1.0, min(64.0, float(zoom)))
-    base_w = width if has_overviews else min(width, 2048)
-    base_h = height if has_overviews else min(height, 2048)
+    base_w = width
+    base_h = height
     view_w = max(1, min(width, int(round(base_w / zoom))))
     view_h = max(1, min(height, int(round(base_h / zoom))))
     cx = max(0., min(1., float(center[0]))) * width
@@ -197,9 +193,7 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
                     "zoom": zoom,
                     "center": center,
                 }
-                scope = "full extent / overview" if overviews and zoom == 1 else "remote window"
-                if not overviews and zoom == 1:
-                    scope = "central window (no overviews)"
+                scope = ("full extent / overview" if overviews else "full extent / downsampled") if zoom == 1 else "remote window"
                 note = (f"Band {band}/{src.count} | {scope} | {src.width:,} × {src.height:,}"
                         f" | {str(src.crs or 'unknown')}")
         return {
