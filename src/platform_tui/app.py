@@ -173,7 +173,7 @@ class AwsLogin(SafeDiagnostics, App):
             yield Input(value=self.region, id="region")
             yield Static("S3 endpoint (optional)")
             yield Input(value=self.endpoint, id="endpoint")
-            yield Static("Bucket (optional; for bucket-scoped credentials)")
+            yield Static("Remembered bucket (optional; used in explorer only)")
             yield Input(value=self.initial_bucket, id="bucket", placeholder="results-coplac")
             yield Static("Access key ID (optional)")
             yield Input(id="access-key", password=True)
@@ -259,7 +259,7 @@ class AwsLogin(SafeDiagnostics, App):
                 if result.returncode:
                     status.update("SSO login did not complete. Retry or choose another profile.")
                     return
-            status.update("Verifying connection...")
+            status.update("Preparing session...")
             if access:
                 import boto3
                 session = boto3.Session(aws_access_key_id=access, aws_secret_access_key=secret,
@@ -268,12 +268,8 @@ class AwsLogin(SafeDiagnostics, App):
             else:
                 cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
             bucket = self.query_one("#bucket", Input).value.strip()
-            if bucket:
-                await asyncio.to_thread(cloud.objects, bucket)
-                cloud.initial_bucket = bucket
-            elif endpoint:
-                await asyncio.to_thread(cloud.buckets)
-            else:
+            cloud.initial_bucket = bucket
+            if not endpoint:
                 await asyncio.to_thread(cloud.identity)
             try:
                 history.remember({"profile": profile, "region": region, "endpoint": endpoint, "bucket": bucket})
@@ -321,6 +317,9 @@ class AwsBrowser(App):
             yield Static("Buckets", id="path", markup=False)
             yield Input(placeholder="Filter displayed rows", id="filter")
             with Horizontal(classes="row"):
+                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Known bucket name (optional)", id="open-bucket-name")
+                yield Button("Open bucket", id="open-bucket")
+            with Horizontal(classes="row"):
                 yield Button("Buckets (b)", id="buckets", variant="primary")
                 yield Button("AWS identity (i)", id="identity")
                 yield Button("EC2 instances (e)", id="instances")
@@ -348,11 +347,7 @@ class AwsBrowser(App):
                 + (" | S3 endpoint: " + self.cloud.endpoint if self.cloud.endpoint else ""))
 
     async def on_mount(self):
-        if getattr(self.cloud, "initial_bucket", ""):
-            self.bucket = self.cloud.initial_bucket
-            await self.show_objects()
-        else:
-            await self.show_buckets()
+        await self.show_buckets()
 
     def _status(self, message):
         self.query_one("#status", Static).update(message)
@@ -464,7 +459,7 @@ class AwsBrowser(App):
         except Exception as exc:
             if generation != self.generation:
                 return
-            self._status("AWS request failed; check credentials, region and permissions")
+            self._status("Bucket discovery failed; session not verified by this request. Try Open bucket or Reconnect." if self.mode == "buckets" else "AWS request failed; check credentials, region and permissions")
             self._details({"error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
                            "AWS request failed (" + type(exc).__name__ + ")"})
             self.render_rows()
@@ -577,7 +572,14 @@ class AwsBrowser(App):
 
     async def on_button_pressed(self, event):
         control = event.button.id
-        if control == "reconnect":
+        if control == "open-bucket":
+            name = self.query_one("#open-bucket-name", Input).value.strip()
+            if not name or "/" in name or any(c.isspace() for c in name):
+                self.notify("Enter a bucket name, not a URI.", severity="warning")
+                return
+            self.bucket, self.prefix = name, ""
+            await self.show_objects()
+        elif control == "reconnect":
             self.exit("reconnect")
         elif control == "menu":
             self.exit()
