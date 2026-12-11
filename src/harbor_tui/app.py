@@ -166,13 +166,18 @@ class PullDialog(ModalScreen):
             self.dismiss(value)
 
 class ReconnectDialog(ModalScreen):
-    def __init__(self, username):
+    def __init__(self, username, registry=None):
         super().__init__()
         self.username = username
+        self.registry = registry
 
     def compose(self):
         with VerticalScroll(id="pull-panel"):
-            yield Static("↻ Refresh registry access", classes="panel-title")
+            yield Static("＋ Registry connection" if self.registry is not None else "↻ Refresh registry access", classes="panel-title")
+            if self.registry is not None:
+                yield Static("Registry URL (HTTPS)")
+                yield Input(value=self.registry, id="registry-url")
+            yield Static("Username")
             yield Static(SESSION_HINT, classes="muted")
             yield Static("Leave the secret blank to use saved Docker credentials. Enter a secret only to override.")
             yield Input(value=self.username, id="reconnect-user")
@@ -186,18 +191,30 @@ class ReconnectDialog(ModalScreen):
         if event.button.id == "cancel":
             self.dismiss(None)
             return
+        url = self.app.harbor.url
+        if self.registry is not None:
+            raw = self.query_one("#registry-url", Input).value.strip()
+            try:
+                parsed = urlsplit(raw if "://" in raw else "https://" + raw)
+                if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.path not in ("", "/") or parsed.query or parsed.fragment or any(c.isspace() for c in raw):
+                    raise ValueError()
+                _ = parsed.port
+                url = "https://" + parsed.netloc
+            except ValueError:
+                self.notify("Enter a valid HTTPS registry origin", severity="error")
+                return
         user = self.query_one("#reconnect-user", Input).value.strip()
         secret = self.query_one("#reconnect-secret", Input).value
         if event.button.id == "saved" or not secret:
-            saved = await asyncio.to_thread(docker_credentials, urlsplit(self.app.harbor.url).netloc)
+            saved = await asyncio.to_thread(docker_credentials, urlsplit(url).netloc)
             if not saved or (user and saved[0] != user):
                 self.notify("No matching Docker credentials. Run docker login or enter a CLI secret.", severity="error")
                 return
             self.query_one("#reconnect-secret", Input).value = ""
-            self.dismiss(saved)
+            self.dismiss((url, saved) if self.registry is not None else saved)
         elif user and secret:
             self.query_one("#reconnect-secret", Input).value = ""
-            self.dismiss((user, secret))
+            self.dismiss((url, (user, secret)) if self.registry is not None else (user, secret))
         else:
             self.notify("Username and secret required", severity="error")
 
@@ -260,6 +277,7 @@ class Browser(App):
                 yield Button("⚙ Platform operations (m)", id="manage")
                 yield Button("◇ Registry tree (t)", id="tree")
                 yield Button("↻ Reconnect (a)", id="reconnect")
+                yield Button("＋ Connection", id="new-connection")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
             yield Static("◇ Artifact details", classes="panel-title")
@@ -284,7 +302,7 @@ class Browser(App):
                 rows = await self.harbor.artifacts(self.project, self.repo)
             if generation != self.generation:
                 return
-            self.query_one("#connection", Static).update(Text("● Connected", style="green"))
+            self.query_one("#connection", Static).update(Text("● Connected | " + self.harbor.url + " | " + (self.credentials[0] if self.credentials else "unknown user"), style="green"))
             self.rows = rows
             self.render_rows()
             if self.level == 0 and not rows:
@@ -360,6 +378,8 @@ class Browser(App):
             self.action_manage()
         elif event.button.id == "tree":
             self.action_tree()
+        elif event.button.id == "new-connection":
+            self.action_new_connection()
         elif event.button.id == "reconnect":
             self.action_reauth()
 
@@ -371,11 +391,23 @@ class Browser(App):
                 self.run_worker(self.reconnect(credentials), group="reconnect", exclusive=True, exit_on_error=False)
         self.push_screen(ReconnectDialog(self.credentials[0]), confirmed)
 
-    async def reconnect(self, credentials):
-        candidate = Harbor(self.harbor.url, *credentials)
+    def action_new_connection(self):
+        def confirmed(choice):
+            if choice is not None:
+                url, credentials = choice
+                self.run_worker(self.reconnect(credentials, url), group="reconnect", exclusive=True, exit_on_error=False)
+        self.push_screen(ReconnectDialog("", self.harbor.url), confirmed)
+
+    async def reconnect(self, credentials, url=None):
+        candidate = Harbor(url or self.harbor.url, *credentials)
         try:
+            if url is not None:
+                response = await candidate.client.get("users/current")
+                response.raise_for_status()
+                if response.json().get("username") != credentials[0]:
+                    raise ValueError("Registry identity could not be verified")
             projects = await candidate.projects()
-            if not projects:
+            if not projects and url is None:
                 await candidate.client.aclose()
                 self.notify(empty_projects() + " Existing session retained.", severity="warning", timeout=15)
                 return
@@ -385,8 +417,16 @@ class Browser(App):
             return
         old = self.harbor
         self.harbor, self.credentials = candidate, credentials
+        self.generation += 1
+        if url is not None:
+            self.level = 0
+            self.project = self.repo = ""
+            self.rows = []
+            self.selected = None
+            self.query_one("#filter", Input).value = ""
+            self.render_rows()
         await old.client.aclose()
-        self.notify("Registry session refreshed", severity="information")
+        self.notify("Registry connection verified" if url is not None else "Registry session refreshed", severity="information")
         await self.load()
 
     def action_tree(self):
