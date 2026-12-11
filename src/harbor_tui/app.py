@@ -17,6 +17,7 @@ from textual.widgets import Button
 from .client import Harbor, artifact_kind
 from .pull import probe_clients, resolve_pull
 from .auth import docker_credentials
+from .management import Management
 
 log = logging.getLogger('harbor_tui')
 
@@ -159,7 +160,7 @@ class PullDialog(ModalScreen):
 
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("q", "quit", "Quit")]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }
     Header { background: #171d25; color: #5eead4; }
@@ -190,9 +191,10 @@ class Browser(App):
     Button { background: #24303c; color: #e5e7eb; border: round #475569; }
     Button.-primary { background: #5eead4; color: #10151c; border: round #5eead4; }
     """
-    def __init__(self, harbor, engine, destination):
+    def __init__(self, harbor, engine, destination, credentials=None):
         super().__init__()
         self.harbor = harbor
+        self.credentials = credentials
         self.engine = engine
         self.destination = destination
         self.level = 0
@@ -207,6 +209,7 @@ class Browser(App):
         with Vertical(id="toolbar"):
             yield Static("Projects", id="breadcrumb", markup=False)
             yield Input(placeholder="Search or filter current view", id="filter")
+            yield Button("Platform operations (m)", id="manage")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
             yield Static("Artifact details", classes="panel-title")
@@ -291,6 +294,25 @@ class Browser(App):
     async def action_refresh(self):
         await self.load()
 
+    def on_button_pressed(self, event):
+        if event.button.id == "manage":
+            self.action_manage()
+
+    def action_manage(self):
+        if self.credentials is None:
+            self.notify("Management requires an authenticated session", severity="error")
+            return
+        selected = self.selected or {}
+        defaults = {
+            "project": selected.get("name", "") if self.level == 0 else self.project,
+            "repository": selected.get("name", "") if self.level == 1 else self.repo,
+            "reference": selected.get("digest", "") if self.level == 2 else "",
+        }
+        def closed(changed):
+            if changed:
+                self.run_worker(self.load())
+        self.push_screen(Management(self.harbor.url, self.credentials, self.engine, self.destination, defaults), closed)
+
     async def action_clients(self):
         clients = await asyncio.to_thread(probe_clients)
         self.query_one("#metadata", Static).update("Local clients (registry authentication not checked):\n" + "\n".join(f"{name}: {status} {path or ''}" for name, (status, path) in clients.items()))
@@ -334,14 +356,14 @@ class Browser(App):
     async def on_unmount(self):
         await self.harbor.client.aclose()
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", required=True)
     parser.add_argument("--username")
     parser.add_argument("--download-dir", default=os.getenv("HARBOR_DOWNLOAD_DIR") or "harbor-downloads", help="Default local artifact download directory")
     parser.add_argument("--debug", action="store_true", help="Enable private diagnostic log")
     parser.add_argument("--engine", choices=["auto", "docker", "podman"], default="auto")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     url = args.registry if "://" in args.registry else "https://" + args.registry
     if urlsplit(url).scheme != "https" or not urlsplit(url).hostname or urlsplit(url).username or urlsplit(url).password:
         parser.error("An HTTPS registry is required")
@@ -370,4 +392,4 @@ def main():
         secret = getpass.getpass("Harbor CLI secret: ")
         source = "prompt"
     log.info("Authentication source: %s", source)
-    Browser(Harbor(url, username, secret), args.engine, args.download_dir).run()
+    Browser(Harbor(url, username, secret), args.engine, args.download_dir, (username, secret)).run()
