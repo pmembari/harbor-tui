@@ -1,0 +1,373 @@
+import argparse
+import getpass
+import logging
+from pathlib import Path
+import json
+import os
+import shlex
+import asyncio
+import subprocess
+from urllib.parse import urlsplit
+
+from textual.app import App, ComposeResult
+from textual.widgets import Header, Footer, DataTable, Input, Static
+from textual.containers import VerticalScroll, Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Button
+from .client import Harbor, artifact_kind
+from .pull import probe_clients, resolve_pull
+from .auth import docker_credentials
+
+log = logging.getLogger('harbor_tui')
+
+class DirectoryPicker(ModalScreen):
+    BINDINGS = [("escape", "cancel", "Cancel")]
+    def __init__(self, initial):
+        super().__init__()
+        self.current = Path(initial or ".").expanduser().absolute()
+        while not self.current.is_dir() and self.current != self.current.parent:
+            self.current = self.current.parent
+        self.entries = []
+
+    def compose(self):
+        with Vertical(id="directory-panel"):
+            yield Static("Select download directory", classes="panel-title")
+            yield Input(value=str(self.current), id="local-path")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Home", id="home")
+                yield Button("Up", id="up")
+                yield Button("Go", id="go")
+            yield DataTable(id="folders", cursor_type="row")
+            yield Input(placeholder="New folder name", id="new-folder")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Create folder", id="mkdir")
+                yield Button("Cancel", id="cancel")
+                yield Button("Use folder", id="choose", variant="primary")
+
+    def on_mount(self):
+        self.refresh_folders()
+
+    def refresh_folders(self):
+        try:
+            entries = sorted((p for p in self.current.iterdir() if p.is_dir()), key=lambda p: p.name.casefold())
+        except OSError:
+            self.notify("Cannot read directory", severity="error")
+            return
+        self.entries = entries
+        self.query_one("#local-path", Input).value = str(self.current)
+        table = self.query_one("#folders", DataTable)
+        table.clear(columns=True)
+        table.add_column("Directories")
+        for i, path in enumerate(entries):
+            table.add_row("▸ " + path.name, key=str(i))
+
+    def navigate(self, path):
+        try:
+            path = Path(path).expanduser().resolve()
+            if not path.is_dir():
+                raise ValueError()
+            previous = self.current
+            self.current = path
+            try:
+                list(path.iterdir())
+            except OSError:
+                self.current = previous
+                raise
+            self.refresh_folders()
+        except (OSError, ValueError, RuntimeError):
+            self.notify("Directory is unavailable", severity="error")
+
+    def on_data_table_row_selected(self, event):
+        self.navigate(self.entries[int(event.row_key.value)])
+
+    def on_input_submitted(self, event):
+        if event.input.id == "local-path":
+            self.navigate(event.value)
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+    def on_button_pressed(self, event):
+        action = event.button.id
+        if action == "cancel":
+            self.dismiss(None)
+        elif action == "home":
+            self.navigate(Path.home())
+        elif action == "up":
+            self.navigate(self.current.parent)
+        elif action == "go":
+            self.navigate(self.query_one("#local-path", Input).value)
+        elif action == "choose":
+            self.dismiss(str(self.current))
+        elif action == "mkdir":
+            name = self.query_one("#new-folder", Input).value.strip()
+            if not name or name in (".", "..") or Path(name).name != name:
+                self.notify("Enter a single folder name", severity="error")
+                return
+            try:
+                path = self.current / name
+                path.mkdir()
+                self.navigate(path)
+                self.query_one("#new-folder", Input).value = ""
+            except OSError:
+                self.notify("Could not create folder", severity="error")
+
+class PullDialog(ModalScreen):
+    def __init__(self, command, destination=None, artifact='', kind='OCI'):
+        super().__init__()
+        self.command = command
+        self.destination = destination
+        self.artifact = artifact
+        self.kind = kind
+
+    def compose(self):
+        with VerticalScroll(id="pull-panel"):
+            yield Static("↓  Pull artifact", classes="panel-title")
+            yield Static("Review the artifact and destination before downloading.", classes="muted")
+            for label, value in (("Artifact", self.artifact), ("Type", self.kind), ("Client", Path(self.command[0]).name.upper()), ("Protocol", "OCI / Registry V2")):
+                with Horizontal(classes="field"):
+                    yield Static(label, classes="field-label")
+                    yield Static(value, classes="field-value", markup=False)
+            if self.destination is not None:
+                yield Static("Download directory", classes="muted")
+                with Horizontal(id="destination-row"):
+                    yield Input(value=str(self.destination), id="destination")
+                    yield Button("Browse…", id="browse")
+                yield Static("Directories are created after confirmation.", classes="muted")
+            else:
+                yield Static("Destination: local container image store", classes="muted")
+            yield Static("The selected client must already be authenticated.", classes="muted")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Cancel", id="no")
+                yield Button("Pull artifact", id="yes", variant="primary")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "browse":
+            field = self.query_one("#destination", Input)
+            self.app.push_screen(DirectoryPicker(field.value), lambda path: setattr(field, "value", path) if path is not None else None)
+            return
+        if event.button.id != "yes":
+            self.dismiss(None)
+        elif self.destination is None:
+            self.dismiss(True)
+        else:
+            value = self.query_one("#destination", Input).value.strip()
+            if not value:
+                self.notify("Enter a download directory", severity="error")
+                return
+            self.dismiss(value)
+
+class Browser(App):
+    TITLE = "Harbor TUI"
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("q", "quit", "Quit")]
+    CSS = """
+    Screen { background: #10151c; color: #e5e7eb; }
+    Header { background: #171d25; color: #5eead4; }
+    Footer { background: #171d25; color: #aab4c2; }
+    #toolbar { height: auto; padding: 1 2; background: #171d25; }
+    #breadcrumb { height: auto; color: #5eead4; text-style: bold; padding: 0 0 1 0; }
+    Input { background: #10151c; color: #e5e7eb; border: round #475569; }
+    Input:focus { border: round #5eead4; }
+    DataTable { height: 2fr; margin: 1 2 0 2; background: #171d25; border: round #334155; }
+    DataTable > .datatable--header { background: #24303c; color: #5eead4; text-style: bold; }
+    DataTable > .datatable--cursor { background: #244b4b; color: #f1f5f9; }
+    #details { height: 1fr; margin: 1 2; padding: 0 1; background: #171d25; border: round #334155; }
+    .panel-title { color: #5eead4; text-style: bold; height: auto; padding: 0 0 1 0; }
+    .muted { color: #a0aab8; height: auto; margin: 0 0 1 0; }
+    #destination-row { height: auto; }
+    #destination-row Input { width: 1fr; }
+    #destination-row Button { width: 14; }
+    DirectoryPicker { align: center middle; background: #10151c 75%; }
+    #directory-panel { width: 90%; max-width: 90; height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
+    #folders { height: 1fr; margin: 1 0; }
+    PullDialog { align: center middle; background: #10151c 75%; }
+    #pull-panel { width: 90%; max-width: 90; height: auto; max-height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
+    .field { height: auto; min-height: 2; }
+    .field-label { width: 18; color: #a0aab8; }
+    .field-value { width: 1fr; height: auto; text-align: right; color: #e5e7eb; }
+    .dialog-actions { height: auto; margin: 1 0 0 0; }
+    .dialog-actions Button { width: 1fr; margin: 0 1; }
+    Button { background: #24303c; color: #e5e7eb; border: round #475569; }
+    Button.-primary { background: #5eead4; color: #10151c; border: round #5eead4; }
+    """
+    def __init__(self, harbor, engine, destination):
+        super().__init__()
+        self.harbor = harbor
+        self.engine = engine
+        self.destination = destination
+        self.level = 0
+        self.project = ""
+        self.repo = ""
+        self.rows = []
+        self.selected = None
+        self.generation = 0
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Vertical(id="toolbar"):
+            yield Static("Projects", id="breadcrumb", markup=False)
+            yield Input(placeholder="Search or filter current view", id="filter")
+        yield DataTable(cursor_type="row")
+        with VerticalScroll(id="details"):
+            yield Static("Artifact details", classes="panel-title")
+            yield Static("", id="metadata", markup=False)
+        yield Footer()
+
+    async def on_mount(self):
+        await self.load()
+
+    async def load(self):
+        self.generation += 1
+        generation = self.generation
+        self.selected = None
+        self.query_one("#metadata", Static).update("Loading...")
+        try:
+            if self.level == 0:
+                rows = await self.harbor.projects()
+            elif self.level == 1:
+                rows = await self.harbor.repositories(self.project)
+            else:
+                rows = await self.harbor.artifacts(self.project, self.repo)
+            if generation != self.generation:
+                return
+            self.rows = rows
+            self.render_rows()
+            self.query_one("#metadata", Static).update("Select a row to inspect metadata.")
+        except Exception as exc:
+            self.rows = []
+            self.render_rows()
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            log.warning("Registry operation failed: %s HTTP %s", type(exc).__name__, status)
+            self.query_one("#metadata", Static).update(f"Registry request failed: HTTP {status}" if status else "Registry request failed: " + type(exc).__name__)
+
+    def render_rows(self):
+        table = self.query_one(DataTable)
+        table.clear(columns=True)
+        self.selected = None
+        self.sub_title = ["Projects", self.project, self.repo][self.level]
+        self.query_one("#breadcrumb", Static).update(" / ".join(["Projects"] + ([self.project] if self.level >= 1 else []) + ([self.repo.removeprefix(self.project + "/")] if self.level >= 2 else [])))
+        columns = [("Project", "Repositories"), ("Repository", "Artifacts"), ("Tags / versions", "Type", "Digest", "Pushed")][self.level]
+        table.add_columns(*columns)
+        term = self.query_one(Input).value.lower()
+        for i, row in enumerate(self.rows):
+            if term not in json.dumps(row).lower():
+                continue
+            if self.level == 0:
+                cells = (row["name"], str(row.get("repo_count", "")))
+            elif self.level == 1:
+                cells = (row["name"], str(row.get("artifact_count", "")))
+            else:
+                cells = (", ".join(t["name"] for t in row.get("tags") or []) or "(untagged)", artifact_kind(row), row.get("digest", ""), row.get("push_time", ""))
+            table.add_row(*cells, key=str(i))
+
+    def on_input_changed(self, event):
+        self.render_rows()
+
+    def on_data_table_row_highlighted(self, event):
+        if event.row_key.value is not None and int(event.row_key.value) < len(self.rows):
+            self.selected = self.rows[int(event.row_key.value)]
+            self.query_one("#metadata", Static).update(json.dumps(self.selected, indent=2))
+
+    async def on_data_table_row_selected(self, event):
+        row = self.rows[int(event.row_key.value)]
+        if self.level == 0:
+            self.project = row["name"]
+        elif self.level == 1:
+            self.repo = row["name"]
+        else:
+            return
+        self.level += 1
+        self.rows = []
+        self.query_one(Input).value = ""
+        await self.load()
+
+    async def action_back(self):
+        if self.level:
+            self.level -= 1
+            self.rows = []
+            self.query_one(Input).value = ""
+            await self.load()
+
+    async def action_refresh(self):
+        await self.load()
+
+    async def action_clients(self):
+        clients = await asyncio.to_thread(probe_clients)
+        self.query_one("#metadata", Static).update("Local clients (registry authentication not checked):\n" + "\n".join(f"{name}: {status} {path or ''}" for name, (status, path) in clients.items()))
+
+    async def action_pull(self):
+        if self.level != 2 or not self.selected:
+            return
+        item = self.selected
+        host = urlsplit(self.harbor.url).netloc
+        ref = host + "/" + self.repo
+        clients = await asyncio.to_thread(probe_clients)
+        try:
+            kind = artifact_kind(item)
+            command = resolve_pull(kind, ref, item, clients, self.engine, self.destination)
+        except ValueError as exc:
+            self.notify(str(exc), severity="error")
+            return
+        def confirmed(choice):
+            if choice is None:
+                return
+            try:
+                if kind != "Image":
+                    destination = Path(choice).expanduser().resolve()
+                    destination.mkdir(parents=True, exist_ok=True)
+                    resolved = resolve_pull(kind, ref, item, clients, self.engine, destination)
+                    self.run_pull(resolved)
+                else:
+                    self.run_pull(command)
+            except (OSError, ValueError) as exc:
+                log.warning("Pull preparation failed: %s", type(exc).__name__)
+                self.notify("Could not prepare download destination or client", severity="error")
+        self.push_screen(PullDialog(command, self.destination if kind != "Image" else None, ref + "@" + item["digest"], kind), confirmed)
+
+    def run_pull(self, command):
+        with self.suspend():
+            result = subprocess.run(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            log.info("Pull client=%s exit=%s", Path(command[0]).name, result.returncode)
+            print("Exit code:", result.returncode)
+            input("Press Enter to return...")
+    
+    async def on_unmount(self):
+        await self.harbor.client.aclose()
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--registry", required=True)
+    parser.add_argument("--username")
+    parser.add_argument("--download-dir", default=os.getenv("HARBOR_DOWNLOAD_DIR") or "harbor-downloads", help="Default local artifact download directory")
+    parser.add_argument("--debug", action="store_true", help="Enable private diagnostic log")
+    parser.add_argument("--engine", choices=["auto", "docker", "podman"], default="auto")
+    args = parser.parse_args()
+    url = args.registry if "://" in args.registry else "https://" + args.registry
+    if urlsplit(url).scheme != "https" or not urlsplit(url).hostname or urlsplit(url).username or urlsplit(url).password:
+        parser.error("An HTTPS registry is required")
+    log.propagate = False
+    log.addHandler(logging.NullHandler())
+    if args.debug:
+        directory = Path.home() / ".local" / "state" / "harbor-tui"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(directory / "debug.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        os.fchmod(fd, 0o600)
+        handler = logging.StreamHandler(os.fdopen(fd, "a"))
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        log.addHandler(handler)
+        log.setLevel(logging.DEBUG)
+    username = args.username or os.getenv("HARBOR_USERNAME")
+    secret = os.getenv("HARBOR_SECRET")
+    source = "environment"
+    if not secret:
+        saved = docker_credentials(urlsplit(url).netloc)
+        if saved and (not username or username == saved[0]):
+            username, secret = saved
+            source = "Docker configuration"
+    if not username:
+        username = input("Harbor username: ")
+    if not secret:
+        secret = getpass.getpass("Harbor CLI secret: ")
+        source = "prompt"
+    log.info("Authentication source: %s", source)
+    Browser(Harbor(url, username, secret), args.engine, args.download_dir).run()

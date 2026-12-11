@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "harbor-tui"
+dynamic = ["version"]
+description = "Interactive terminal explorer for Harbor OCI registries"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["textual>=0.89,<9", "httpx>=0.27,<1"]
+
+[project.scripts]
+harbor-tui = "harbor_tui.app:main"
+
+[project.urls]
+Documentation = "https://pmembari.github.io/harbor-tui/"
+Source = "https://github.com/pmembari/harbor-tui"
+
+[tool.hatch.version]
+path = "src/harbor_tui/__about__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harbor_tui"]
+
+[tool.hatch.envs.test]
+dependencies = ["pytest>=8,<10"]
+[tool.hatch.envs.test.scripts]
+test = "pytest {args:tests}"
+
+[tool.hatch.envs.docs]
+dependencies = ["mkdocs-material>=9.6,<10"]
+[tool.hatch.envs.docs.scripts]
+build = "mkdocs build --strict"
+serve = "mkdocs serve"
