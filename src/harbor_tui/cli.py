@@ -14,9 +14,10 @@ import httpx
 from .__about__ import __version__
 from .auth import docker_credentials
 from .client import artifact_kind
+from .retry import request as retry_request
 from .pull import probe_clients, resolve_pull
 
-logger = logging.getLogger('harbor_tui.cli')
+logger = logging.getLogger('harbor_tui')
 
 
 def configure_logging(enabled):
@@ -67,7 +68,7 @@ class HarborAPI:
         self.client.close()
 
     def request(self, method, path, **kwargs):
-        response = self.client.request(method, path, **kwargs)
+        response = retry_request(self.client, method, path, **kwargs)
         response.raise_for_status()
         if response.status_code == 204 or not response.content:
             return {"ok": True, "status": response.status_code}
@@ -297,6 +298,11 @@ def run(args, registry, credentials=None):
         api.close()
 
 
+def error(message):
+    colored = sys.stderr.isatty() and "NO_COLOR" not in os.environ
+    print(("\\033[31m✗ ERROR\\033[0m " if colored else "ERROR: ") + message, file=sys.stderr)
+
+
 def main(argv=None):
     parser, args = parse(argv)
     registry = args.registry if "://" in args.registry else "https://" + args.registry
@@ -320,14 +326,14 @@ def main(argv=None):
         return 0
     except httpx.HTTPStatusError as exc:
         logger.warning("Harbor API HTTP %d", exc.response.status_code)
-        print(f"Harbor API returned HTTP {exc.response.status_code}", file=sys.stderr)
+        error(f"Harbor API returned HTTP {exc.response.status_code}")
     except (httpx.RequestError, ValueError, RuntimeError, OSError) as exc:
         logger.warning("Command failure class=%s", type(exc).__name__)
         # Never echo HTTPX exceptions containing userinfo or auth headers.
         if isinstance(exc, httpx.RequestError):
-            print("Harbor API connection failed", file=sys.stderr)
+            error("Harbor API connection failed")
         else:
-            print(str(exc), file=sys.stderr)
+            error(str(exc))
     return 1
 
 
