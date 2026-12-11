@@ -78,3 +78,27 @@ class SupportBar(Horizontal):
             self.app.copy_support(value)
         except Exception:
             self.app.notify("Could not export current diagnostics.", severity="warning")
+
+
+def native_copy(value):
+    """Return the successful native provider, or None for terminal fallback."""
+    import os
+    import shutil
+    import subprocess
+    candidates = []
+    if os.environ.get("WAYLAND_DISPLAY"):
+        candidates.append(("wl-copy", []))
+    if os.environ.get("DISPLAY"):
+        candidates.extend([("xclip", ["-selection", "clipboard"]), ("xsel", ["--clipboard", "--input"])])
+    for name, args in candidates:
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        try:
+            subprocess.run([executable, *args], input=value.encode("utf-8"),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=3, check=True)
+            return name
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
