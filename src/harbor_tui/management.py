@@ -1,6 +1,7 @@
 """Interactive front end for the shared CLI operation runner."""
 import asyncio
 import json
+from .support import SupportBar
 import logging
 import shlex
 import httpx
@@ -83,6 +84,7 @@ class Management(ModalScreen):
     def compose(self):
         with VerticalScroll(id="management-panel"):
             yield Static("⚙ Platform operations | Harbor TUI " + __version__, classes="panel-title")
+            yield SupportBar()
             yield Select([("Advanced inspector — inventory queries", "advanced inspector")] + [(name, name) for name in OPERATIONS], value="project list", allow_blank=False, id="operation")
             with VerticalScroll(id="management-fields"):
                 pass
