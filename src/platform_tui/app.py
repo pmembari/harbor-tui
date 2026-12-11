@@ -312,53 +312,6 @@ class AwsLogin(SafeDiagnostics, App):
             status.update(str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else "Authentication failed. Check profile and network.")
 
 
-class PreviewDialog(ModalScreen):
-    CSS = "PreviewDialog { align: center middle; } PreviewDialog > Vertical { width: 95%; height: 90%; background: #171d25; padding: 1; } PreviewDialog VerticalScroll { height: 1fr; }"
-
-    def __init__(self, key, result):
-        super().__init__()
-        self.key, self.result = key, result
-        self.colormap = result.get("colormap", "viridis")
-        self.stretch = result.get("stretch", 2)
-
-    def compose(self):
-        with Vertical():
-            yield Static(self.key, markup=False)
-            if "pixels" in self.result:
-                with Horizontal(classes="row"):
-                    yield Button("Previous colormap", id="palette-prev")
-                    yield Static(self.colormap.title(), id="palette-label")
-                    yield Button("Next colormap", id="palette-next")
-                    yield Button("Stretch -", id="stretch-down")
-                    yield Button("Stretch +", id="stretch-up")
-            yield Static(self.result["note"], markup=False)
-            with VerticalScroll():
-                if "raster" in self.result:
-                    yield Static(self.result["raster"], markup=False, id="raster-image")
-                    yield Static(self.result["legend"], markup=False, id="raster-legend")
-                else:
-                    yield Static(Syntax(self.result["text"], self.result["lexer"], theme="monokai", word_wrap=True))
-            yield Button("Close preview", id="close-preview")
-
-    def on_button_pressed(self, event):
-        if event.button.id in ("palette-prev", "palette-next", "stretch-down", "stretch-up") and "pixels" in self.result:
-            if event.button.id.startswith("palette"):
-                delta = 1 if event.button.id == "palette-next" else -1
-                self.colormap = PALETTE_NAMES[(PALETTE_NAMES.index(self.colormap) + delta) % len(PALETTE_NAMES)]
-            else:
-                self.stretch = max(0, min(10, self.stretch + (1 if event.button.id == "stretch-up" else -1)))
-            rendered, legend, stats = render_raster(self.result["pixels"], self.colormap, self.stretch)
-            self.query_one("#raster-image", Static).update(rendered)
-            self.query_one("#raster-legend", Static).update(legend)
-            self.query_one("#palette-label", Static).update(self.colormap.title())
-            self.result["raster_stats"] = stats
-            event.stop()
-            return
-        if event.button.id == "close-preview":
-            event.stop()
-            self.dismiss(None)
-
-
 class TransferDialog(ModalScreen):
     CSS = "TransferDialog { align: center middle; } TransferDialog > Vertical { width: 80%; height: auto; background: #171d25; padding: 1 2; border: round #5eead4; }"
 
@@ -500,6 +453,8 @@ class AwsBrowser(App):
     #split-y.hidden-pane { display: none; }
     #table { width: 2fr; height: 1fr; margin: 0 1; }
     #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
+    #file-inspector { display: none; height: auto; padding: 0 1; }
+    #file-preview-note, #file-preview-content { height: auto; }
     #raster-inspector { display: none; height: auto; padding: 0 1; }
     #raster-inspector .raster-row { height: 3; margin: 0; }
     #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
@@ -545,6 +500,7 @@ class AwsBrowser(App):
         self.raster_context = None
         self.raster_result = None
         self.raster_generation = 0
+        self.preview_target = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -570,6 +526,10 @@ class AwsBrowser(App):
             with VerticalScroll(id="details"):
                 yield Static("Details", id="details-title", classes="panel-title")
                 yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+                with Vertical(id="file-inspector"):
+                    yield Button("Close preview", id="preview-close")
+                    yield Static("", id="file-preview-note", markup=False)
+                    yield Static("", id="file-preview-content", markup=False)
                 with Vertical(id="raster-inspector"):
                     yield Static("RASTER INSPECTOR  |  GeoKit", id="raster-header")
                     with Horizontal(classes="raster-row"):
@@ -699,7 +659,7 @@ class AwsBrowser(App):
         if key is None or not str(key).isdigit() or int(key) >= len(self.visible_rows):
             return
         row = self.visible_rows[int(key)]
-        if self.raster_context and row.get("key") != self.raster_context["key"]:
+        if self.preview_target and (self.bucket, row.get("key")) != self.preview_target:
             self.close_raster()
         self.selected = row
         self.log_event("row-selected", "selected", resource=row.get("key", row.get("name", "")))
@@ -716,7 +676,7 @@ class AwsBrowser(App):
             self._details(row)
 
     async def show_buckets(self):
-        if self.raster_context:
+        if self.preview_target:
             self.close_raster()
         self.mode, self.bucket, self.prefix, self.next_token = "buckets", "", "", None
         self.rows = []
@@ -725,7 +685,7 @@ class AwsBrowser(App):
         await self._load(self.cloud.buckets)
 
     async def show_objects(self, append=False):
-        if self.raster_context:
+        if self.preview_target:
             self.close_raster()
         if not append:
             self.rows = []
@@ -755,12 +715,16 @@ class AwsBrowser(App):
         await self._load(lambda: self.cloud.objects(self.bucket, self.prefix, token), append=append)
 
     async def show_instances(self):
+        if self.preview_target:
+            self.close_raster()
         self.mode, self.next_token, self.rows = "instances", None, []
         self.selected = None
         self.query_one("#path", Static).update("AWS / EC2 / instances")
         await self._load(self.cloud.instances)
 
     async def show_identity(self):
+        if self.preview_target:
+            self.close_raster()
         self.mode, self.rows, self.next_token = "identity", [], None
         self.query_one("#path", Static).update("AWS / STS / identity")
         await self._load(self.cloud.identity)
@@ -915,6 +879,8 @@ class AwsBrowser(App):
     def close_raster(self):
         """Return to the normal metadata pane and invalidate pending preview."""
         self.raster_generation += 1
+        self.preview_target = None
+        self.query_one("#file-inspector", Vertical).display = False
         self.raster_context = None
         self.raster_result = None
         self.query_one("#raster-inspector", Vertical).display = False
@@ -1054,6 +1020,8 @@ class AwsBrowser(App):
             self.notify("Select an S3 object.", severity="warning")
             return
         bucket, key = self.bucket, self.selected["key"]
+        self.close_raster()
+        self.preview_target = (bucket, key)
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
             self.raster_context = dict(
                 bucket=bucket, key=key, band=1, zoom=1.0,
@@ -1066,6 +1034,16 @@ class AwsBrowser(App):
             self.raster_result = None
             await self._load_inline_raster()
             return
+        self.query_one("#file-inspector", Vertical).display = True
+        self.query_one("#metadata", Static).display = False
+        self.query_one("#details-title", Static).update("File preview")
+        self.query_one("#table", DataTable).styles.width = "1fr"
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+        note = self.query_one("#file-preview-note", Static)
+        content = self.query_one("#file-preview-content", Static)
+        note.update(key + "\nLoading preview…")
+        content.update("")
+        generation = self.raster_generation
         self.log_event("Preview", "started", scope=bucket + "/" + key)
         try:
             result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"),
@@ -1073,11 +1051,15 @@ class AwsBrowser(App):
         except Exception as exc:
             self.log_event("Preview", "failed", error_type=type(exc).__name__,
                            error_code=getattr(exc, "code", ""))
-            self.notify(str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log",
-                        severity="warning")
+            if generation == self.raster_generation:
+                note.update(key + "\n" + (str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log"))
+                content.update(self.query_one("#metadata", Static).render())
+            return
+        if generation != self.raster_generation:
             return
         self.log_event("Preview", "succeeded", scope=bucket + "/" + key)
-        self.push_screen(PreviewDialog(key, result))
+        note.update(key + "\n" + result["note"])
+        content.update(Syntax(result["text"], result["lexer"], theme="monokai", word_wrap=True))
 
 
     async def inspect_object(self):
@@ -1229,6 +1211,9 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control == "preview-close":
+            self.close_raster()
+            return
         if control and control.startswith("raster-"):
             await self.raster_action(control)
             return
