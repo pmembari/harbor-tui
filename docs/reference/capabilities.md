@@ -16,10 +16,12 @@
 | Helm and ORAS command routing | Implemented; compatibility testing pending |
 | Local folder picker and creation | Implemented |
 | Private debug logging | Implemented |
+| UI diagnostic copy and private report export | Implemented; terminal clipboard compatibility testing pending |
 | CLI project and artifact inventory (JSON output) | Implemented; live validation pending |
 | CLI project, repo, tag and artifact deletion | Implemented with dry-run / --yes; live validation pending |
 | CLI project and tag creation | Implemented with dry-run / --yes; live validation pending |
-| CLI server-side artifact copy and scan | Scan implemented; copy blocked pending source authorization verification |
+| CLI scan | Implemented; live validation pending |
+| Artifact copy | Blocked pending source authorization verification |
 | CLI Docker/Podman image push, ORAS push and Helm chart push | Implemented with client prerequisites; live validation pending |
 | Full OCI manifest classification | Planned |
 | CWL input/output and DockerRequirement parsing | Planned |

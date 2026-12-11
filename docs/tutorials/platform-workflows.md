@@ -1,6 +1,8 @@
 # Platform engineering workflows
 
-These examples use a fictional registry and require permissions for the relevant Harbor projects. Nothing is executed against the registry by reading this page. In the initial release, the **TUI remains a browsing and download experience**; registry writes are available through the CLI only.
+These examples use a fictional registry and require permissions for the relevant Harbor projects. Nothing is executed against the registry by reading this page. The TUI supports browsing and permission-aware management; CLI writes require explicit approval.
+
+See the [visual UI guide](visual-ui.md) for annotated terminal screens, management controls and approval workflows.
 
 ## 1. Explore interactively
 
@@ -10,7 +12,7 @@ harbor-tui --registry registry.example.org
 harbor-tui --registry registry.example.org tui
 ```
 
-Open a project, inspect repository metadata and select an artifact. Press `p` to pull and `c` to check installed clients. The current TUI does not expose destructive actions.
+Open a project, inspect repository metadata and select an artifact. Press `p` to pull and `c` to check installed clients. Press `m` for Platform operations and `t` for Registry tree. Protected actions require permission checks and explicit approval.
 
 ## 2. Inventory for scripting and pipelines
 
@@ -48,7 +50,13 @@ harbor-tui --registry registry.example.org --dry-run image push platform service
 harbor-tui --registry registry.example.org --yes image push platform services/worker 2.4.0 --from worker:2.4.0
 ```
 
-For Podman add `--engine podman` before `image`. The external engine must be authenticated separately. Creating the target local tag changes your local image store.\n\nAfter publishing, retrieve the registry-confirmed digest for your deployment manifest or release record:\n\n```bash\nharbor-tui --registry registry.example.org --output json artifact inspect platform services/worker 2.4.0 | jq -r '.digest'\n```
+For Podman add `--engine podman` before `image`. The external engine must be authenticated separately. Creating the target local tag changes your local image store.
+
+After publishing, retrieve the registry-confirmed digest for your deployment manifest or release record:
+
+```bash
+harbor-tui --registry registry.example.org --output json artifact inspect platform services/worker 2.4.0 | jq -r '.digest'
+```
 
 ## 5. Publish an OCI application artifact
 
@@ -82,11 +90,11 @@ Helm derives the chart's name and version from its package metadata. The target 
 
 ## 7. Promote an artifact between projects without downloading
 
-Harbor's server-side copy API can promote a source artifact to a target project/repository.
+Harbor supports server-side copy, but Harbor TUI currently blocks execution pending source authorization verification. The following commands illustrate the planned workflow; use dry-run only.
 
 ```bash
 harbor-tui --registry registry.example.org --dry-run artifact copy production services/worker --from staging/services/worker:2.4.0
-harbor-tui --registry registry.example.org --yes artifact copy production services/worker --from staging/services/worker:2.4.0
+ # Execution intentionally blocked in this version.
 ```
 
 Use a digest-based `--from staging/services/worker@sha256:...` reference for stronger reproducibility. The target may be subject to Harbor policies, permissions and immutable-tag restrictions.
@@ -114,3 +122,4 @@ See [CLI reference](../reference/management-cli.md) and [design rationale](../ex
 ## Advanced registry inspector
 
 Press **m** to open Platform operations, select **Advanced inspector — inventory queries**, then click **Open inspector**. The registry tree (**t**) also provides an Advanced query button. Choose projects, repositories, artifacts or tags; enter project and repository glob patterns (for example platform and services/*); optionally filter artifact type and reported scan severity for artifact or tag queries. Choose Paths, Tree (nested JSON) or JSON and run the query. Results are limited to 100 matches and 100 logical page requests by default; truncation is reported. Requests use GET only and reuse the active registry credentials. Harbor permissions remain authoritative. Scan summaries are requested explicitly; Unknown includes missing severity and does not mean safe. This is metadata inspection, not a new scan or content dependency analysis. Runtime validation is pending.
+

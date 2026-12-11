@@ -15,6 +15,7 @@ nav:
   - Home: index.md
   - Tutorials:
       - First session: tutorials/first-session.md
+      - Visual UI guide: tutorials/visual-ui.md
       - Artifact workflows: tutorials/artifact-workflows.md
       - Platform engineering workflows: tutorials/platform-workflows.md
   - How-to guides:
