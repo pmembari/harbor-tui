@@ -1,4 +1,9 @@
 """Interactive front end for the shared CLI operation runner."""
+from rich.syntax import Syntax
+from rich.console import Group
+from rich.text import Text
+from textual.containers import Vertical
+import logging
 import asyncio
 import json
 import shlex
@@ -59,9 +64,11 @@ class Management(ModalScreen):
     BINDINGS = [("escape", "cancel", "Close")]
     DEFAULT_CSS = """
     Management { align: center middle; }
-    #management-panel { width: 95%; height: 95%; padding: 1 2; background: $surface; border: round $primary; }
+    #management-panel { width: 95%; height: 95%; padding: 1 2; background: #171d25; border: round #5eead4; }
     #management-fields { height: auto; }
-    #management-result { height: auto; min-height: 3; }
+    #management-result { height: auto; min-height: 3; padding: 1; border: round #334155; background: #10151c; }
+    #approve { background: #78350f; color: #fde68a; }
+    #approve:disabled { opacity: 40%; }
     """
     def __init__(self, registry, credentials, engine, destination, defaults):
         super().__init__()
@@ -74,16 +81,16 @@ class Management(ModalScreen):
 
     def compose(self):
         with VerticalScroll(id="management-panel"):
-            yield Static("Platform operations | Harbor TUI " + __version__)
-            yield Select([(name, name) for name in OPERATIONS], value="project list", allow_blank=False, id="operation")
-            with VerticalScroll(id="management-fields"):
+            yield Static("⚙ Platform operations | Harbor TUI " + __version__, classes="panel-title")
+            yield Select([(("− " if name.endswith("delete") else "+ " if OPERATIONS[name][0] else "› ") + name, name) for name in OPERATIONS], value="project list", allow_blank=False, id="operation")
+            with Vertical(id="management-fields"):
                 pass
             yield Checkbox("Public project (private by default)", id="public-project")
             yield Static("Writes require preview and explicit approval. External clients need their own login.")
             with Horizontal(classes="dialog-actions"):
-                yield Button("Preview / Run read", id="preview", variant="primary")
-                yield Button("Approve write", id="approve", disabled=True)
-                yield Button("Close", id="close")
+                yield Button("▷ Preview / Run read", id="preview", variant="primary")
+                yield Button("! Approve write", id="approve", disabled=True)
+                yield Button("× Close", id="close")
             yield Static("", id="management-result", markup=False)
 
     async def on_mount(self):
@@ -146,17 +153,21 @@ class Management(ModalScreen):
             self.busy = True
             for widget in self.query("Input, Select, Checkbox, Button"):
                 widget.disabled = True
-            result.update("Working...")
+            result.update(Text("… Working", style="bold cyan"))
+            logging.getLogger("harbor_tui").info("Management operation=%s preview=%s", operation, args.dry_run)
             data = await asyncio.to_thread(cli.run, args, self.registry, self.credentials)
-            result.update(json.dumps(data, indent=2) + "\\n\\nCLI: " + shlex.join(["harbor-tui", *argv]))
+            result.update(Group(Text("! Dry-run — no registry changes" if args.dry_run else "✓ Request completed", style="bold yellow" if args.dry_run else "bold green"), Syntax(json.dumps(data, indent=2), "json", theme="monokai", background_color="default", word_wrap=True), Text("CLI: " + shlex.join(["harbor-tui", *argv]), style="dim")))
+            logging.getLogger("harbor_tui").info("Management request completed")
             if write and action == "preview":
                 self.plan = argv
             if write and action == "approve":
                 self.changed = True
         except httpx.HTTPStatusError as exc:
-            result.update("Harbor API HTTP " + str(exc.response.status_code))
+            result.update(Text("✗ Harbor API HTTP " + str(exc.response.status_code), style="bold red"))
+            logging.getLogger("harbor_tui").warning("Management HTTP %s", exc.response.status_code)
         except (ValueError, RuntimeError, OSError, httpx.RequestError) as exc:
-            result.update("Operation failed: " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__))
+            result.update(Text("✗ Operation failed: " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__), style="bold red"))
+            logging.getLogger("harbor_tui").warning("Management failure class=%s", type(exc).__name__)
         finally:
             self.busy = False
             for widget in self.query("Input, Select, Checkbox, Button"):
