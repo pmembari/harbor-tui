@@ -29,6 +29,7 @@ from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
 from .preview import preview, raster_preview
 from .preview import histogram_text
+from .aoi import export_aoi, polygon_overlay
 from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
 
 try:
@@ -570,6 +571,13 @@ class AwsBrowser(App):
                         yield Button("Contrast +", id="raster-stretch-up")
                     with Horizontal(classes="raster-row"):
                         yield Button("Renderer: Classic", id="raster-renderer")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Draw AOI", id="raster-aoi-draw")
+                        yield Button("Undo vertex", id="raster-aoi-undo")
+                        yield Button("Clear AOI", id="raster-aoi-clear")
+                        yield Button("Export AOI", id="raster-aoi-export")
+                    yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
+                    yield Static("", id="aoi-status", markup=False)
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                     yield RasterCanvas("", id="raster-image", markup=False)
                     if TGPImage is not None:
@@ -925,7 +933,7 @@ class AwsBrowser(App):
         mode = ctx.get("renderer", "classic")
         classic = self.query_one("#raster-image", RasterCanvas)
         classic.display = mode == "classic"
-        classic.update(result["raster"])
+        classic.update(polygon_overlay(result, ctx.get("aoi", [])))
         for widget in self.query("#native-kitty, #native-sixel"):
             active = widget.id == "native-" + mode
             widget.display = active
@@ -960,8 +968,18 @@ class AwsBrowser(App):
         if not result:
             return
         pixels = result["pixels"]
-        row, col = int(y)*2, int(x)
+        row, col = (int(y)-1)*2, int(x)
         if not (0 <= row < pixels.shape[0] and 0 <= col < pixels.shape[1]):
+            return
+        ctx = self.raster_context
+        if ctx and ctx.get("drawing"):
+            from affine import Affine
+            info = result["raster_info"]
+            transform = Affine(*info["transform"])
+            point = transform * ((col+.5)*info["window"][2]/pixels.shape[1], (row+.5)*info["window"][3]/pixels.shape[0])
+            ctx.setdefault("aoi", []).append(point)
+            self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices | {point[0]:.6g}, {point[1]:.6g}")
+            self._render_inline_raster(result)
             return
         value = pixels[row, col]
         bounds = result["raster_info"]["bounds"]
@@ -1009,7 +1027,41 @@ class AwsBrowser(App):
             return
         if not ctx or not self.raster_result:
             return
+        if control == "raster-aoi-draw":
+            ctx["drawing"] = not ctx.get("drawing", False)
+            self.query_one("#raster-aoi-draw", Button).label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
+            if ctx["drawing"] and ctx.get("renderer") != "classic":
+                ctx["renderer"] = "classic"
+                await self._load_inline_raster()
+            self.query_one("#aoi-status", Static).update("Click polygon vertices on the Classic image; Finish AOI closes the polygon." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
+            return
+        if control in ("raster-aoi-undo", "raster-aoi-clear"):
+            points = ctx.setdefault("aoi", [])
+            if control.endswith("clear"):
+                points.clear()
+            elif points:
+                points.pop()
+            self._render_inline_raster(self.raster_result)
+            self.query_one("#aoi-status", Static).update(f"{len(points)} vertices selected")
+            return
+        if control == "raster-aoi-export":
+            target = self.query_one("#aoi-output", Input).value.strip()
+            if ctx.get("drawing") or len(ctx.get("aoi", [])) < 3 or not target:
+                self.notify("Finish a polygon of at least three vertices and enter a new output filename.", severity="warning")
+                return
+            self.log_event("AOIExport", "started", band=ctx["band"])
+            try:
+                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], ctx["band"], list(ctx["aoi"]), target)
+                self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels")
+                self.log_event("AOIExport", "succeeded", **result)
+            except Exception as exc:
+                self.notify(str(exc) if isinstance(exc, (ValueError, OSError)) else "AOI export failed", severity="warning")
+                self.log_event("AOIExport", "failed", error_type=type(exc).__name__)
+            return
         if control == "raster-renderer":
+            if ctx.get("drawing"):
+                self.notify("Finish AOI drawing before switching renderer.")
+                return
             supported = native_backend()
             if supported == "classic":
                 self.notify("Native graphics unavailable in this terminal. Start platform-tui --graphics before connecting.", severity="warning")

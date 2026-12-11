@@ -188,6 +188,7 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
                     "block": [bh, bw], "overviews": overviews,
                     "bounds": bounds, "file_bounds": file_bounds,
                     "window": [int(window.col_off), int(window.row_off), int(window.width), int(window.height)],
+                    "transform": list(src.window_transform(window))[:6],
                     "zoom": zoom,
                     "center": center,
                 }
