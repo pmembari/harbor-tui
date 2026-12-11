@@ -45,12 +45,20 @@ if TGPImage is not None:
     class MapInteraction:
         _drag_start = None
         _dragged = False
+        _vertex = None
+
+        def on_mouse_move(self, event):
+            self.app.move_aoi_pointer(self, event.x, event.y, self._vertex)
+
+        def on_leave(self, event):
+            self.app.clear_aoi_pointer()
 
         def on_mouse_down(self, event):
             if event.button != 1:
                 return
             self._drag_start = (event.screen_x, event.screen_y)
             self._dragged = False
+            self._vertex = self.app.aoi_vertex_at(self, event.x, event.y)
             self.capture_mouse()
 
         def on_mouse_up(self, event):
@@ -61,7 +69,9 @@ if TGPImage is not None:
             self.release_mouse()
             dx,dy = event.screen_x-x,event.screen_y-y
             self._dragged = abs(dx)+abs(dy)>1
-            if self._dragged:
+            vertex = self._vertex
+            self._vertex = None
+            if self._dragged and vertex is None:
                 self.app.run_worker(self.app.map_drag(self, dx, dy), group="map-navigation", exclusive=True)
             event.stop()
 
@@ -506,7 +516,7 @@ class AwsBrowser(App):
                         yield Button("Export AOI", id="raster-aoi-export")
                     yield Input(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
                     yield Button("Apply WKT", id="raster-aoi-wkt")
-                    yield Input(value="EPSG:4326", placeholder="Output CRS", id="aoi-crs")
+                    yield Input(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
                     yield Input(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
                     yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
                     yield Static("", id="aoi-status", markup=False)
@@ -876,7 +886,13 @@ class AwsBrowser(App):
                 inverse = ~Affine(*info["transform"])
                 vertices = [(x*image.width/info["window"][2], y*image.height/info["window"][3])
                             for x,y in (inverse * p for p in ctx.get("aoi", []))]
-                draw = ImageDraw.Draw(image)
+                draw = ImageDraw.Draw(image, "RGBA")
+                if len(vertices) >= 3 and not ctx.get("drawing"):
+                    draw.polygon(vertices, fill=(0, 217, 255, 48))
+                hover = ctx.get("hover")
+                if hover is not None and vertices and ctx.get("drawing"):
+                    hx, hy = inverse * hover
+                    draw.line([vertices[-1], (hx*image.width/info["window"][2], hy*image.height/info["window"][3])], fill="#00d9ff", width=2)
                 if len(vertices)>1:
                     line = vertices if ctx.get("drawing") or len(vertices)<3 else vertices+[vertices[0]]
                     draw.line(line, fill="#ffffff", width=5)
@@ -923,9 +939,61 @@ class AwsBrowser(App):
             max(0., min(1., ctx["center"][1]-dy/h*info["window"][3]/info["height"]))]
         await self._load_inline_raster()
 
+    def aoi_point_at(self, widget, x, y):
+        if not self.raster_result or not self.raster_context:
+            return None
+        w,h = widget.content_size
+        if not w or not h or not (0 <= x < w and 0 <= y < h):
+            return None
+        from affine import Affine
+        info = self.raster_result["raster_info"]
+        return Affine(*info["transform"]) * ((x+.5)/w*info["window"][2], (y+.5)/h*info["window"][3])
+
+    def aoi_vertex_at(self, widget, x, y):
+        ctx = self.raster_context
+        if not ctx or ctx.get("drawing") or not self.raster_result:
+            return None
+        from affine import Affine
+        info = self.raster_result["raster_info"]
+        inv = ~Affine(*info["transform"])
+        w,h = widget.content_size
+        for i,p in enumerate(ctx.get("aoi", [])):
+            px,py = inv * p
+            if abs(px*w/info["window"][2]-x-.5) <= 1 and abs(py*h/info["window"][3]-y-.5) <= 1:
+                return i
+        return None
+
+    def move_aoi_pointer(self, widget, x, y, vertex=None):
+        ctx = self.raster_context
+        if not ctx or not (ctx.get("drawing") or vertex is not None):
+            return
+        point = self.aoi_point_at(widget,x,y)
+        if point is None:
+            return
+        if vertex is not None:
+            ctx["aoi"][vertex] = point
+            self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], self.raster_result["raster_info"]["crs"])
+        else:
+            if ctx.get("hover") == point:
+                return
+            ctx["hover"] = point
+        self._render_inline_raster(self.raster_result)
+
+    def clear_aoi_pointer(self):
+        if self.raster_context and self.raster_context.pop("hover", None) is not None and self.raster_result:
+            self._render_inline_raster(self.raster_result)
+
     def inspect_native_pixel(self, widget, x, y):
         if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
             return
+        ctx = self.raster_context
+        if ctx and ctx.get("drawing") and len(ctx.get("aoi", [])) >= 3:
+            from affine import Affine
+            info = self.raster_result["raster_info"]
+            px,py = (~Affine(*info["transform"])) * ctx["aoi"][0]
+            if abs(px*widget.content_size.width/info["window"][2]-x-.5)<=1 and abs(py*widget.content_size.height/info["window"][3]-y-.5)<=1:
+                self.finish_aoi()
+                return
         h,w = self.raster_result["pixels"].shape
         col = int((x+.5)*w/widget.content_size.width)
         row = int((y+.5)*h/widget.content_size.height)
@@ -991,6 +1059,19 @@ class AwsBrowser(App):
         self.log_event("RasterPreview", "succeeded", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"], bytes_fetched=result["bytes_fetched"])
 
+    def finish_aoi(self):
+        ctx = self.raster_context
+        if len(set(ctx.get("aoi", []))) < 3:
+            self.notify("Select at least three distinct vertices.", severity="warning")
+            return False
+        ctx["drawing"] = False
+        ctx.pop("hover", None)
+        self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
+        self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], self.raster_result["raster_info"]["crs"])
+        self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices | Closed polygon; drag vertices to edit.")
+        self._render_inline_raster(self.raster_result)
+        return True
+
     async def raster_action(self, control):
         ctx = self.raster_context
         if control == "raster-close":
@@ -999,10 +1080,15 @@ class AwsBrowser(App):
         if not ctx or not self.raster_result:
             return
         if control == "raster-aoi-draw":
-            ctx["drawing"] = not ctx.get("drawing", False)
+            if ctx.get("drawing"):
+                self.finish_aoi()
+                return
+            ctx["aoi"] = []
+            self.query_one("#aoi-wkt", Input).value = ""
+            ctx["drawing"] = True
             self.query_one("#raster-aoi-draw", Button).label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
             self._render_inline_raster(self.raster_result)
-            self.query_one("#aoi-status", Static).update("Click polygon vertices on the image; Finish AOI closes the polygon." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
+            self.query_one("#aoi-status", Static).update("Click vertices; click the first vertex or Finish AOI to close." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
             return
         if control in ("raster-aoi-undo", "raster-aoi-clear"):
             points = ctx.setdefault("aoi", [])
@@ -1024,9 +1110,11 @@ class AwsBrowser(App):
             return
         if control == "raster-aoi-export":
             target = self.query_one("#aoi-output", Input).value.strip()
-            if ctx.get("drawing") or len(ctx.get("aoi", [])) < 3 or not target:
-                self.notify("Finish a polygon of at least three vertices and enter a new output filename.", severity="warning")
+            if not self.finish_aoi():
                 return
+            if not target:
+                target = str(Path.home() / (Path(ctx["key"]).stem + "_aoi.tif"))
+                self.query_one("#aoi-output", Input).value = target
             self.log_event("AOIExport", "started", band=ctx["band"])
             try:
                 result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], ctx["band"], list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
@@ -1099,6 +1187,10 @@ class AwsBrowser(App):
         self.close_raster()
         self.preview_target = (bucket, key)
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
+            self.query_one("#aoi-wkt", Input).value = ""
+            self.query_one("#aoi-crs", Input).value = ""
+            self.query_one("#aoi-output", Input).value = str(Path.home() / (Path(key).stem + "_aoi.tif"))
+            self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
             self.raster_context = dict(
                 bucket=bucket, key=key, band=1, zoom=1.0,
                 center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache())
