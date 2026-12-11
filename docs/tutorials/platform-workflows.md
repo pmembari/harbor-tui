@@ -110,3 +110,7 @@ Deleting a **tag** is distinct from deleting an **artifact**. `artifact delete`,
 Use per-project robot accounts with the narrowest necessary permissions. Inject `HARBOR_USERNAME` and `HARBOR_SECRET` from your CI secret manager; never commit them or pass the secret on a command line. The application returns exit code 0 on success and non-zero on failure. Prefer digest references, immutable tags, and controlled promotion workflows. Evaluate policy and scanner findings before production releases.
 
 See [CLI reference](../reference/management-cli.md) and [design rationale](../explanation/dual-mode.md).
+
+## Advanced registry inspector
+
+Press **i** or select **Advanced inspector** in the main toolbar. The registry tree (**t**) also provides an Advanced query button. Choose projects, repositories, artifacts or tags; enter project and repository glob patterns (for example platform and services/*); optionally filter artifact type and reported scan severity for artifact or tag queries. Choose Paths, Tree (nested JSON) or JSON and run the query. Results are limited to 100 matches and 100 logical page requests by default; truncation is reported. Requests use GET only and reuse the active registry credentials. Harbor permissions remain authoritative. Scan summaries are requested explicitly; Unknown includes missing severity and does not mean safe. This is metadata inspection, not a new scan or content dependency analysis. Runtime validation is pending.
