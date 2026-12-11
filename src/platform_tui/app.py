@@ -27,7 +27,7 @@ from harbor_tui.support import native_copy, redact, save_report, clipboard_statu
 
 from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
-from .preview import preview
+from .preview import preview, raster_preview
 from .raster_render import PALETTE_NAMES, render as render_raster
 
 
@@ -473,6 +473,13 @@ class ExplorerActions(ModalScreen):
         self.dismiss(None)
 
 
+class RasterCanvas(Static):
+    """Clickable Rich half-block raster rendered inside the explorer."""
+    def on_click(self, event):
+        if hasattr(self.app, "inspect_raster_pixel"):
+            self.app.inspect_raster_pixel(event.x, event.y)
+
+
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
     CSS = THEME + """
@@ -493,6 +500,16 @@ class AwsBrowser(App):
     #split-y.hidden-pane { display: none; }
     #table { width: 2fr; height: 1fr; margin: 0 1; }
     #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
+    #raster-inspector { display: none; height: auto; padding: 0 1; }
+    #raster-inspector .raster-row { height: 3; margin: 0; }
+    #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
+    #raster-header { color: #5eead4; text-style: bold; height: auto; }
+    #raster-status { color: #94a3b8; height: auto; }
+    #raster-image { height: auto; width: auto; background: #10151c; padding: 1 0; }
+    #raster-legend, #raster-histogram, #raster-stats, #raster-info, #raster-pixel { height: auto; margin: 1 0 0 0; }
+    #raster-histogram { color: #5eead4; }
+    #raster-pixel { color: #eab308; }
+    #raster-close { background: #4b2734; }
     #activity-log { height: 8; margin: 0 1; border: round #334155; }
     #activity-log.expanded { height: 1fr; }
     #explorer-body.hidden-pane { display: none; }
@@ -525,6 +542,9 @@ class AwsBrowser(App):
         self.capabilities = {}
         self.activity = []
         self.inventories = {}
+        self.raster_context = None
+        self.raster_result = None
+        self.raster_generation = 0
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -550,6 +570,33 @@ class AwsBrowser(App):
             with VerticalScroll(id="details"):
                 yield Static("Details", id="details-title", classes="panel-title")
                 yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+                with Vertical(id="raster-inspector"):
+                    yield Static("RASTER INSPECTOR  |  GeoKit", id="raster-header")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("−", id="raster-zoom-out")
+                        yield Button("+", id="raster-zoom-in", variant="primary")
+                        yield Button("Fit", id="raster-fit")
+                        yield Button("Close", id="raster-close")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("←", id="raster-pan-left")
+                        yield Button("↑", id="raster-pan-up")
+                        yield Button("↓", id="raster-pan-down")
+                        yield Button("→", id="raster-pan-right")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Band −", id="raster-band-prev")
+                        yield Button("Band +", id="raster-band-next")
+                        yield Button("Palette ◀", id="raster-palette-prev")
+                        yield Button("Palette ▶", id="raster-palette-next")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Contrast −", id="raster-stretch-down")
+                        yield Button("Contrast +", id="raster-stretch-up")
+                    yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                    yield RasterCanvas("", id="raster-image", markup=False)
+                    yield Static("", id="raster-legend", markup=False)
+                    yield Static("", id="raster-pixel", markup=False)
+                    yield Static("", id="raster-histogram", markup=False)
+                    yield Static("", id="raster-stats", markup=False)
+                    yield Static("", id="raster-info", markup=False)
         yield PaneDivider("y", id="split-y")
         yield Static("Activity log (session)", id="activity-title", classes="panel-title")
         yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
