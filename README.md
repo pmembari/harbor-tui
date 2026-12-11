@@ -36,3 +36,9 @@ Docker configuration and credential helpers are reused when available. In the TU
 See the [documentation](https://pmembari.github.io/harbor-tui/), [platform engineering tutorial](docs/tutorials/platform-workflows.md), and [management CLI reference](docs/reference/management-cli.md).
 
 Early development release: integration tests against real Harbor versions and external client combinations are still pending.
+
+## Clipboard and diagnostic sharing
+
+Python installation detects native clipboard utilities automatically; pip cannot install OS packages. On Debian/Ubuntu run `sudo apt install wl-clipboard xclip`; on Fedora use `sudo dnf install wl-clipboard xclip`; on Rocky Linux use trusted repositories (EPEL may be required); on Arch use `sudo pacman -S wl-clipboard xclip`. Run `harbor-tui --registry registry.example.org doctor` to check installed providers and display environment. The registry check requires credentials.
+
+Use Copy logs, Copy view, Copy both, or Save report in the inline toolbar. Save report creates a private temporary text file containing both view JSON and logs. Review all exports before sharing; redaction is best effort. OSC 52 fallback is unverified. For an optional Rocky runtime build use `docker build --build-arg INSTALL_CLIPBOARD=true -t harbor-tui .`; package availability depends on enabled repositories. Container clipboard access requires a separately configured desktop connection; do not use privileged containers or unrestricted X11 access. Headless builds omit desktop tools by default.
