@@ -102,3 +102,22 @@ def native_copy(value):
         except (OSError, subprocess.SubprocessError):
             continue
     return None
+
+
+def clipboard_status():
+    import os
+    import shutil
+    return {"wayland": bool(os.getenv("WAYLAND_DISPLAY")),
+            "x11": bool(os.getenv("DISPLAY")),
+            "providers": {name: bool(shutil.which(name)) for name in ("wl-copy", "xclip", "xsel")},
+            "terminal_fallback": "unverified",
+            "install_hint": "Debian/Ubuntu: sudo apt install wl-clipboard xclip; Fedora/Rocky: sudo dnf install wl-clipboard xclip (repository availability varies); Arch: sudo pacman -S wl-clipboard xclip"}
+
+def save_report(value):
+    """Explicit local export; unique private file, never overwrite."""
+    import os
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="harbor-support-", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(value)
+    return path
