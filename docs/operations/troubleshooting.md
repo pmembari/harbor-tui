@@ -36,3 +36,14 @@ Start with `harbor-tui --registry registry.example.org --debug` and monitor `tai
 ## Share diagnostic reports
 
 Use the inline Copy logs, Copy view or Copy both buttons. View export is structured JSON, not a screenshot. Save report writes a private temporary file. On Ubuntu/Debian install `wl-clipboard` or `xclip` with apt; on Fedora use dnf. Rocky package availability depends on enabled repositories. Native providers are preferred; OSC 52 fallback is unverified. Review reports before sharing: redaction is best effort, and internal metadata may be present. The optional container build argument `INSTALL_CLIPBOARD=true` adds desktop utilities but does not grant host clipboard access. Clipboard and container integration validation remain pending.
+
+### Diagnostic toolbar visual guide
+
+```text
+┌ Platform operations / registry view ───────────────┐
+│ [Copy logs] [Copy view] [Copy both] [Save report]   │
+│ ... current screen ...                            │
+└────────────────────────────────────────────────────┘
+```
+
+Copy logs exports recent application logs; Copy view exports logical widget content as JSON; Copy both combines them. Save report creates a private temporary file and displays its path. Paste into a text editor to verify clipboard success. Review the content before sharing. These are illustrative controls, not a captured screenshot.
