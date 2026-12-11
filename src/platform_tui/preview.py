@@ -1,9 +1,8 @@
 """Bounded local previews using the authenticated S3 client."""
 import json
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
+import io
+from collections import OrderedDict
 
 TEXT_LIMIT = 256 * 1024
 RASTER_LIMIT = 32 * 1024 * 1024
@@ -33,27 +32,112 @@ def preview(cloud, bucket, key, size):
         return {"text": value, "lexer": LEXERS[suffix], "note": "Partial preview (256 KiB maximum)" if truncated else "Text preview"}
     if suffix not in (".tif", ".tiff"):
         raise ValueError("No preview available for this file type")
-    gdal = shutil.which("gdal_translate")
-    if not gdal:
-        raise ValueError("Raster preview requires system gdal_translate (optional)")
-    if size is None or size > RASTER_LIMIT:
-        raise ValueError("Raster exceeds 32 MiB safe local preview limit; large remote raster range reader is not implemented")
-    data = read_bytes(cloud, bucket, key, RASTER_LIMIT)
-    if len(data) != size:
-        raise ValueError("Incomplete raster response")
-    with tempfile.TemporaryDirectory(prefix="ptui-preview-") as directory:
-        source = Path(directory) / "source.tif"
-        output = Path(directory) / "preview.xyz"
-        source.write_bytes(data)
-        import os
-        env = dict(os.environ, GDAL_CACHEMAX="32", GDAL_NUM_THREADS="1", GDAL_PAM_ENABLED="NO")
-        result = subprocess.run([gdal, "-q", "-b", "1", "-outsize", "64", "32", "-r", "nearest", "-of", "XYZ", str(source), str(output)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-        if result.returncode:
-            raise ValueError("Local GDAL raster preview failed")
-        values = [float(line.split()[2]) for line in output.read_text().splitlines() if len(line.split()) >= 3]
-        import math
-        finite = [v for v in values if math.isfinite(v)]
-        lo, hi = (min(finite), max(finite)) if finite else (0, 0)
-        ramp = " .:-=+*#%@"
-        pixels = [ramp[int((v-lo)/(hi-lo)*9)] if math.isfinite(v) and hi > lo else " " for v in values]
-        return {"text": "\n".join("".join(pixels[i:i+64]) for i in range(0,len(pixels),64)), "lexer": "text", "note": "Local band 1 grayscale sample; 64 x 32; NoData not masked"}
+    return raster_preview(cloud, bucket, key)
+
+class RangeReader(io.RawIOBase):
+    """Seekable, bounded S3 reader. Never falls back to a full GET."""
+    block = 256 * 1024
+    def __init__(self, cloud, bucket, key, size, etag):
+        super().__init__()
+        self.cloud, self.bucket, self.key = cloud, bucket, key
+        self.size, self.etag, self.pos = size, etag, 0
+        self.cache = OrderedDict()
+        self.received = 0
+
+    def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.pos
+
+    def seek(self, offset, whence=0):
+        pos = offset if whence == 0 else self.pos + offset if whence == 1 else self.size + offset
+        if pos < 0:
+            raise ValueError("Negative raster seek")
+        self.pos = pos
+        return pos
+
+    def read(self, n=-1):
+        n = min(n if n >= 0 else self.size-self.pos, self.size-self.pos)
+        if n <= 0:
+            return b""
+        if n > 8 * 1024 * 1024:
+            raise ValueError("Raster read exceeds per-request budget")
+        out = bytearray()
+        while n:
+            start = self.pos // self.block * self.block
+            end = min(start+self.block, self.size)-1
+            if start not in self.cache:
+                length = end-start+1
+                if self.received + length > RASTER_LIMIT:
+                    raise ValueError("Raster preview transfer budget exhausted")
+                args = dict(Bucket=self.bucket, Key=self.key, Range=f"bytes={start}-{end}")
+                if self.etag:
+                    args["IfMatch"] = self.etag
+                response = self.cloud.request("get_object", **args)
+                body = response["Body"]
+                try:
+                    if response.get("ContentRange") != f"bytes {start}-{end}/{self.size}":
+                        raise ValueError("Storage did not honor raster byte range")
+                    data = body.read(length)
+                    if len(data) != length:
+                        raise ValueError("Incomplete raster byte range")
+                finally:
+                    body.close()
+                self.received += length
+                self.cache[start] = data
+                if len(self.cache) > 16:
+                    self.cache.popitem(last=False)
+            self.cache.move_to_end(start)
+            offset = self.pos-start
+            piece = self.cache[start][offset:offset+n]
+            out.extend(piece)
+            self.pos += len(piece)
+            n -= len(piece)
+        return bytes(out)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+def raster_preview(cloud, bucket, key):
+    try:
+        import rasterio
+        import numpy as np
+        from rasterio.windows import Window
+    except ImportError:
+        raise ValueError("Install optional raster support: pip install 'harbor-tui[raster]'") from None
+    meta = cloud.request("head_object", Bucket=bucket, Key=key)
+    size, etag = meta["ContentLength"], meta.get("ETag")
+    if not size or not etag:
+        raise ValueError("Raster size and ETag required for consistent range reads")
+    readers = []
+    def opener(path, mode="rb"):
+        if path != "preview.tif":
+            raise FileNotFoundError(path)
+        reader = RangeReader(cloud, bucket, key, size, etag)
+        readers.append(reader)
+        return reader
+    try:
+        with rasterio.Env(GDAL_CACHEMAX=16*1024*1024, GDAL_NUM_THREADS="1", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+            with rasterio.open("preview.tif", opener=opener, driver="GTiff", sharing=False) as src:
+                bh, bw = src.block_shapes[0]
+                if bh*bw*np.dtype(src.dtypes[0]).itemsize*src.count > 16*1024*1024:
+                    raise ValueError("Raster block exceeds local decode budget")
+                if src.overviews(1):
+                    window = Window(0, 0, src.width, src.height)
+                    scope = "overview"
+                else:
+                    w, h = min(src.width, 512), min(src.height, 512)
+                    window = Window((src.width-w)//2, (src.height-h)//2, w, h)
+                    scope = "central window (no overview)"
+                arr = src.read(1, window=window, out_shape=(32,64), masked=True)
+                arr = np.ma.masked_invalid(arr.astype("float64"))
+                values = arr.compressed()
+                lo, hi = (float(values.min()), float(values.max())) if values.size else (0,0)
+                ramp = " .:-=+*#%@"
+                lines = ["".join(" " if np.ma.is_masked(v) else ramp[min(9,max(0,int((float(v)-lo)/(hi-lo)*9)))] if hi>lo else "=" for v in row) for row in arr]
+                note = f"Band 1 | {scope} | {src.width} x {src.height} | {src.crs} | sampled range {lo:g} to {hi:g}"
+        return {"text": "\n".join(lines), "lexer": "text", "note": note + f" | {sum(r.received for r in readers):,} bytes fetched"}
+    finally:
+        for reader in readers:
+            reader.close()
