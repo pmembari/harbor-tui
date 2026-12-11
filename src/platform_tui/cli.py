@@ -28,6 +28,19 @@ def build_parser():
     return p
 
 
+def open_aws(profile, region, endpoint):
+    from .app import AwsLogin, AwsBrowser
+    while True:
+        login = AwsLogin(profile, region, endpoint)
+        login.run()
+        if login.cloud is None:
+            return
+        cloud = login.cloud
+        profile, region, endpoint = cloud.profile or "", cloud.region or "", cloud.endpoint or ""
+        if AwsBrowser(cloud).run() != "reconnect":
+            return
+
+
 def aws_command(cloud, arguments):
     if not arguments:
         from .app import AwsBrowser
@@ -59,6 +72,9 @@ def main(argv=None):
     try:
         check_endpoint(args.endpoint_url)
         if args.workspace == "aws":
+            if not remainder:
+                open_aws(args.profile, args.region, args.endpoint_url)
+                return 0
             cloud = Cloud(args.profile, args.region, args.endpoint_url)
             result = aws_command(cloud, remainder)
         elif args.workspace == "harbor":
@@ -82,7 +98,7 @@ def main(argv=None):
                     from harbor_tui.cli import main as harbor_main
                     harbor_main(["--registry", args.registry])
                 else:
-                    AwsBrowser(Cloud(args.profile, args.region, args.endpoint_url)).run()
+                    open_aws(args.profile, args.region, args.endpoint_url)
             # unreachable
         if isinstance(result, int):
             return result

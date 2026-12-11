@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import shutil
+import subprocess
 
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
@@ -19,7 +21,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Static
 
 from harbor_tui.support import native_copy, redact
 
-from .aws import Cloud, check_endpoint, printable
+from .aws import Cloud, check_endpoint, printable, profiles
 
 
 THEME = """
@@ -101,6 +103,80 @@ class WorkspaceMenu(App):
         self.exit()
 
 
+class AwsLogin(App):
+    TITLE = "Platform TUI | AWS authentication"
+    CSS = THEME
+    BINDINGS = [("escape", "quit", "Cancel")]
+
+    def __init__(self, profile="", region="", endpoint=""):
+        super().__init__()
+        self.profile, self.region, self.endpoint = profile, region, endpoint
+        self.cloud = None
+
+    def compose(self):
+        yield Header()
+        with VerticalScroll(id="home-panel"):
+            yield Static("AWS authentication", id="heading")
+            yield Static("AWS profile (blank uses default credential chain)")
+            yield Input(value=self.profile, id="profile")
+            yield Static("Region")
+            yield Input(value=self.region, id="region")
+            yield Static("S3 endpoint (optional)")
+            yield Input(value=self.endpoint, id="endpoint")
+            yield Static("", id="profiles", markup=False)
+            with Horizontal(classes="row"):
+                yield Button("Connect", id="connect", variant="primary")
+                yield Button("SSO login", id="sso")
+                yield Button("Cancel", id="cancel")
+            yield Static("Connect uses existing AWS credentials. SSO login opens the AWS sign-in flow.", id="auth-status", markup=False)
+        yield Footer()
+
+    async def on_mount(self):
+        try:
+            names = await asyncio.to_thread(profiles)
+            self.query_one("#profiles", Static).update("Available profiles: " + ", ".join(names))
+        except Exception:
+            self.query_one("#profiles", Static).update("Could not read AWS profiles.")
+
+    async def on_button_pressed(self, event):
+        choice = event.button.id
+        if choice == "cancel":
+            self.exit()
+            return
+        if choice not in ("connect", "sso"):
+            return
+        profile = self.query_one("#profile", Input).value.strip()
+        region = self.query_one("#region", Input).value.strip()
+        endpoint = self.query_one("#endpoint", Input).value.strip()
+        status = self.query_one("#auth-status", Static)
+        try:
+            check_endpoint(endpoint)
+            if choice == "sso":
+                executable = shutil.which("aws")
+                if not executable:
+                    status.update("AWS CLI v2 is required for SSO login. Install it and retry.")
+                    return
+                command = [executable, "sso", "login", "--use-device-code"]
+                if profile:
+                    command.extend(["--profile", profile])
+                # AWS owns the interactive sign-in; never capture its tokens or device code.
+                with self.suspend():
+                    result = subprocess.run(command, check=False)
+                if result.returncode:
+                    status.update("SSO login did not complete. Retry or choose another profile.")
+                    return
+            status.update("Verifying connection...")
+            cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
+            if endpoint:
+                await asyncio.to_thread(cloud.buckets)
+            else:
+                await asyncio.to_thread(cloud.identity)
+            self.cloud = cloud
+            self.exit()
+        except Exception as exc:
+            status.update(str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else "Authentication failed. Check profile and network.")
+
+
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
     CSS = THEME
@@ -148,6 +224,7 @@ class AwsBrowser(App):
             with Horizontal(classes="row"):
                 yield Button("Copy view JSON", id="copy-view")
                 yield Button("Save report", id="save-report")
+                yield Button("Reconnect", id="reconnect")
                 yield Button("Workspaces (q)", id="menu")
         yield DataTable(id="table", cursor_type="row")
         with VerticalScroll(id="details"):
@@ -384,7 +461,9 @@ class AwsBrowser(App):
 
     async def on_button_pressed(self, event):
         control = event.button.id
-        if control == "menu":
+        if control == "reconnect":
+            self.exit("reconnect")
+        elif control == "menu":
             self.exit()
         elif control == "buckets":
             await self.show_buckets()
