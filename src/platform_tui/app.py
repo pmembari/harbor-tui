@@ -424,6 +424,7 @@ class AwsBrowser(App):
         self.generation = 0
         self.capabilities = {}
         self.activity = []
+        self.inventories = {}
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -449,6 +450,8 @@ class AwsBrowser(App):
                 yield Button("Copy S3 URI", id="copy-uri")
             with Horizontal(classes="row"):
                 yield Button("Inspect folder", id="inspect-prefix")
+                yield Button("Index bucket", id="index-bucket")
+                yield Button("Live refresh", id="live-refresh")
                 yield Button("Upload", id="upload")
                 yield Button("Download", id="download")
                 yield Button("Copy object", id="copy-object")
@@ -597,6 +600,24 @@ class AwsBrowser(App):
             self.next_token = None
         self.mode = "objects"
         self.query_one("#path", Static).update("s3://" + self.bucket + "/" + self.prefix)
+        cached = self.inventories.get(self.bucket)
+        if cached and not append:
+            folders, objects = set(), []
+            for item in cached["objects"]:
+                key = item["key"]
+                if not key.startswith(self.prefix) or key == self.prefix:
+                    continue
+                relative = key[len(self.prefix):]
+                if "/" in relative:
+                    folders.add(self.prefix + relative.split("/", 1)[0] + "/")
+                else:
+                    objects.append({"kind": "object", **item})
+            self.rows = [{"kind": "folder", "key": p} for p in sorted(folders)] + objects
+            self.render_rows()
+            self._details({"source": "cached inventory", "complete": cached["complete"], "items_loaded": len(self.rows), "indexed_objects": len(cached["objects"])})
+            self._status("Cached inventory | " + str(len(self.rows)) + " items | Live refresh to update")
+            self.log_event("inventory", "cache-hit", scope=self.bucket + "/" + self.prefix)
+            return
         token = self.next_token if append else None
         await self._load(lambda: self.cloud.objects(self.bucket, self.prefix, token), append=append)
 
@@ -673,11 +694,35 @@ class AwsBrowser(App):
                            "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else type(exc).__name__})
             self._status(name + " failed; see details")
 
+    async def index_bucket(self):
+        if self.mode != "objects" and not self.use_target():
+            return
+        bucket = self.bucket
+        started = time.monotonic()
+        self.log_event("IndexBucket", "started", scope=bucket)
+        self._status("Indexing bucket metadata (up to 100,000 objects)...")
+        try:
+            result = await asyncio.to_thread(self.cloud.inventory, bucket)
+        except Exception as exc:
+            self.log_event("IndexBucket", "failed", scope=bucket, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None))
+            self._status("Index failed; live browsing remains available")
+            return
+        self.inventories[bucket] = result
+        self.log_event("IndexBucket", "succeeded", scope=bucket, count=len(result["objects"]), complete=result["complete"], duration_ms=round((time.monotonic()-started)*1000))
+        if self.bucket == bucket and self.mode == "objects":
+            await self.show_objects()
+
     async def inspect_folder(self):
         if self.mode != "objects" and not self.use_target():
             return
         prefix = self.selected["key"] if self.selected and self.selected.get("kind") == "folder" else self.prefix
         bucket = self.bucket
+        cached = self.inventories.get(bucket)
+        if cached:
+            rows = [item for item in cached["objects"] if item["key"].startswith(prefix)]
+            self._details({"source": "cached inventory", "prefix": prefix, "objects": len(rows), "bytes": sum(item["size"] for item in rows), "complete": cached["complete"]})
+            self.log_event("InspectPrefix", "cache-hit", scope=bucket + "/" + prefix)
+            return
         await self.resource_operation("ListObjectsV2", bucket + "/" + prefix, lambda: self.cloud.inspect_prefix(bucket, prefix))
 
     def use_target(self):
@@ -714,6 +759,7 @@ class AwsBrowser(App):
                 return
             source, destination = result
             if action == "Upload":
+                self.inventories.pop(bucket, None)
                 await self.resource_operation("PutObject", bucket + "/" + destination, lambda: self.cloud.upload(bucket, destination, source))
             elif action == "Download":
                 await self.resource_operation("GetObject", bucket + "/" + key, lambda: self.cloud.download(bucket, key, destination))
@@ -722,6 +768,7 @@ class AwsBrowser(App):
                 if not destination.startswith("s3://") or not dest_bucket or not dest_key:
                     self.notify("Enter s3://bucket/key", severity="warning")
                     return
+                self.inventories.pop(dest_bucket, None)
                 await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
         self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ""), confirmed)
 
@@ -757,6 +804,7 @@ class AwsBrowser(App):
         if self.mode != "objects" or not self.bucket:
             if not self.use_target():
                 return
+        self.inventories.pop(self.bucket, None)
         self.log_event("retry-bucket", "requested", scope=self.bucket + "/" + self.prefix)
         await self.show_objects()
 
@@ -835,6 +883,11 @@ class AwsBrowser(App):
             await self.action_refresh()
         elif control == "back":
             await self.action_back()
+        elif control == "index-bucket":
+            await self.index_bucket()
+        elif control == "live-refresh":
+            self.inventories.pop(self.bucket, None)
+            await self.retry_bucket()
         elif control == "inspect-prefix":
             await self.inspect_folder()
         elif control in ("upload", "download", "copy-object"):

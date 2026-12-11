@@ -161,6 +161,23 @@ class Cloud:
         except (BotoCoreError, ClientError) as exc:
             raise safe_error(exc) from None
 
+    def inventory(self, bucket, prefix="", limit=100000):
+        """Bounded recursive metadata scan; never downloads object bodies."""
+        rows, token = [], None
+        while len(rows) < limit:
+            args = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": min(1000, limit-len(rows))}
+            if token:
+                args["ContinuationToken"] = token
+            data = self.request("list_objects_v2", **args)
+            rows.extend({"key": item["Key"], "size": item.get("Size", 0),
+                         "modified": printable(item.get("LastModified")),
+                         "etag": item.get("ETag", ""), "storage_class": item.get("StorageClass", "")}
+                        for item in data.get("Contents", []))
+            token = data.get("NextContinuationToken")
+            if not token:
+                break
+        return {"objects": rows, "complete": not bool(token), "prefix": prefix}
+
     def inspect_prefix(self, bucket, prefix=""):
         count = size = 0
         token = None
