@@ -6,6 +6,8 @@ selector when that application closes. S3 operations use explicit confirmation f
 from __future__ import annotations
 
 import asyncio
+import time
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Static
+from textual.widgets import Button, DataTable, Footer, Header, Input, Static, RichLog
 
 from harbor_tui.support import native_copy, redact, save_report, clipboard_status, plain
 
@@ -336,7 +338,7 @@ class TransferDialog(ModalScreen):
 
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
-    CSS = THEME
+    CSS = THEME + "\n#activity-log { height: 1fr; min-height: 4; border: round #334155; }"
     BINDINGS = [
         ("escape", "back", "Back"),
         ("r", "refresh", "Refresh"),
@@ -360,6 +362,7 @@ class AwsBrowser(App):
         self.details_data = {}
         self.generation = 0
         self.capabilities = {}
+        self.activity = []
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -389,6 +392,7 @@ class AwsBrowser(App):
                 yield Button("Copy object", id="copy-object")
             with Horizontal(classes="row"):
                 yield Button("Copy view JSON", id="copy-view")
+                yield Button("Copy logs", id="copy-logs")
                 yield Button("Save report", id="save-report")
                 yield Button("Reconnect", id="reconnect")
                 yield Button("Workspaces (q)", id="menu")
@@ -396,6 +400,8 @@ class AwsBrowser(App):
         with VerticalScroll(id="details"):
             yield Static("Details", id="details-title", classes="panel-title")
             yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+        yield Static("Activity log (session)", classes="panel-title")
+        yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
         yield Footer()
 
     def _connection_label(self):
@@ -404,7 +410,20 @@ class AwsBrowser(App):
                 + (" | S3 endpoint: " + self.cloud.endpoint if self.cloud.endpoint else ""))
 
     async def on_mount(self):
+        self.log_event("session", "opened", authentication_method=getattr(self.cloud, "auth_method", "unknown"))
         await self.show_buckets()
+
+    def log_event(self, action, outcome, **fields):
+        entry = {"timestamp": datetime.now(timezone.utc).isoformat(), "action": action, "outcome": outcome, "view": self.mode, "bucket": self.bucket, "prefix": self.prefix, **fields}
+        entry = json.loads(redact(json.dumps(entry, default=str)))
+        self.activity.append(entry)
+        self.activity = self.activity[-1000:]
+        self.query_one("#activity-log", RichLog).write(json.dumps(entry, ensure_ascii=False))
+
+    def notify(self, message, *args, **kwargs):
+        if self.query("#activity-log"):
+            self.log_event("notification", kwargs.get("severity", "information"), message=str(message))
+        return super().notify(message, *args, **kwargs)
 
     def _status(self, message):
         self.query_one("#status", Static).update(message)
@@ -467,6 +486,7 @@ class AwsBrowser(App):
             return
         row = self.visible_rows[int(key)]
         self.selected = row
+        self.log_event("row-selected", "selected", resource=row.get("key", row.get("name", "")))
         if self.mode == "buckets":
             self.bucket, self.prefix = row["name"], ""
             await self.show_objects()
@@ -513,6 +533,8 @@ class AwsBrowser(App):
         operation_name = {"buckets": "ListBuckets", "objects": "ListObjectsV2", "identity": "GetCallerIdentity", "instances": "DescribeInstances"}[self.mode]
         scope = self.bucket + "/" + self.prefix if self.mode == "objects" else ""
         capability = operation_name + (":" + scope if scope else "")
+        started = time.monotonic()
+        self.log_event(operation_name, "started", scope=scope)
         self._status(self._connection_label() + " | Loading...")
         try:
             result = await asyncio.to_thread(operation)
@@ -520,6 +542,7 @@ class AwsBrowser(App):
             if generation != self.generation:
                 return
             denied = getattr(exc, "denied", False)
+            self.log_event(operation_name, "denied" if denied else "failed", scope=scope, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None), duration_ms=round((time.monotonic()-started)*1000), error_type=type(exc).__name__)
             self.capabilities[capability] = "denied" if denied else "unknown"
             self._status("Bucket discovery denied. Enter a known bucket and click Open bucket." if denied and self.mode == "buckets" else "Operation denied for this resource." if denied else "Operation failed; permission not established.")
             self._details({"operation": operation_name, "scope": scope, "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""), "http_status": getattr(exc, "http_status", None), "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
@@ -528,6 +551,7 @@ class AwsBrowser(App):
             return
         if generation != self.generation:
             return
+        self.log_event(operation_name, "succeeded", scope=scope, duration_ms=round((time.monotonic()-started)*1000))
         self.capabilities[capability] = "allowed"
         if self.mode == "objects":
             folders = [{"kind": "folder", "key": p} for p in result["folders"]]
@@ -549,12 +573,16 @@ class AwsBrowser(App):
 
     async def resource_operation(self, name, scope, call):
         capability = name + ":" + scope
+        started = time.monotonic()
+        self.log_event(name, "started", scope=scope)
         try:
             value = await asyncio.to_thread(call)
+            self.log_event(name, "succeeded", scope=scope, duration_ms=round((time.monotonic()-started)*1000))
             self.capabilities[capability] = "allowed"
             self._details(value)
             self._status(name + " succeeded")
         except Exception as exc:
+            self.log_event(name, "denied" if getattr(exc, "denied", False) else "failed", scope=scope, api_operation=getattr(exc, "operation", ""), error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None), duration_ms=round((time.monotonic()-started)*1000), error_type=type(exc).__name__)
             self.capabilities[capability] = "denied" if getattr(exc, "denied", False) else "unknown"
             self._details({"operation": getattr(exc, "operation", "") or name, "scope": scope,
                            "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""),
@@ -579,6 +607,7 @@ class AwsBrowser(App):
             self.notify("Select an object first")
             return
         async def confirmed(result):
+            self.log_event(action, "confirmed" if result else "cancelled")
             if not result:
                 return
             source, destination = result
@@ -599,22 +628,14 @@ class AwsBrowser(App):
             self.notify("Select an S3 object.", severity="warning")
             return
         bucket, key = self.bucket, self.selected["key"]
-        try:
-            value = await asyncio.to_thread(self.cloud.object_details, bucket, key)
-            if self.bucket == bucket and self.selected and self.selected.get("key") == key:
-                self._details(value)
-        except Exception as exc:
-            self.notify(str(exc) if type(exc).__name__ == "CloudError" else "Object inspection failed", severity="error")
+        await self.resource_operation("HeadObject", bucket + "/" + key, lambda: self.cloud.object_details(bucket, key))
 
     async def show_versions(self):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
             return
-        try:
-            value = await asyncio.to_thread(self.cloud.versions, self.bucket, self.selected["key"])
-            self._details({"object": self.selected["key"], "versions": value, "limit": 100})
-        except Exception as exc:
-            self.notify(str(exc) if type(exc).__name__ == "CloudError" else "Version inspection failed", severity="error")
+        bucket, key = self.bucket, self.selected["key"]
+        await self.resource_operation("ListObjectVersions", bucket + "/" + key, lambda: {"object": key, "versions": self.cloud.versions(bucket, key), "limit": 100})
 
     async def action_back(self):
         if self.mode == "objects":
@@ -652,7 +673,7 @@ class AwsBrowser(App):
             "region": self.cloud.region or self.cloud.session.region_name,
             "endpoint": self.cloud.endpoint, "authentication_method": getattr(self.cloud, "auth_method", "unknown"), "view": self.mode,
             "bucket": self.bucket, "prefix": self.prefix,
-            "rows": self.visible_rows, "details": self.details_data, "observed_capabilities": self.capabilities
+            "rows": self.visible_rows, "details": self.details_data, "observed_capabilities": self.capabilities, "activity_log": self.activity
         }), indent=2, ensure_ascii=False, default=str)
 
     def _copy(self, text):
@@ -682,6 +703,7 @@ class AwsBrowser(App):
 
     async def on_button_pressed(self, event):
         control = event.button.id
+        self.log_event("button", "clicked", button=control)
         if control == "open-bucket":
             name = self.query_one("#open-bucket-name", Input).value.strip()
             if not name or "/" in name or any(c.isspace() for c in name):
@@ -718,6 +740,8 @@ class AwsBrowser(App):
                 self.notify("No additional S3 page.", severity="information")
         elif control == "copy-uri":
             self.action_copy_uri()
+        elif control == "copy-logs":
+            self._copy(json.dumps(self.activity, indent=2, ensure_ascii=False))
         elif control == "copy-view":
             self.action_copy_view()
         elif control == "save-report":
