@@ -73,7 +73,10 @@ class Cloud:
         self.profile = profile or None
         self.region = region or None
         self.endpoint = check_endpoint(endpoint)
-        self.session = session or boto3.Session(profile_name=self.profile, region_name=self.region)
+        try:
+            self.session = session or boto3.Session(profile_name=self.profile, region_name=self.region)
+        except (BotoCoreError, ClientError, NoCredentialsError, ProfileNotFound) as exc:
+            raise safe_error(exc) from None
 
     def client(self, service: str):
         kw = {}
