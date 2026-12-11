@@ -168,7 +168,7 @@ class AwsLogin(SafeDiagnostics, App):
             with Horizontal(classes="row"):
                 yield Button("Previous connection", id="history-next")
                 yield Button("Clear history", id="history-clear")
-            yield Static("AWS profile (blank uses default credential chain)")
+            yield Static("AWS CLI profile (~/.aws/config and ~/.aws/credentials; blank uses default chain)")
             yield Input(value=self.profile, id="profile")
             yield Static("Region")
             yield Input(value=self.region, id="region")
@@ -185,9 +185,10 @@ class AwsLogin(SafeDiagnostics, App):
             yield Static("", id="profiles", markup=False)
             with Horizontal(classes="row"):
                 yield Button("Connect", id="connect", variant="primary")
+                yield Button("AWS configure", id="configure")
                 yield Button("SSO login", id="sso")
                 yield Button("Cancel", id="cancel")
-            yield Static("Connect uses existing AWS credentials. SSO login opens the AWS sign-in flow.", id="auth-status", markup=False)
+            yield Static("Leave keys blank to reuse aws configure credentials. AWS configure opens the native CLI.", id="auth-status", markup=False)
             with Horizontal(classes="row"):
                 yield Button("Copy view", id="diagnostic-copy")
                 yield Button("Save report", id="diagnostic-save")
@@ -229,6 +230,21 @@ class AwsLogin(SafeDiagnostics, App):
         if choice == "cancel":
             self.exit()
             return
+        if choice == "configure":
+            executable = shutil.which("aws")
+            status = self.query_one("#auth-status", Static)
+            if not executable:
+                status.update("AWS CLI is not installed.")
+                return
+            profile = self.query_one("#profile", Input).value.strip()
+            command = [executable, "configure"]
+            if profile:
+                command.extend(["--profile", profile])
+            with self.suspend():
+                result = subprocess.run(command, check=False)
+            status.update("AWS configuration updated. Leave keys blank and Connect." if result.returncode == 0 else "AWS configure did not complete.")
+            await self.on_mount()
+            return
         if choice not in ("connect", "sso"):
             return
         profile = self.query_one("#profile", Input).value.strip()
@@ -268,6 +284,11 @@ class AwsLogin(SafeDiagnostics, App):
                 cloud = await asyncio.to_thread(Cloud, None, region, endpoint, session=session)
             else:
                 cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
+            credentials = await asyncio.to_thread(cloud.session.get_credentials)
+            if credentials is None:
+                status.update("No AWS credentials found. Run AWS configure or choose a configured profile.")
+                return
+            cloud.auth_method = credentials.method
             bucket = self.query_one("#bucket", Input).value.strip()
             cloud.initial_bucket = bucket
             if not endpoint:
@@ -629,7 +650,7 @@ class AwsBrowser(App):
         return json.dumps(printable({
             "workspace": "AWS/S3", "profile": self.cloud.profile or "default",
             "region": self.cloud.region or self.cloud.session.region_name,
-            "endpoint": self.cloud.endpoint, "view": self.mode,
+            "endpoint": self.cloud.endpoint, "authentication_method": getattr(self.cloud, "auth_method", "unknown"), "view": self.mode,
             "bucket": self.bucket, "prefix": self.prefix,
             "rows": self.visible_rows, "details": self.details_data, "observed_capabilities": self.capabilities
         }), indent=2, ensure_ascii=False, default=str)
