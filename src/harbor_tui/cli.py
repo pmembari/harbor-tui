@@ -10,6 +10,13 @@ import sys
 from urllib.parse import quote, urlsplit
 
 import httpx
+from rich.console import Console
+from rich.text import Text
+from rich.syntax import Syntax
+
+
+def terminal_error(message):
+    Console(stderr=True).print(Text("✗ " + message, style="bold red"))
 
 from .__about__ import __version__
 from .auth import docker_credentials
@@ -107,6 +114,8 @@ def resolve_auth(registry, username=None):
 def display(data, fmt):
     if fmt == "json":
         print(json.dumps(data, indent=2, sort_keys=True))
+    elif sys.stdout.isatty() and not isinstance(data, list):
+        Console().print(Syntax(json.dumps(data, indent=2, sort_keys=True), "json", theme="monokai", background_color="default", word_wrap=True))
     elif isinstance(data, list):
         if not data:
             print("(empty)")
@@ -320,14 +329,14 @@ def main(argv=None):
         return 0
     except httpx.HTTPStatusError as exc:
         logger.warning("Harbor API HTTP %d", exc.response.status_code)
-        print(f"Harbor API returned HTTP {exc.response.status_code}", file=sys.stderr)
+        terminal_error(f"Harbor API returned HTTP {exc.response.status_code}")
     except (httpx.RequestError, ValueError, RuntimeError, OSError) as exc:
         logger.warning("Command failure class=%s", type(exc).__name__)
         # Never echo HTTPX exceptions containing userinfo or auth headers.
         if isinstance(exc, httpx.RequestError):
-            print("Harbor API connection failed", file=sys.stderr)
+            terminal_error("Harbor API connection failed")
         else:
-            print(str(exc), file=sys.stderr)
+            terminal_error(str(exc))
     return 1
 
 
