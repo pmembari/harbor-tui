@@ -1,0 +1,80 @@
+"""Export logical UI content without screenshots or authentication inputs."""
+import io
+import json
+import re
+from rich.console import Console
+from textual.containers import Horizontal
+from textual.widgets import Button, Static, Input, Select, Checkbox, DataTable, Tree
+
+SENSITIVE = re.compile(r'(?i)(password|secret|token|authorization|credential|cookie|api[_-]?key|auth)')
+
+def redact(value, secret=None):
+    if secret:
+        value = value.replace(secret, "[REDACTED]")
+    value = re.sub(r'(?i)(https?://)[^/\s@]+@', r'\1[REDACTED]@', value)
+    value = re.sub(r'(?im)(authorization\s*[:=]\s*)(?:basic|bearer)\s+[^\s",]+', r'\1[REDACTED]', value)
+    return re.sub(r'(?i)(["\']?(?:password|secret|token|access_token|refresh_token|cli_secret|cookie|auth|api_key)["\']?\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|[^\s,}]+)', r'\1"[REDACTED]"', value)
+
+def plain(renderable):
+    output = io.StringIO()
+    Console(file=output, width=240, color_system=None, markup=False, highlight=False).print(renderable)
+    return output.getvalue().strip()
+
+def snapshot(screen):
+    result = {"screen": type(screen).__name__, "widgets": []}
+    # Connection dialogs may contain secrets even in non-password fields.
+    if type(screen).__name__ == "ReconnectDialog":
+        return json.dumps(result, indent=2)
+    for widget in screen.query("*"):
+        if not widget.display or isinstance(widget, SupportBar) or widget.id in ("support-copy-logs", "support-copy-view", "support-copy-both"):
+            continue
+        key = widget.id or ""
+        if SENSITIVE.search(key):
+            continue
+        item = {"type": type(widget).__name__, "id": widget.id}
+        if isinstance(widget, Input):
+            if widget.password:
+                continue
+            item["value"] = widget.value
+        elif isinstance(widget, (Select, Checkbox)):
+            item["value"] = str(widget.value)
+        elif isinstance(widget, Button):
+            item.update(label=str(widget.label), disabled=widget.disabled)
+        elif isinstance(widget, Static):
+            item["text"] = plain(widget.render())
+        elif isinstance(widget, DataTable):
+            item["columns"] = [str(column.label) for column in widget.columns.values()]
+            item["rows"] = [[plain(cell) for cell in widget.get_row_at(i)] for i in range(widget.row_count)]
+            item["cursor_row"] = widget.cursor_row
+        elif isinstance(widget, Tree):
+            def node_data(node):
+                return {"label": str(node.label), "expanded": node.is_expanded,
+                        "children": [node_data(child) for child in node.children]}
+            item["tree"] = node_data(widget.root)
+        else:
+            continue
+        result["widgets"].append(item)
+    return json.dumps(result, indent=2, ensure_ascii=False)
+
+class SupportBar(Horizontal):
+    DEFAULT_CSS = """
+    SupportBar { height: 3; }
+    SupportBar Button { width: 1fr; min-width: 10; }
+    """
+    def compose(self):
+        yield Button("Copy logs", id="support-copy-logs")
+        yield Button("Copy view", id="support-copy-view")
+        yield Button("Copy both", id="support-copy-both")
+
+    def on_button_pressed(self, event):
+        event.stop()
+        try:
+            if event.button.id == "support-copy-logs":
+                value = self.app.support_logs()
+            elif event.button.id == "support-copy-view":
+                value = self.app.support_snapshot()
+            else:
+                value = self.app.support_snapshot() + "\n\nLOGS\n" + self.app.support_logs()
+            self.app.copy_support(value)
+        except Exception:
+            self.app.notify("Could not export current diagnostics.", severity="warning")
