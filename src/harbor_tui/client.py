@@ -1,5 +1,6 @@
 from urllib.parse import quote
 import httpx
+from .retry import async_request
 
 class Harbor:
     def __init__(self, url, username, secret):
@@ -10,7 +11,7 @@ class Harbor:
         rows = []
         page = 1
         while True:
-            response = await self.client.get(path, params={"page": page, "page_size": 100})
+            response = await async_request(self.client, "GET", path, params={"page": page, "page_size": 100})
             response.raise_for_status()
             batch = response.json()
             rows.extend(batch)
