@@ -91,3 +91,61 @@ def test_viewport_bounds_when_rasterio_installed():
     assert zoomed.row_off + zoomed.height <= 19691
     no_ovr = viewport_window(18293, 19691, zoom=1, has_overviews=False)
     assert (no_ovr.width, no_ovr.height) == (2048, 2048)
+
+
+def test_remote_rasterio_preview_uses_only_s3_byte_ranges():
+    """Exercise Rasterio + the custom seekable S3 reader, never a full GET."""
+    import io
+    import numpy as np
+    import pytest
+    rasterio = pytest.importorskip("rasterio")
+    from rasterio.io import MemoryFile
+    from rasterio.enums import Resampling
+    from platform_tui.preview import raster_preview
+
+    values = np.linspace(0, 1, 512 * 512, dtype="float32").reshape((512, 512))
+    with MemoryFile() as mem:
+        with mem.open(driver="GTiff", width=512, height=512, count=1,
+                      dtype="float32", compress="deflate", tiled=True,
+                      blockxsize=128, blockysize=128, crs="EPSG:4326",
+                      transform=rasterio.transform.from_bounds(0, 0, 1, 1, 512, 512)) as writer:
+            writer.write(values, 1)
+            writer.build_overviews([2, 4], Resampling.average)
+        content = bytes(mem.getbuffer())
+
+    class Body(io.BytesIO):
+        pass
+
+    class FakeStorage:
+        def __init__(self):
+            self.ranges = []
+
+        def request(self, operation, **kwargs):
+            if operation == "head_object":
+                return {"ContentLength": len(content), "ETag": '"stable"'}
+            assert operation == "get_object"
+            assert kwargs.get("IfMatch") == '"stable"'
+            assert kwargs.get("Range", "").startswith("bytes=")
+            begin, end = [int(x) for x in kwargs["Range"][6:].split("-")]
+            assert begin <= end < len(content)
+            self.ranges.append((begin, end))
+            return {
+                "ContentRange": f"bytes {begin}-{end}/{len(content)}",
+                "Body": Body(content[begin:end+1]),
+            }
+
+    storage = FakeStorage()
+    first = raster_preview(storage, "bucket", "test.tif", width=64, height=48)
+    assert storage.ranges
+    assert first["raster_info"]["band"] == 1
+    assert first["raster_info"]["crs"] == "EPSG:4326"
+    assert first["raster_stats"]["valid"] > 0
+    assert len(first["histogram"]) == 32
+    first_window = first["raster_info"]["window"]
+
+    second = raster_preview(storage, "bucket", "test.tif", width=64, height=48,
+                            zoom=4.0, center=(0.7, 0.6))
+    window = second["raster_info"]["window"]
+    assert window[2] < first_window[2]
+    assert window[3] < first_window[3]
+    assert second["raster_stats"]["valid"] > 0
