@@ -17,3 +17,18 @@ If private projects disappear (HTTP 200 with an empty list), or HTTP 401 occurs,
 ### Permission-aware operations
 
 The management console checks server-reported scoped permissions before approving a write or running a pull. CLI writes also check permissions before execution; CLI dry runs remain offline. Unknown permissions block approval. Copy is conservatively blocked until source permissions can be verified. Harbor remains authoritative: immutability, quotas, external client identity and other policies may still reject an operation. Permission checks do not modify roles or grant access.
+
+## Docker configuration and connection diagnostics
+
+In Connection or Reconnect, select a Docker directory using Browse, or enter its config.json path directly. Reload Docker reads matching credentials without modifying the file. Connect uses a manually entered secret when present, otherwise Docker credentials.
+
+| Symptom | Recovery |
+| --- | --- |
+| Configuration not found | Select the directory containing config.json or the file itself. Check DOCKER_CONFIG and file access. |
+| No matching credentials | Check registry hostname and username, credential helper availability, or run docker login for that registry. |
+| HTTP 401 | Check the CLI secret; for OIDC accounts refresh the Harbor browser session, sign out and back in if needed, then reconnect. |
+| HTTP 403 | Check the user's project permissions; reconnecting does not grant privileges. |
+| Timeout | Check network, DNS and TLS connectivity; retry. Refresh the browser session only if authentication may also have expired. |
+| HTTP 200 with empty projects | Check identity and project membership; for OIDC accounts try refreshing the browser session. An empty inventory can also be legitimate. |
+
+Start with `harbor-tui --registry registry.example.org --debug` and monitor `tail -f ~/.local/state/harbor-tui/debug.log` in another terminal. Authentication source, connection failures and accepted project counts are logged; secrets and raw Docker configuration must never be shared. Review logs before sharing. Failed connection attempts retain the previous session. Runtime validation of the new dialog remains pending.
