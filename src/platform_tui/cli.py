@@ -57,11 +57,19 @@ def aws_command(cloud, arguments):
             return cloud.objects(arguments[2], arguments[3] if len(arguments) == 4 else "")
         if action == "inspect" and len(arguments) == 4:
             return cloud.object_details(arguments[2], arguments[3])
+        if action == "inspect-prefix" and len(arguments) in (3, 4):
+            return cloud.inspect_prefix(arguments[2], arguments[3] if len(arguments) == 4 else "")
+        if action == "upload" and len(arguments) == 6 and arguments[-1] == "--yes":
+            return cloud.upload(arguments[2], arguments[3], arguments[4])
+        if action == "download" and len(arguments) == 5:
+            return cloud.download(arguments[2], arguments[3], arguments[4])
+        if action == "copy" and len(arguments) == 7 and arguments[-1] == "--yes":
+            return cloud.copy_object_safe(*arguments[2:6])
         if action == "versions" and len(arguments) == 4:
             return cloud.versions(arguments[2], arguments[3])
     if command == "ec2" and len(arguments) == 2 and arguments[1] == "instances":
         return cloud.instances()
-    raise ValueError("Unsupported AWS command. Use: identity | s3 buckets | s3 ls BUCKET [PREFIX] | s3 inspect BUCKET KEY | s3 versions BUCKET KEY | ec2 instances")
+    raise ValueError("Unsupported AWS command. Use: identity | s3 buckets | s3 ls BUCKET [PREFIX] | s3 inspect BUCKET KEY | s3 versions BUCKET KEY | s3 inspect-prefix BUCKET [PREFIX] | s3 upload BUCKET KEY FILE --yes | s3 download BUCKET KEY FILE | s3 copy SRC_BUCKET SRC_KEY DST_BUCKET DST_KEY --yes | ec2 instances")
 
 
 def main(argv=None):

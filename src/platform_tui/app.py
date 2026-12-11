@@ -1,7 +1,7 @@
 """Mouse-friendly platform launcher and AWS workspace.
 
 Harbor keeps its existing Textual app; the launcher returns to the workspace
-selector when that application closes. S3 operations are read-only for now.
+selector when that application closes. S3 operations use explicit confirmation for writes.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from rich.syntax import Syntax
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Static
 
 from harbor_tui.support import native_copy, redact, save_report, clipboard_status, plain
@@ -283,6 +284,35 @@ class AwsLogin(SafeDiagnostics, App):
             status.update(str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else "Authentication failed. Check profile and network.")
 
 
+class TransferDialog(ModalScreen):
+    CSS = "TransferDialog { align: center middle; } TransferDialog > Vertical { width: 80%; height: auto; background: #171d25; padding: 1 2; border: round #5eead4; }"
+
+    def __init__(self, action, source, destination):
+        super().__init__()
+        self.operation, self.source, self.destination = action, source, destination
+
+    def compose(self):
+        with Vertical():
+            yield Static(self.operation + " | " + self.source, markup=False)
+            yield Static("Destination (upload: S3 key; download: local path; copy: s3://bucket/key)", markup=False)
+            if self.operation == "Upload":
+                yield Input(placeholder="Local source file", id="local-source")
+            yield Input(value=self.destination, id="destination")
+            yield Static("Existing destinations are not overwritten. Confirm to execute.", markup=False)
+            with Horizontal(classes="row"):
+                yield Button("Confirm", id="confirm-transfer", variant="primary")
+                yield Button("Cancel", id="cancel-transfer")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "cancel-transfer":
+            self.dismiss(None)
+        elif event.button.id == "confirm-transfer":
+            destination = self.query_one("#destination", Input).value
+            source = self.query_one("#local-source", Input).value if self.operation == "Upload" else ""
+            if destination and (source or self.operation != "Upload"):
+                self.dismiss((source, destination))
+
+
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
     CSS = THEME
@@ -331,6 +361,11 @@ class AwsBrowser(App):
                 yield Button("Versions", id="versions")
                 yield Button("Next page", id="more")
                 yield Button("Copy S3 URI", id="copy-uri")
+            with Horizontal(classes="row"):
+                yield Button("Inspect folder", id="inspect-prefix")
+                yield Button("Upload", id="upload")
+                yield Button("Download", id="download")
+                yield Button("Copy object", id="copy-object")
             with Horizontal(classes="row"):
                 yield Button("Copy view JSON", id="copy-view")
                 yield Button("Save report", id="save-report")
@@ -491,6 +526,53 @@ class AwsBrowser(App):
         self._status(self._connection_label() + " | " + str(len(self.rows)) +
                      " items" + (" | More available" if self.next_token else ""))
 
+    async def resource_operation(self, name, scope, call):
+        capability = name + ":" + scope
+        try:
+            value = await asyncio.to_thread(call)
+            self.capabilities[capability] = "allowed"
+            self._details(value)
+            self._status(name + " succeeded")
+        except Exception as exc:
+            self.capabilities[capability] = "denied" if getattr(exc, "denied", False) else "unknown"
+            self._details({"operation": getattr(exc, "operation", "") or name, "scope": scope,
+                           "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""),
+                           "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else type(exc).__name__})
+            self._status(name + " failed; see details")
+
+    async def inspect_folder(self):
+        if self.mode != "objects":
+            self.notify("Open a bucket first")
+            return
+        prefix = self.selected["key"] if self.selected and self.selected.get("kind") == "folder" else self.prefix
+        bucket = self.bucket
+        await self.resource_operation("ListObjectsV2", bucket + "/" + prefix, lambda: self.cloud.inspect_prefix(bucket, prefix))
+
+    def transfer(self, action):
+        if self.mode != "objects":
+            self.notify("Open a bucket first")
+            return
+        bucket, prefix = self.bucket, self.prefix
+        key = self.selected.get("key", "") if self.selected and self.selected.get("kind") == "object" else ""
+        if action != "Upload" and not key:
+            self.notify("Select an object first")
+            return
+        async def confirmed(result):
+            if not result:
+                return
+            source, destination = result
+            if action == "Upload":
+                await self.resource_operation("PutObject", bucket + "/" + destination, lambda: self.cloud.upload(bucket, destination, source))
+            elif action == "Download":
+                await self.resource_operation("GetObject", bucket + "/" + key, lambda: self.cloud.download(bucket, key, destination))
+            else:
+                dest_bucket, sep, dest_key = destination.removeprefix("s3://").partition("/")
+                if not destination.startswith("s3://") or not dest_bucket or not dest_key:
+                    self.notify("Enter s3://bucket/key", severity="warning")
+                    return
+                await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
+        self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ""), confirmed)
+
     async def inspect_object(self):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
@@ -600,6 +682,10 @@ class AwsBrowser(App):
             await self.action_refresh()
         elif control == "back":
             await self.action_back()
+        elif control == "inspect-prefix":
+            await self.inspect_folder()
+        elif control in ("upload", "download", "copy-object"):
+            self.transfer({"upload": "Upload", "download": "Download", "copy-object": "Copy"}[control])
         elif control == "inspect":
             await self.inspect_object()
         elif control == "versions":

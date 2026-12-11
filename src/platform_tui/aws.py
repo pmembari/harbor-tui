@@ -1,4 +1,4 @@
-"""Read-only AWS/S3 operations. Uses the standard AWS credential provider chain.
+"""AWS/S3 operations. Uses the standard AWS credential provider chain.
 
 Inspired by s3duck-tui's workflows, but independently implemented with Boto3.
 Never stores credentials or executes shell commands.
@@ -6,6 +6,9 @@ Never stores credentials or executes shell commands.
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
+import tempfile
+import os
 from urllib.parse import urlsplit
 
 import boto3
@@ -151,6 +154,71 @@ class Cloud:
                     for v in group if v.get("Key") == key]
         except (BotoCoreError, ClientError, NoCredentialsError, ProfileNotFound) as exc:
             raise safe_error(exc) from None
+
+    def request(self, operation, **kwargs):
+        try:
+            return getattr(self.client("s3"), operation)(**kwargs)
+        except (BotoCoreError, ClientError) as exc:
+            raise safe_error(exc) from None
+
+    def inspect_prefix(self, bucket, prefix=""):
+        count = size = 0
+        token = None
+        for _ in range(100):
+            args = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": 1000}
+            if token:
+                args["ContinuationToken"] = token
+            data = self.request("list_objects_v2", **args)
+            for item in data.get("Contents", []):
+                count += 1
+                size += item.get("Size", 0)
+            token = data.get("NextContinuationToken")
+            if not token:
+                break
+        return {"bucket": bucket, "prefix": prefix, "objects": count, "bytes": size, "complete": not bool(token)}
+
+    def upload(self, bucket, key, filename):
+        if not bucket or not key:
+            raise ValueError("Bucket and key required")
+        with Path(filename).expanduser().open("rb") as stream:
+            self.request("put_object", Bucket=bucket, Key=key, Body=stream, IfNoneMatch="*")
+        return {"uploaded": f"s3://{bucket}/{key}"}
+
+    def download(self, bucket, key, filename):
+        target = Path(filename).expanduser()
+        if target.exists():
+            raise ValueError("Local destination already exists")
+        response = self.request("get_object", Bucket=bucket, Key=key)
+        body = response["Body"]
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+                temporary = stream.name
+                try:
+                    for chunk in body.iter_chunks(chunk_size=1024*1024):
+                        stream.write(chunk)
+                    stream.flush()
+                    os.link(temporary, target)
+                finally:
+                    os.unlink(temporary)
+        finally:
+            body.close()
+        return {"downloaded": f"s3://{bucket}/{key}"}
+
+    def copy_object_safe(self, bucket, key, destination_bucket, destination_key):
+        # Conditional PutObject avoids a check-then-write overwrite race.
+        # Spool to disk so the upload body is seekable for SDK signing/retries.
+        response = self.request("get_object", Bucket=bucket, Key=key)
+        body = response["Body"]
+        try:
+            with tempfile.TemporaryFile() as stream:
+                for chunk in body.iter_chunks(chunk_size=1024*1024):
+                    stream.write(chunk)
+                stream.seek(0)
+                metadata = {k: response[k] for k in ("ContentType", "Metadata", "CacheControl", "ContentEncoding", "ContentDisposition", "ContentLanguage") if k in response}
+                self.request("put_object", Bucket=destination_bucket, Key=destination_key, Body=stream, IfNoneMatch="*", **metadata)
+        finally:
+            body.close()
+        return {"copied": f"s3://{destination_bucket}/{destination_key}"}
 
     def instances(self) -> list[dict]:
         """Read-only EC2 inventory, bounded to 100 instances."""
