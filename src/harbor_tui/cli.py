@@ -215,7 +215,8 @@ def run(args, registry, credentials=None):
             api.request("GET", "projects", params={"page": 1, "page_size": 1})
         finally:
             api.close()
-        return {"api": "reachable", "clients": clients}
+        from .support import clipboard_status
+        return {"api": "reachable", "clients": clients, "clipboard": clipboard_status()}
     project = getattr(args, "project", None)
     repository = getattr(args, "repository", None)
     reference = getattr(args, "reference", None)

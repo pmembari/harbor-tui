@@ -32,3 +32,7 @@ In Connection or Reconnect, select a Docker directory using Browse, or enter its
 | HTTP 200 with empty projects | Check identity and project membership; for OIDC accounts try refreshing the browser session. An empty inventory can also be legitimate. |
 
 Start with `harbor-tui --registry registry.example.org --debug` and monitor `tail -f ~/.local/state/harbor-tui/debug.log` in another terminal. Authentication source, connection failures and accepted project counts are logged; secrets and raw Docker configuration must never be shared. Review logs before sharing. Failed connection attempts retain the previous session. Runtime validation of the new dialog remains pending.
+
+## Share diagnostic reports
+
+Use the inline Copy logs, Copy view or Copy both buttons. View export is structured JSON, not a screenshot. Save report writes a private temporary file. On Ubuntu/Debian install `wl-clipboard` or `xclip` with apt; on Fedora use dnf. Rocky package availability depends on enabled repositories. Native providers are preferred; OSC 52 fallback is unverified. Review reports before sharing: redaction is best effort, and internal metadata may be present. The optional container build argument `INSTALL_CLIPBOARD=true` adds desktop utilities but does not grant host clipboard access. Clipboard and container integration validation remain pending.

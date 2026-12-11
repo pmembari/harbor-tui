@@ -10,6 +10,11 @@ import subprocess
 from urllib.parse import urlsplit
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
+from collections import deque
+from rich.console import Console
+import io
+from .support import SupportBar, snapshot, redact, native_copy
 from textual.widgets import Header, Footer, DataTable, Input, Static
 from textual.containers import VerticalScroll, Horizontal, Vertical
 from textual.screen import ModalScreen
@@ -243,9 +248,19 @@ class ReconnectDialog(ModalScreen):
             self.notify("Username and secret required", severity="error")
 
 
+
+class SupportHandler(logging.Handler):
+    def __init__(self, entries):
+        super().__init__(logging.INFO)
+        self.entries = entries
+
+    def emit(self, record):
+        self.entries.append((record.levelname, record.getMessage()))
+
+
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit"), Binding("ctrl+l", "support_logs", "Copy logs", priority=True), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }
     Header { background: #171d25; color: #5eead4; }
@@ -293,6 +308,35 @@ class Browser(App):
         self.rows = []
         self.selected = None
         self.generation = 0
+        self.support_entries = deque(maxlen=200)
+        self.support_handler = SupportHandler(self.support_entries)
+        log.addHandler(self.support_handler)
+        log.setLevel(logging.INFO if log.getEffectiveLevel() > logging.INFO else log.getEffectiveLevel())
+
+    def support_snapshot(self):
+        return snapshot(self.screen)
+
+    def copy_support(self, value):
+        try:
+            secret = self.credentials[1] if self.credentials else None
+            safe = redact(value, secret)
+            provider = native_copy(safe)
+            if provider:
+                self.notify("Copied to system clipboard via " + provider)
+            else:
+                self.copy_to_clipboard(safe)
+                self.notify("Terminal clipboard requested (unverified). Install wl-clipboard or xclip if paste fails.", severity="warning")
+        except Exception:
+            self.notify("Clipboard unavailable in this terminal.", severity="warning")
+
+    def support_logs(self):
+        return "\n".join(f"[{level}] {message}" for level, message in self.support_entries)
+
+    def action_copy_view(self):
+        self.copy_support(self.support_snapshot())
+
+    def action_support_logs(self):
+        self.copy_support(self.support_logs())
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -300,6 +344,7 @@ class Browser(App):
             yield Static("Projects", id="breadcrumb", markup=False)
             yield Input(placeholder="Search or filter current view", id="filter")
             yield Static("○ Connecting", id="connection")
+            yield SupportBar()
             with Horizontal(classes="dialog-actions"):
                 yield Button("⚙ Platform operations (m)", id="manage")
                 yield Button("◇ Registry tree (t)", id="tree")
@@ -524,6 +569,7 @@ class Browser(App):
             input("Press Enter to return...")
     
     async def on_unmount(self):
+        log.removeHandler(self.support_handler)
         await self.harbor.client.aclose()
 
 def main(argv=None):
