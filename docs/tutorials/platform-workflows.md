@@ -2,6 +2,8 @@
 
 These examples use a fictional registry and require permissions for the relevant Harbor projects. Nothing is executed against the registry by reading this page. The TUI supports browsing and permission-aware management; CLI writes require explicit approval.
 
+See the [visual UI guide](visual-ui.md) for annotated terminal screens, management controls and approval workflows.
+
 ## 1. Explore interactively
 
 ```bash
