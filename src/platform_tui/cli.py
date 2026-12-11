@@ -18,9 +18,9 @@ def build_parser():
                    help="Harbor HTTPS host (required only for Harbor)")
     p.add_argument("--profile", default=os.environ.get("AWS_PROFILE", ""),
                    help="AWS shared-config profile; blank uses default credential chain")
-    p.add_argument("--region", default=os.environ.get("AWS_DEFAULT_REGION", ""),
+    p.add_argument("--region", default=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", ""),
                    help="AWS region (or AWS_DEFAULT_REGION)")
-    p.add_argument("--endpoint-url", default=os.environ.get("S3_ENDPOINT_URL", ""),
+    p.add_argument("--endpoint-url", default=os.environ.get("S3_ENDPOINT_URL") or os.environ.get("SERVICE_URL", ""),
                    help="Optional HTTPS S3-compatible endpoint, e.g. MinIO or Ceph")
     p.add_argument("--output", choices=("json", "table"), default="json")
     p.add_argument("workspace", nargs="?", choices=("harbor", "aws"),

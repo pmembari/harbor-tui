@@ -105,7 +105,7 @@ class WorkspaceMenu(App):
 
 class AwsLogin(App):
     TITLE = "Platform TUI | AWS authentication"
-    CSS = THEME
+    CSS = THEME + "\n#home-panel { height: 1fr; }"
     BINDINGS = [("escape", "quit", "Cancel")]
 
     def __init__(self, profile="", region="", endpoint=""):
@@ -123,6 +123,12 @@ class AwsLogin(App):
             yield Input(value=self.region, id="region")
             yield Static("S3 endpoint (optional)")
             yield Input(value=self.endpoint, id="endpoint")
+            yield Static("Access key ID (optional)")
+            yield Input(id="access-key", password=True)
+            yield Static("Secret access key (optional)")
+            yield Input(id="secret-key", password=True)
+            yield Static("Session token (optional)")
+            yield Input(id="session-token", password=True)
             yield Static("", id="profiles", markup=False)
             with Horizontal(classes="row"):
                 yield Button("Connect", id="connect", variant="primary")
@@ -149,6 +155,15 @@ class AwsLogin(App):
         region = self.query_one("#region", Input).value.strip()
         endpoint = self.query_one("#endpoint", Input).value.strip()
         status = self.query_one("#auth-status", Static)
+        access = self.query_one("#access-key", Input).value.strip()
+        secret = self.query_one("#secret-key", Input).value
+        token = self.query_one("#session-token", Input).value
+        if bool(access) != bool(secret) or (token and not access):
+            status.update("Enter both access key and secret key.")
+            return
+        if access and (choice == "sso" or profile):
+            status.update("For direct keys, clear the profile and choose Connect.")
+            return
         try:
             check_endpoint(endpoint)
             if choice == "sso":
@@ -166,12 +181,20 @@ class AwsLogin(App):
                     status.update("SSO login did not complete. Retry or choose another profile.")
                     return
             status.update("Verifying connection...")
-            cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
+            if access:
+                import boto3
+                session = boto3.Session(aws_access_key_id=access, aws_secret_access_key=secret,
+                                        aws_session_token=token or None, region_name=region or None)
+                cloud = await asyncio.to_thread(Cloud, None, region, endpoint, session=session)
+            else:
+                cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
             if endpoint:
                 await asyncio.to_thread(cloud.buckets)
             else:
                 await asyncio.to_thread(cloud.identity)
             self.cloud = cloud
+            for field in ("access-key", "secret-key", "session-token"):
+                self.query_one("#" + field, Input).value = ""
             self.exit()
         except Exception as exc:
             status.update(str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else "Authentication failed. Check profile and network.")
