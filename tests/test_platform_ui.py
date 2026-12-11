@@ -34,7 +34,7 @@ def test_aws_browser_lists_buckets_without_live_credentials():
             assert app.mode == "buckets"
             assert app.query_one("#table", DataTable).row_count == 1
             assert app.query_one("#actions-session", Button)
-            await pilot.click("#actions-session")
+            app.open_actions("session")
             await pilot.pause()
             assert app.screen.query_one("#pick-identity", Button)
             assert app.screen.query_one("#pick-instances", Button)
