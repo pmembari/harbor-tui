@@ -122,7 +122,7 @@ class AwsBrowser(App):
         self.prefix = ""
         self.next_token = None
         self.rows = []
-        self.visible = []
+        self.visible_rows = []
         self.selected = None
         self.details_data = {}
         self.generation = 0
@@ -185,13 +185,13 @@ class AwsBrowser(App):
         table = self.query_one("#table", DataTable)
         table.clear(columns=True)
         table.add_columns(*self._columns())
-        self.visible = []
+        self.visible_rows = []
         term = self.query_one("#filter", Input).value.lower()
         for row in self.rows:
             if term not in json.dumps(row, default=str).lower():
                 continue
-            idx = len(self.visible)
-            self.visible.append(row)
+            idx = len(self.visible_rows)
+            self.visible_rows.append(row)
             if self.mode == "buckets":
                 cells = (row["name"], row.get("region", ""), str(row.get("created") or ""))
             elif self.mode == "objects":
@@ -213,16 +213,16 @@ class AwsBrowser(App):
         key = event.row_key.value
         if key is not None and str(key).isdigit():
             index = int(key)
-            if 0 <= index < len(self.visible):
-                self.selected = self.visible[index]
+            if 0 <= index < len(self.visible_rows):
+                self.selected = self.visible_rows[index]
                 return
         self.selected = None
 
     async def on_data_table_row_selected(self, event):
         key = event.row_key.value
-        if key is None or not str(key).isdigit() or int(key) >= len(self.visible):
+        if key is None or not str(key).isdigit() or int(key) >= len(self.visible_rows):
             return
-        row = self.visible[int(key)]
+        row = self.visible_rows[int(key)]
         self.selected = row
         if self.mode == "buckets":
             self.bucket, self.prefix = row["name"], ""
@@ -356,7 +356,7 @@ class AwsBrowser(App):
             "region": self.cloud.region or self.cloud.session.region_name,
             "endpoint": self.cloud.endpoint, "view": self.mode,
             "bucket": self.bucket, "prefix": self.prefix,
-            "rows": self.visible, "details": self.details_data
+            "rows": self.visible_rows, "details": self.details_data
         }), indent=2, ensure_ascii=False, default=str)
 
     def _copy(self, text):
