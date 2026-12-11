@@ -338,7 +338,20 @@ class TransferDialog(ModalScreen):
 
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
-    CSS = THEME + "\n#activity-log { height: 1fr; min-height: 4; border: round #334155; }"
+    CSS = THEME + """
+    #toolbar { padding: 0 1; }
+    #toolbar .row { margin: 0; height: 3; }
+    #toolbar Button { min-width: 10; }
+    #open-bucket-name { width: 1fr; }
+    #open-bucket { width: 18; }
+    #explorer-body { height: 1fr; }
+    #table { width: 2fr; height: 1fr; margin: 0 1; }
+    #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
+    #activity-log { height: 8; margin: 0 1; border: round #334155; }
+    #activity-log.expanded { height: 1fr; }
+    #explorer-body.hidden-pane { display: none; }
+    #activity-log.hidden-pane, #activity-title.hidden-pane { display: none; }
+    """
     BINDINGS = [
         ("escape", "back", "Back"),
         ("r", "refresh", "Refresh"),
@@ -393,14 +406,17 @@ class AwsBrowser(App):
             with Horizontal(classes="row"):
                 yield Button("Copy view JSON", id="copy-view")
                 yield Button("Copy logs", id="copy-logs")
+                yield Button("Expand logs", id="toggle-logs")
+                yield Button("Hide logs", id="hide-logs")
                 yield Button("Save report", id="save-report")
                 yield Button("Reconnect", id="reconnect")
                 yield Button("Workspaces (q)", id="menu")
-        yield DataTable(id="table", cursor_type="row")
-        with VerticalScroll(id="details"):
-            yield Static("Details", id="details-title", classes="panel-title")
-            yield Static("Select an item; press Enter to open or inspect.", id="metadata")
-        yield Static("Activity log (session)", classes="panel-title")
+        with Horizontal(id="explorer-body"):
+            yield DataTable(id="table", cursor_type="row")
+            with VerticalScroll(id="details"):
+                yield Static("Details", id="details-title", classes="panel-title")
+                yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+        yield Static("Activity log (session)", id="activity-title", classes="panel-title")
         yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
         yield Footer()
 
@@ -422,7 +438,19 @@ class AwsBrowser(App):
         entry = json.loads(redact(json.dumps(entry, default=str)))
         self.activity.append(entry)
         self.activity = self.activity[-1000:]
-        self.query_one("#activity-log", RichLog).write(json.dumps(entry, ensure_ascii=False))
+        from rich.text import Text
+        colors = {"succeeded": "green", "denied": "red", "failed": "red", "started": "cyan", "warning": "yellow"}
+        line = Text(entry["timestamp"][11:19] + "  ", style="dim")
+        line.append(outcome.upper().ljust(12), style=colors.get(outcome, "white"))
+        line.append(action + " ")
+        for field in ("button", "scope", "resource", "message", "error_code", "authentication_method"):
+            if entry.get(field):
+                line.append(str(entry[field]) + " ")
+        if entry.get("http_status"):
+            line.append("HTTP " + str(entry["http_status"]) + " ")
+        if "duration_ms" in entry:
+            line.append(str(entry["duration_ms"]) + "ms", style="dim")
+        self.query_one("#activity-log", RichLog).write(line)
 
     def notify(self, message, *args, **kwargs):
         if self.query("#activity-log"):
@@ -758,6 +786,24 @@ class AwsBrowser(App):
                 self.notify("No additional S3 page.", severity="information")
         elif control == "copy-uri":
             self.action_copy_uri()
+        elif control == "toggle-logs":
+            log = self.query_one("#activity-log")
+            log.remove_class("hidden-pane")
+            self.query_one("#activity-title").remove_class("hidden-pane")
+            expanded = not log.has_class("expanded")
+            log.set_class(expanded, "expanded")
+            self.query_one("#explorer-body").set_class(expanded, "hidden-pane")
+            self.query_one("#toggle-logs", Button).label = "Restore logs" if expanded else "Expand logs"
+            self.query_one("#hide-logs", Button).label = "Hide logs"
+        elif control == "hide-logs":
+            log = self.query_one("#activity-log")
+            hidden = not log.has_class("hidden-pane")
+            log.remove_class("expanded")
+            log.set_class(hidden, "hidden-pane")
+            self.query_one("#activity-title").set_class(hidden, "hidden-pane")
+            self.query_one("#explorer-body").remove_class("hidden-pane")
+            self.query_one("#toggle-logs", Button).label = "Expand logs"
+            self.query_one("#hide-logs", Button).label = "Show logs" if hidden else "Hide logs"
         elif control == "copy-logs":
             self._copy(json.dumps(self.activity, indent=2, ensure_ascii=False))
         elif control == "copy-view":
