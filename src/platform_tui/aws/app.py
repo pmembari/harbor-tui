@@ -887,14 +887,14 @@ class AwsBrowser(App):
                 vertices = [(x*image.width/info["window"][2], y*image.height/info["window"][3])
                             for x,y in (inverse * p for p in ctx.get("aoi", []))]
                 draw = ImageDraw.Draw(image, "RGBA")
-                if len(vertices) >= 3 and not ctx.get("drawing"):
+                if len(vertices) >= 3:
                     draw.polygon(vertices, fill=(0, 217, 255, 48))
                 hover = ctx.get("hover")
                 if hover is not None and vertices and ctx.get("drawing"):
                     hx, hy = inverse * hover
                     draw.line([vertices[-1], (hx*image.width/info["window"][2], hy*image.height/info["window"][3])], fill="#00d9ff", width=2)
                 if len(vertices)>1:
-                    line = vertices if ctx.get("drawing") or len(vertices)<3 else vertices+[vertices[0]]
+                    line = vertices+[vertices[0]] if len(vertices)>=3 else vertices
                     draw.line(line, fill="#ffffff", width=5)
                     draw.line(line, fill="#00d9ff", width=3)
                 for x,y in vertices:
