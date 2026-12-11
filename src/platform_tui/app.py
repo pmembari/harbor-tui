@@ -27,6 +27,7 @@ from harbor_tui.support import native_copy, redact, save_report, clipboard_statu
 
 from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
+from .preview import preview
 
 
 THEME = """
@@ -308,6 +309,27 @@ class AwsLogin(SafeDiagnostics, App):
             status.update(str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else "Authentication failed. Check profile and network.")
 
 
+class PreviewDialog(ModalScreen):
+    CSS = "PreviewDialog { align: center middle; } PreviewDialog > Vertical { width: 95%; height: 90%; background: #171d25; padding: 1; } PreviewDialog VerticalScroll { height: 1fr; }"
+
+    def __init__(self, key, result):
+        super().__init__()
+        self.key, self.result = key, result
+
+    def compose(self):
+        with Vertical():
+            yield Static(self.key, markup=False)
+            yield Static(self.result["note"], markup=False)
+            with VerticalScroll():
+                yield Static(Syntax(self.result["text"], self.result["lexer"], theme="monokai", word_wrap=True))
+            yield Button("Close preview", id="close-preview")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "close-preview":
+            event.stop()
+            self.dismiss(None)
+
+
 class TransferDialog(ModalScreen):
     CSS = "TransferDialog { align: center middle; } TransferDialog > Vertical { width: 80%; height: auto; background: #171d25; padding: 1 2; border: round #5eead4; }"
 
@@ -450,6 +472,7 @@ class AwsBrowser(App):
                 yield Button("Copy S3 URI", id="copy-uri")
             with Horizontal(classes="row"):
                 yield Button("Inspect folder", id="inspect-prefix")
+                yield Button("Preview file", id="preview-file")
                 yield Button("Index bucket", id="index-bucket")
                 yield Button("Live refresh", id="live-refresh")
                 yield Button("Upload", id="upload")
@@ -779,6 +802,21 @@ class AwsBrowser(App):
                 await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
         self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ("./" if action == "Download" else "")), confirmed)
 
+    async def preview_file(self):
+        if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
+            self.notify("Select an S3 object.", severity="warning")
+            return
+        bucket, key = self.bucket, self.selected["key"]
+        self.log_event("Preview", "started", scope=bucket + "/" + key)
+        try:
+            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"))
+        except Exception as exc:
+            self.log_event("Preview", "failed", error_type=type(exc).__name__, error_code=getattr(exc, "code", ""))
+            self.notify(str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log", severity="warning")
+            return
+        self.log_event("Preview", "succeeded", scope=bucket + "/" + key)
+        self.push_screen(PreviewDialog(key, result))
+
     async def inspect_object(self):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
@@ -895,6 +933,8 @@ class AwsBrowser(App):
         elif control == "live-refresh":
             self.inventories.pop(self.bucket, None)
             await self.retry_bucket()
+        elif control == "preview-file":
+            await self.preview_file()
         elif control == "inspect-prefix":
             await self.inspect_folder()
         elif control in ("upload", "download", "copy-object"):
