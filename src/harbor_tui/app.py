@@ -18,6 +18,7 @@ from .client import Harbor, artifact_kind
 from .pull import probe_clients, resolve_pull
 from .auth import docker_credentials
 from .management import Management
+from .diagnostics import report_error, empty_projects, SESSION_HINT
 from rich.text import Text
 from rich.syntax import Syntax
 import httpx
@@ -82,7 +83,9 @@ class DirectoryPicker(ModalScreen):
             self.notify("Directory is unavailable", severity="error")
 
     def on_data_table_row_selected(self, event):
-        self.navigate(self.entries[int(event.row_key.value)])
+        index = int(event.row_key.value) if event.row_key.value is not None else -1
+        if 0 <= index < len(self.entries):
+            self.navigate(self.entries[index])
 
     def on_input_submitted(self, event):
         if event.input.id == "local-path":
@@ -169,6 +172,7 @@ class ReconnectDialog(ModalScreen):
     def compose(self):
         with VerticalScroll(id="pull-panel"):
             yield Static("↻ Refresh registry access", classes="panel-title")
+            yield Static(SESSION_HINT, classes="muted")
             yield Static("Leave the secret blank to use saved Docker credentials. Enter a secret only to override.")
             yield Input(value=self.username, id="reconnect-user")
             yield Input(password=True, placeholder="Optional CLI secret (blank = Docker)", id="reconnect-secret")
@@ -281,7 +285,11 @@ class Browser(App):
             self.query_one("#connection", Static).update(Text("● Connected", style="green"))
             self.rows = rows
             self.render_rows()
-            self.query_one("#metadata", Static).update("Select a row to inspect metadata.")
+            if self.level == 0 and not rows:
+                self.query_one("#connection", Static).update(Text("⚠ Online / authentication unverified", style="yellow"))
+                self.query_one("#metadata", Static).update(Text(empty_projects(), style="yellow"))
+            else:
+                self.query_one("#metadata", Static).update("Select a row to inspect metadata.")
         except Exception as exc:
             if generation != self.generation:
                 return
@@ -289,8 +297,7 @@ class Browser(App):
             self.render_rows()
             status = getattr(getattr(exc, "response", None), "status_code", None)
             self.query_one("#connection", Static).update(Text("✗ Authentication required — press a" if status == 401 else "✗ Access denied" if status == 403 else "✗ Registry unavailable — press r", style="red"))
-            log.warning("Registry operation failed: %s HTTP %s", type(exc).__name__, status)
-            self.query_one("#metadata", Static).update(f"Registry request failed: HTTP {status}" if status else "Registry request failed: " + type(exc).__name__)
+            self.query_one("#metadata", Static).update(Text(report_error(exc), style="red"))
 
     def render_rows(self):
         table = self.query_one(DataTable)
@@ -321,7 +328,10 @@ class Browser(App):
             self.query_one("#metadata", Static).update(Syntax(json.dumps(self.selected, indent=2), "json", theme="monokai", word_wrap=True))
 
     async def on_data_table_row_selected(self, event):
-        row = self.rows[int(event.row_key.value)]
+        index = int(event.row_key.value) if event.row_key.value is not None else -1
+        if not 0 <= index < len(self.rows):
+            return
+        row = self.rows[index]
         if self.level == 0:
             self.project = row["name"]
         elif self.level == 1:
@@ -354,7 +364,7 @@ class Browser(App):
             return
         def confirmed(credentials):
             if credentials is not None:
-                self.run_worker(self.reconnect(credentials))
+                self.run_worker(self.reconnect(credentials), group="reconnect", exclusive=True, exit_on_error=False)
         self.push_screen(ReconnectDialog(self.credentials[0]), confirmed)
 
     async def reconnect(self, credentials):
@@ -363,11 +373,11 @@ class Browser(App):
             projects = await candidate.projects()
             if not projects:
                 await candidate.client.aclose()
-                self.notify("No visible projects; authentication unverified. Existing session retained.", severity="warning")
+                self.notify(empty_projects() + " Existing session retained.", severity="warning", timeout=15)
                 return
-        except (httpx.HTTPError, ValueError):
+        except Exception as exc:
             await candidate.client.aclose()
-            self.notify("Reconnect failed; existing session retained", severity="error")
+            self.notify(report_error(exc) + " Existing session retained.", severity="error", timeout=15)
             return
         old = self.harbor
         self.harbor, self.credentials = candidate, credentials
@@ -387,7 +397,7 @@ class Browser(App):
         }
         def closed(changed):
             if changed:
-                self.run_worker(self.load())
+                self.run_worker(self.load(), exit_on_error=False)
         self.push_screen(Management(self.harbor.url, self.credentials, self.engine, self.destination, defaults), closed)
 
     async def action_clients(self):
@@ -418,9 +428,8 @@ class Browser(App):
                     self.run_pull(resolved)
                 else:
                     self.run_pull(command)
-            except (OSError, ValueError) as exc:
-                log.warning("Pull preparation failed: %s", type(exc).__name__)
-                self.notify("Could not prepare download destination or client", severity="error")
+            except Exception as exc:
+                self.notify(report_error(exc), severity="error", timeout=15)
         self.push_screen(PullDialog(command, self.destination if kind != "Image" else None, ref + "@" + item["digest"], kind), confirmed)
 
     def run_pull(self, command):
