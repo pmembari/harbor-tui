@@ -192,11 +192,11 @@ def require_client(kind, preferred="auto"):
     raise ValueError("No usable Docker or Podman engine")
 
 
-def run(args, registry):
+def run(args, registry, credentials=None):
     group, action = args.group, getattr(args, "action", None)
     if group == "doctor":
         clients = {k: {"status": status, "path": path} for k, (status, path) in probe_clients().items()}
-        user, secret = resolve_auth(registry, args.username)
+        user, secret = credentials if credentials is not None else resolve_auth(registry, args.username)
         api = HarborAPI(registry, user, secret)
         try:
             api.request("GET", "projects", params={"page": 1, "page_size": 1})
@@ -233,7 +233,7 @@ def run(args, registry):
             if not filename.is_file():
                 raise ValueError("Upload file does not exist")
             destination = urlsplit(registry).netloc + "/" + project + "/" + repository.removeprefix(project + "/") + ":" + args.tag
-            plan = {"operation": "oras push", "target": destination, "file": str(filename), "artifact_type": args.artifact_type}
+            plan = {"operation": "oras push", "target": destination, "file": str(filename), "artifact_type": args.artifact_type, "media_type": args.media_type}
         elif group == "chart" and action == "push":
             filename = args.archive.expanduser().resolve()
             if not filename.is_file() or filename.suffix != ".tgz":
@@ -263,7 +263,7 @@ def run(args, registry):
             executable = require_client("image", args.engine)
             execute_client([executable, "tag", args.local, destination])
             return execute_client([executable, "push", destination])
-    user, secret = resolve_auth(registry, args.username)
+    user, secret = credentials if credentials is not None else resolve_auth(registry, args.username)
     api = HarborAPI(registry, user, secret)
     try:
         if method:
