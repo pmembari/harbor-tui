@@ -14,7 +14,7 @@ from textual.binding import Binding
 from collections import deque
 from rich.console import Console
 import io
-from .support import SupportBar, snapshot, redact
+from .support import SupportBar, snapshot, redact, native_copy
 from textual.widgets import Header, Footer, DataTable, Input, Static
 from textual.containers import VerticalScroll, Horizontal, Vertical
 from textual.screen import ModalScreen
@@ -319,8 +319,13 @@ class Browser(App):
     def copy_support(self, value):
         try:
             secret = self.credentials[1] if self.credentials else None
-            self.copy_to_clipboard(redact(value, secret))
-            self.notify("Clipboard copy requested; paste to verify.")
+            safe = redact(value, secret)
+            provider = native_copy(safe)
+            if provider:
+                self.notify("Copied to system clipboard via " + provider)
+            else:
+                self.copy_to_clipboard(safe)
+                self.notify("Terminal clipboard requested (unverified). Install wl-clipboard or xclip if paste fails.", severity="warning")
         except Exception:
             self.notify("Clipboard unavailable in this terminal.", severity="warning")
 
