@@ -38,11 +38,15 @@ def polygon_overlay(result, points):
     return text
 
 
-def export_aoi(cloud, bucket, key, band, points, destination):
+def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, resampling="nearest"):
     import numpy as np
     import rasterio
     from rasterio.features import geometry_window, geometry_mask
     from rasterio.windows import Window
+    from rasterio.warp import calculate_default_transform, transform_geom
+    from rasterio.vrt import WarpedVRT
+    from rasterio.enums import Resampling
+    from contextlib import ExitStack
     if len(set(map(tuple, points))) < 3:
         raise ValueError("AOI requires three distinct vertices")
     if not np.isfinite(points).all():
@@ -72,23 +76,63 @@ def export_aoi(cloud, bucket, key, band, points, destination):
                 bh,bw = src.block_shapes[band-1]
                 if bh*bw*np.dtype(src.dtypes[band-1]).itemsize > 128*1024*1024:
                     raise ValueError("Source block exceeds decode budget")
-                crop = geometry_window(src,[geometry])
+                if output_crs and rasterio.crs.CRS.from_user_input(output_crs) != src.crs:
+                    geometry = transform_geom(src.crs, output_crs, geometry)
+                    vrt = WarpedVRT(src, crs=output_crs, resampling=Resampling[resampling], warp_mem_limit=128, add_alpha=True)
+                    # VRT lifetime is bounded by the source context; close explicitly below.
+                    src_view = vrt
+                else:
+                    vrt = None
+                    src_view = src
+                crop = geometry_window(src_view,[geometry])
                 width,height = int(crop.width),int(crop.height)
                 profile = dict(driver="GTiff",width=width,height=height,count=1,
-                    dtype=src.dtypes[band-1],crs=src.crs,transform=src.window_transform(crop),
+                    dtype=src.dtypes[band-1],crs=src_view.crs,transform=src_view.window_transform(crop),
                     nodata=src.nodatavals[band-1],compress="deflate",tiled=True,
                     blockxsize=256,blockysize=256,BIGTIFF="IF_SAFER")
                 with rasterio.open(temp,"w",**profile) as dst:
                     for _,win in dst.block_windows(1):
                         source = Window(crop.col_off+win.col_off,crop.row_off+win.row_off,win.width,win.height)
-                        data = src.read(band,window=source,masked=True)
-                        inside = geometry_mask([geometry],out_shape=data.shape,transform=src.window_transform(source),invert=True)
+                        data = src_view.read(band,window=source,masked=True)
+                        inside = geometry_mask([geometry],out_shape=data.shape,transform=src_view.window_transform(source),invert=True)
                         valid = inside & ~np.ma.getmaskarray(data) & np.isfinite(data.data)
                         dst.write(np.where(valid,data.data,profile["nodata"] if profile["nodata"] is not None else 0),1,window=win)
                         dst.write_mask(valid.astype("uint8")*255,window=win)
+                if vrt is not None:
+                    vrt.close()
         os.link(temp,target)
         return {"width":width,"height":height,"bytes_fetched":sum(x.received for x in readers)}
     finally:
         for reader in readers:
             reader.close()
         Path(temp).unlink(missing_ok=True)
+
+def parse_wkt(value):
+    import re
+    import math
+    match = re.fullmatch(r"\s*POLYGON\s*\(\s*\(([^()]+)\)\s*\)\s*", value, re.I)
+    if not match:
+        raise ValueError("Expected a single-ring POLYGON WKT")
+    try:
+        pts = [tuple(map(float, item.split())) for item in match[1].split(",")]
+    except ValueError:
+        raise ValueError("Invalid WKT coordinates") from None
+    if len(pts)<4 or pts[0]!=pts[-1] or len(set(pts[:-1]))<3 or any(len(p)!=2 or not all(map(math.isfinite,p)) or abs(p[0])>180 or abs(p[1])>90 for p in pts):
+        raise ValueError("Expected closed longitude/latitude polygon in EPSG:4326")
+    return pts[:-1]
+
+
+def to_wkt(points, crs):
+    from rasterio.warp import transform
+    if len(points)<3:
+        return ""
+    x,y = transform(crs,"EPSG:4326",*[list(v) for v in zip(*points)])
+    ring = list(zip(x,y))
+    return "POLYGON ((" + ", ".join(f"{a:.9f} {b:.9f}" for a,b in ring+[ring[0]]) + "))"
+
+
+def from_wkt(value, crs):
+    from rasterio.warp import transform
+    pts = parse_wkt(value)
+    x,y = transform("EPSG:4326",crs,*[list(v) for v in zip(*pts)])
+    return list(zip(x,y))

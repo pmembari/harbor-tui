@@ -29,7 +29,7 @@ from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
 from .preview import preview, raster_preview
 from .preview import histogram_text
-from .aoi import export_aoi, polygon_overlay
+from .aoi import export_aoi, polygon_overlay, to_wkt, from_wkt
 from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
 
 try:
@@ -576,6 +576,10 @@ class AwsBrowser(App):
                         yield Button("Undo vertex", id="raster-aoi-undo")
                         yield Button("Clear AOI", id="raster-aoi-clear")
                         yield Button("Export AOI", id="raster-aoi-export")
+                    yield Input(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                    yield Button("Apply WKT", id="raster-aoi-wkt")
+                    yield Input(value="EPSG:4326", placeholder="Output CRS", id="aoi-crs")
+                    yield Input(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
                     yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
                     yield Static("", id="aoi-status", markup=False)
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
@@ -978,6 +982,8 @@ class AwsBrowser(App):
             transform = Affine(*info["transform"])
             point = transform * ((col+.5)*info["window"][2]/pixels.shape[1], (row+.5)*info["window"][3]/pixels.shape[0])
             ctx.setdefault("aoi", []).append(point)
+            if len(ctx["aoi"]) >= 3:
+                self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], info["crs"])
             self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices | {point[0]:.6g}, {point[1]:.6g}")
             self._render_inline_raster(result)
             return
@@ -1044,6 +1050,14 @@ class AwsBrowser(App):
             self._render_inline_raster(self.raster_result)
             self.query_one("#aoi-status", Static).update(f"{len(points)} vertices selected")
             return
+        if control == "raster-aoi-wkt":
+            try:
+                ctx["aoi"] = from_wkt(self.query_one("#aoi-wkt", Input).value, self.raster_result["raster_info"]["crs"])
+                self._render_inline_raster(self.raster_result)
+                self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices imported")
+            except Exception as exc:
+                self.notify("Invalid WKT or coordinate transformation", severity="warning")
+            return
         if control == "raster-aoi-export":
             target = self.query_one("#aoi-output", Input).value.strip()
             if ctx.get("drawing") or len(ctx.get("aoi", [])) < 3 or not target:
@@ -1051,7 +1065,7 @@ class AwsBrowser(App):
                 return
             self.log_event("AOIExport", "started", band=ctx["band"])
             try:
-                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], ctx["band"], list(ctx["aoi"]), target)
+                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], ctx["band"], list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
                 self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels")
                 self.log_event("AOIExport", "succeeded", **result)
             except Exception as exc:
