@@ -10,6 +10,10 @@ import subprocess
 from urllib.parse import urlsplit
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
+from collections import deque
+from rich.console import Console
+import io
 from textual.widgets import Header, Footer, DataTable, Input, Static
 from textual.containers import VerticalScroll, Horizontal, Vertical
 from textual.screen import ModalScreen
@@ -243,9 +247,64 @@ class ReconnectDialog(ModalScreen):
             self.notify("Username and secret required", severity="error")
 
 
+
+class SupportLogs(ModalScreen):
+    BINDINGS = [("escape", "close", "Close")]
+    DEFAULT_CSS = """
+    SupportLogs { align: center middle; }
+    #support-panel { width: 94%; height: 90%; background: $surface; border: round $primary; padding: 1; }
+    #support-entries { height: 1fr; }
+    """
+    def __init__(self, entries, snapshot):
+        super().__init__()
+        self.entries = entries
+        self.snapshot = snapshot
+
+    def compose(self):
+        with Vertical(id="support-panel"):
+            yield Static("◇ Diagnostic logs — click an entry to copy", classes="panel-title")
+            yield Static("Review internal metadata before sharing. Authentication fields are excluded.")
+            yield DataTable(id="support-entries", cursor_type="row")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Copy logs", id="copy-logs")
+                yield Button("Copy view", id="copy-view")
+                yield Button("Close", id="close-support")
+
+    def on_mount(self):
+        table = self.query_one(DataTable)
+        table.add_columns("Level", "Message")
+        for i, (level, message) in enumerate(self.entries):
+            table.add_row(Text(level, style={"ERROR":"red","WARNING":"yellow","INFO":"cyan"}.get(level,"white")), Text(message), key=str(i))
+
+    def on_data_table_row_selected(self, event):
+        level, message = self.entries[int(event.row_key.value)]
+        self.app.copy_support(f"[{level}] {message}")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "copy-logs":
+            self.app.copy_support("\n".join(f"[{level}] {message}" for level, message in self.entries))
+        elif event.button.id == "copy-view":
+            self.app.copy_support(self.snapshot)
+        elif event.button.id == "close-support":
+            self.dismiss()
+
+    def action_close(self):
+        self.dismiss()
+
+
+class SupportHandler(logging.Handler):
+    def __init__(self, entries):
+        super().__init__(logging.INFO)
+        self.entries = entries
+
+    def emit(self, record):
+        # Keep only event templates, not arbitrary arguments or exception bodies.
+        self.entries.append((record.levelname, str(record.msg) if isinstance(record.msg, str) and record.args else record.funcName))
+
+
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit"), Binding("ctrl+l", "support_logs", "Logs", priority=True), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }
     Header { background: #171d25; color: #5eead4; }
@@ -293,6 +352,46 @@ class Browser(App):
         self.rows = []
         self.selected = None
         self.generation = 0
+        self.support_entries = deque(maxlen=200)
+        self.support_handler = SupportHandler(self.support_entries)
+        log.addHandler(self.support_handler)
+        log.setLevel(logging.INFO if log.getEffectiveLevel() > logging.INFO else log.getEffectiveLevel())
+
+    def support_snapshot(self):
+        screen = self.screen
+        report = {"view": type(screen).__name__, "registry": self.harbor.url,
+                  "user": self.credentials[0] if self.credentials else None}
+        # Never inspect authentication forms or arbitrary input fields.
+        if screen is self.screen_stack[0]:
+            report.update(project=self.project, repository=self.repo,
+                          filter=self.query_one("#filter", Input).value,
+                          rows=[{k: row[k] for k in ("name", "repo_count", "artifact_count", "digest", "push_time") if k in row}
+                                for row in self.rows if self.query_one("#filter", Input).value.lower() in json.dumps(row).lower()])
+        for selector in ("#connection", "#permission-status", "#explorer-status"):
+            for widget in screen.query(selector):
+                console = Console(file=io.StringIO(), width=120, color_system=None)
+                console.print(widget.render())
+                report[selector[1:]] = console.file.getvalue().strip()
+        for selector in ("#operation", "#scope", "#kind", "#severity", "#query-view"):
+            for widget in screen.query(selector):
+                report[selector[1:]] = str(widget.value)
+        return json.dumps(report, indent=2)
+
+    def copy_support(self, value):
+        try:
+            secret = self.credentials[1] if self.credentials else None
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+            self.copy_to_clipboard(value)
+            self.notify("Clipboard copy requested; paste to verify.", severity="information")
+        except Exception:
+            self.notify("Clipboard unavailable in this terminal.", severity="warning")
+
+    def action_copy_view(self):
+        self.copy_support(self.support_snapshot())
+
+    def action_support_logs(self):
+        self.push_screen(SupportLogs(list(self.support_entries), self.support_snapshot()))
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -524,6 +623,7 @@ class Browser(App):
             input("Press Enter to return...")
     
     async def on_unmount(self):
+        log.removeHandler(self.support_handler)
         await self.harbor.client.aclose()
 
 def main(argv=None):
