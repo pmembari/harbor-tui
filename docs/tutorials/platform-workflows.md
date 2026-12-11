@@ -48,7 +48,7 @@ harbor-tui --registry registry.example.org --dry-run image push platform service
 harbor-tui --registry registry.example.org --yes image push platform services/worker 2.4.0 --from worker:2.4.0
 ```
 
-For Podman add `--engine podman` before `image`. The external engine must be authenticated separately. Creating the target local tag changes your local image store.
+For Podman add `--engine podman` before `image`. The external engine must be authenticated separately. Creating the target local tag changes your local image store.\n\nAfter publishing, retrieve the registry-confirmed digest for your deployment manifest or release record:\n\n```bash\nharbor-tui --registry registry.example.org --output json artifact inspect platform services/worker 2.4.0 | jq -r '.digest'\n```
 
 ## 5. Publish an OCI application artifact
 
