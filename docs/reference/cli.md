@@ -1,4 +1,4 @@
-# CLI reference
+# Interactive browser reference
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -10,6 +10,8 @@
 | --help | Show CLI help | |
 
 Environment: HARBOR_USERNAME, HARBOR_SECRET, DOCKER_CONFIG, HARBOR_DOWNLOAD_DIR.
+
+For noninteractive project/artifact operations and controlled writes see the [management CLI reference](management-cli.md).
 
 | Key | Action |
 | --- | --- |
