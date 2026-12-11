@@ -1,8 +1,9 @@
 """Lazy registry path explorer; namespaces are virtual, not filesystem paths."""
 import json
+import asyncio
 from textual.screen import ModalScreen
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Tree, Static, Button, Input
+from textual.widgets import Tree, Static, Button, Input, Select
 from rich.syntax import Syntax
 from rich.text import Text
 from .diagnostics import report_error, empty_projects
@@ -32,7 +33,9 @@ class RegistryExplorer(ModalScreen):
                 yield Tree(self.harbor.url, data={"kind": "root"}, id="registry-tree")
                 with VerticalScroll(id="inspection"):
                     yield Static("Select a resource", id="inspection-data", markup=False)
-            yield Button("Close", id="close-explorer")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Advanced query", id="advanced-query")
+                yield Button("Close", id="close-explorer")
 
     def on_mount(self):
         self.query_one(Tree).root.expand()
@@ -43,6 +46,8 @@ class RegistryExplorer(ModalScreen):
     def on_button_pressed(self, event):
         if event.button.id == "close-explorer":
             self.action_close()
+        elif event.button.id == "advanced-query":
+            self.app.push_screen(QueryScreen(self.harbor))
 
     def on_tree_node_expanded(self, event):
         node = event.node
@@ -116,3 +121,53 @@ class RegistryExplorer(ModalScreen):
             tree.select_node(node)
             self.query_one("#inspection-data", Static).update(Syntax(json.dumps([n.data for n in matches],indent=2),"json",theme="monokai",word_wrap=True))
         self.query_one("#explorer-status", Static).update(f"{len(matches)} matches among loaded nodes; expand branches to search more.")
+
+class QueryScreen(ModalScreen):
+    BINDINGS = [("escape","close","Close")]
+    DEFAULT_CSS = """
+    QueryScreen { align: center middle; }
+    #query-panel { width: 94%; height: 94%; background: #171d25; border: round #475569; padding: 1; }
+    #query-results { height: 1fr; }
+    """
+    def __init__(self, harbor):
+        super().__init__()
+        self.harbor = harbor
+    def compose(self):
+        with Vertical(id="query-panel"):
+            yield Static("⌕ Advanced registry query", classes="panel-title")
+            yield Select([(x,x) for x in ("projects","repositories","artifacts","tags")], value="artifacts", allow_blank=False,id="scope")
+            yield Input(value="*",placeholder="Project glob",id="project-pattern")
+            yield Input(value="*",placeholder="Repository path glob",id="path-pattern")
+            yield Select([(x,x) for x in ("Any","Image","CWL","Helm","OCI")],value="Any",allow_blank=False,id="kind")
+            yield Select([(x,x) for x in ("Any","Critical","High","Medium","Low","None","Unknown")],value="Any",allow_blank=False,id="severity")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Run query",id="run-query",variant="primary")
+                yield Button("Close",id="close-query")
+            with VerticalScroll(id="query-results"):
+                yield Static("Read-only query; maximum 100 pages and 100 matches.",id="query-output",markup=False)
+    def action_close(self):
+        self.dismiss()
+    def on_button_pressed(self,event):
+        if event.button.id=="close-query":
+            self.dismiss()
+        elif event.button.id=="run-query":
+            values=[self.query_one("#"+k,Select).value for k in ("scope","kind","severity")]
+            patterns=[self.query_one("#"+k,Input).value for k in ("project-pattern","path-pattern")]
+            self.run_worker(self.execute(values,patterns),exclusive=True,exit_on_error=False)
+    async def execute(self,values,patterns):
+        from .cli import HarborAPI
+        from .query import query
+        output=self.query_one("#query-output",Static)
+        output.update("Running bounded query…")
+        def work():
+            credentials=self.app.credentials
+            api=HarborAPI(self.harbor.url,*credentials)
+            try:
+                return query(api,values[0],*patterns,values[1],values[2])
+            finally:
+                api.close()
+        try:
+            result=await asyncio.to_thread(work)
+            output.update(Syntax(json.dumps(result,indent=2),"json",theme="monokai",word_wrap=True))
+        except Exception as exc:
+            output.update(report_error(exc))
