@@ -201,10 +201,18 @@ class Cloud:
             self.request("put_object", Bucket=bucket, Key=key, Body=stream, IfNoneMatch="*")
         return {"uploaded": f"s3://{bucket}/{key}"}
 
-    def download(self, bucket, key, filename):
+    def download(self, bucket, key, filename, progress=None):
         target = Path(filename).expanduser()
-        if target.exists():
-            raise ValueError("Local destination already exists")
+        if target.is_dir():
+            name = key.rsplit("/", 1)[-1]
+            if name in ("", ".", ".."):
+                raise ValueError("Specify a local filename for this object")
+            target = target / name
+        if target.exists() or target.is_symlink():
+            raise ValueError("Local destination file already exists; choose a different filename")
+        if not target.parent.is_dir():
+            raise ValueError("Local destination parent directory does not exist")
+        received = 0
         response = self.request("get_object", Bucket=bucket, Key=key)
         body = response["Body"]
         try:
@@ -213,13 +221,18 @@ class Cloud:
                 try:
                     for chunk in body.iter_chunks(chunk_size=1024*1024):
                         stream.write(chunk)
+                        received += len(chunk)
+                        if progress:
+                            progress(received, response.get("ContentLength"))
                     stream.flush()
+                    if response.get("ContentLength") is not None and received != response["ContentLength"]:
+                        raise ValueError("Incomplete download; destination not created")
                     os.link(temporary, target)
                 finally:
                     os.unlink(temporary)
         finally:
             body.close()
-        return {"downloaded": f"s3://{bucket}/{key}"}
+        return {"downloaded": f"s3://{bucket}/{key}", "destination": str(target), "bytes": received}
 
     def copy_object_safe(self, bucket, key, destination_bucket, destination_key):
         # Conditional PutObject avoids a check-then-write overwrite race.

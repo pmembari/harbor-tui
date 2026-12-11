@@ -318,7 +318,7 @@ class TransferDialog(ModalScreen):
     def compose(self):
         with Vertical():
             yield Static(self.operation + " | " + self.source, markup=False)
-            yield Static("Destination (upload: S3 key; download: local path; copy: s3://bucket/key)", markup=False)
+            yield Static("Destination (upload: S3 key; download: existing directory or new filename; copy: s3://bucket/key)", markup=False)
             if self.operation == "Upload":
                 yield Input(placeholder="Local source file", id="local-source")
             yield Input(value=self.destination, id="destination")
@@ -331,7 +331,7 @@ class TransferDialog(ModalScreen):
         if event.button.id == "cancel-transfer":
             self.dismiss(None)
         elif event.button.id == "confirm-transfer":
-            destination = self.query_one("#destination", Input).value
+            destination = self.query_one("#destination", Input).value.strip()
             source = self.query_one("#local-source", Input).value if self.operation == "Upload" else ""
             if destination and (source or self.operation != "Upload"):
                 self.dismiss((source, destination))
@@ -647,7 +647,7 @@ class AwsBrowser(App):
             if generation != self.generation:
                 return
             denied = getattr(exc, "denied", False)
-            self.log_event(operation_name, "denied" if denied else "failed", scope=scope, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None), duration_ms=round((time.monotonic()-started)*1000), error_type=type(exc).__name__)
+            self.log_event(operation_name, "denied" if denied else "failed", scope=scope, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None), duration_ms=round((time.monotonic()-started)*1000), error_type=type(exc).__name__, message=str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else type(exc).__name__)
             self.capabilities[capability] = "denied" if denied else "unknown"
             self._status("Bucket discovery denied. Enter a known bucket and click Open bucket." if denied and self.mode == "buckets" else "Operation denied for this resource." if denied else "Operation failed; permission not established.")
             self._details({"operation": operation_name, "scope": scope, "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""), "http_status": getattr(exc, "http_status", None), "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
@@ -762,7 +762,14 @@ class AwsBrowser(App):
                 self.inventories.pop(bucket, None)
                 await self.resource_operation("PutObject", bucket + "/" + destination, lambda: self.cloud.upload(bucket, destination, source))
             elif action == "Download":
-                await self.resource_operation("GetObject", bucket + "/" + key, lambda: self.cloud.download(bucket, key, destination))
+                last_update = [0.0]
+                def progress(received, total):
+                    now = time.monotonic()
+                    if now - last_update[0] >= 1 or received == total:
+                        last_update[0] = now
+                        message = f"Downloading: {received:,} / {total:,} bytes" if total is not None else f"Downloading: {received:,} bytes"
+                        self.call_from_thread(self._status, message)
+                await self.resource_operation("GetObject", bucket + "/" + key, lambda: self.cloud.download(bucket, key, destination, progress=progress))
             else:
                 dest_bucket, sep, dest_key = destination.removeprefix("s3://").partition("/")
                 if not destination.startswith("s3://") or not dest_bucket or not dest_key:
@@ -770,7 +777,7 @@ class AwsBrowser(App):
                     return
                 self.inventories.pop(dest_bucket, None)
                 await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
-        self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ""), confirmed)
+        self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ("./" if action == "Download" else "")), confirmed)
 
     async def inspect_object(self):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
