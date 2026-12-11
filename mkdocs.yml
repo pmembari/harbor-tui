@@ -16,6 +16,7 @@ nav:
   - Tutorials:
       - First session: tutorials/first-session.md
       - Visual UI guide: tutorials/visual-ui.md
+      - Harbor and AWS workspaces: tutorials/platform-workspaces.md
       - Artifact workflows: tutorials/artifact-workflows.md
       - Platform engineering workflows: tutorials/platform-workflows.md
   - How-to guides:
