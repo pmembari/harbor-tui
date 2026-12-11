@@ -40,6 +40,8 @@ Header, Footer { background: #171d25; color: #5eead4; }
 Input { background: #10151c; color: #e5e7eb; border: round #475569; }
 Input:focus { border: round #5eead4; }
 Button { background: #24303c; color: #e5e7eb; border: round #475569; }
+Button:hover { background: #334155; color: #ffffff; }
+Button:focus { border: round #5eead4; }
 Button.-primary { background: #164e63; color: #f0fdfa; border: round #5eead4; }
 .row { height: auto; margin: 1 0; }
 .row Button { width: 1fr; min-width: 13; }
@@ -428,11 +430,59 @@ class PaneDivider(Static):
             event.stop()
 
 
+class ExplorerActions(ModalScreen):
+    """Compact, searchable action sheet; returns an existing action identifier."""
+    CSS = """
+    ExplorerActions { align: center middle; }
+    ExplorerActions > Vertical { width: 76; max-width: 95%; height: auto; max-height: 85%; background: #171d25; border: round #475569; padding: 1 2; }
+    ExplorerActions VerticalScroll { height: auto; max-height: 24; }
+    ExplorerActions Button { width: 1fr; height: 3; text-align: left; }
+    ExplorerActions .action-heading { color: #5eead4; height: 1; text-style: bold; }
+    """
+    BINDINGS = [("escape", "cancel", "Close")]
+
+    def __init__(self, title, groups):
+        super().__init__()
+        self.title_text, self.groups = title, groups
+
+    def compose(self):
+        with Vertical():
+            yield Static(self.title_text, classes="action-heading")
+            yield Input(placeholder="Search actions…", id="action-search")
+            with VerticalScroll():
+                for group, actions in self.groups:
+                    yield Static(group, classes="action-heading")
+                    for control, label, enabled in actions:
+                        yield Button(label, id="pick-" + control, disabled=not enabled)
+            yield Button("Close", id="close-actions")
+
+    def on_mount(self):
+        self.query_one("#action-search", Input).focus()
+
+    def on_input_changed(self, event):
+        term = event.value.casefold()
+        for button in self.query("VerticalScroll Button"):
+            button.display = term in str(button.label).casefold()
+
+    def on_button_pressed(self, event):
+        event.stop()
+        control = event.button.id
+        self.dismiss(control[5:] if control.startswith("pick-") else None)
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
     CSS = THEME + """
     #toolbar { padding: 0 1; }
     #toolbar .row { margin: 0; height: 3; }
+    #toolbar .command-row { height: 3; }
+    #toolbar .command-row Button { width: auto; min-width: 12; margin-right: 1; }
+    #toolbar #filter { width: 1fr; }
+    #toolbar #path { color: #5eead4; }
+    #toolbar #heading { height: 1; }
     #toolbar Button { min-width: 10; }
     #open-bucket-name { width: 1fr; }
     #open-bucket, #retry-bucket { width: 18; }
@@ -451,6 +501,7 @@ class AwsBrowser(App):
     BINDINGS = [
         ("escape", "back", "Back"),
         ("r", "refresh", "Refresh"),
+        ("ctrl+k", "explorer_actions", "Actions"),
         ("ctrl+r", "retry_bucket", "Retry bucket"),
         ("b", "buckets", "Buckets"),
         ("i", "identity", "Identity"),
@@ -481,39 +532,18 @@ class AwsBrowser(App):
             yield Static("AWS / S3 Explorer", id="heading")
             yield Static(self._connection_label(), id="status", markup=False)
             yield Static("Buckets", id="path", markup=False)
-            yield Input(placeholder="Filter displayed rows", id="filter")
             with Horizontal(classes="row"):
-                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Enter bucket name or s3://bucket/prefix", id="open-bucket-name")
-                yield Button("Open bucket", id="open-bucket")
-                yield Button("Retry bucket", id="retry-bucket")
-            with Horizontal(classes="row"):
-                yield Button("Discover buckets", id="buckets", variant="primary")
-                yield Button("AWS identity (i)", id="identity", disabled=bool(self.cloud.endpoint))
-                yield Button("EC2 instances (e)", id="instances", disabled=bool(self.cloud.endpoint))
-                yield Button("Refresh (r)", id="refresh")
-            with Horizontal(classes="row"):
-                yield Button("Back (Esc)", id="back")
-                yield Button("Inspect", id="inspect")
-                yield Button("Versions", id="versions")
-                yield Button("Next page", id="more")
-                yield Button("Copy S3 URI", id="copy-uri")
-            with Horizontal(classes="row"):
-                yield Button("Inspect folder", id="inspect-prefix")
-                yield Button("Preview file", id="preview-file")
-                yield Button("Index bucket", id="index-bucket")
-                yield Button("Live refresh", id="live-refresh")
-                yield Button("Upload", id="upload")
-                yield Button("Download", id="download")
-                yield Button("Copy object", id="copy-object")
-            with Horizontal(classes="row"):
-                yield Button("Copy view JSON", id="copy-view")
-                yield Button("Copy logs", id="copy-logs")
-                yield Button("Expand logs", id="toggle-logs")
-                yield Button("Hide logs", id="hide-logs")
-                yield Button("Reset layout", id="reset-layout")
-                yield Button("Save report", id="save-report")
-                yield Button("Reconnect", id="reconnect")
-                yield Button("Workspaces (q)", id="menu")
+                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Bucket or s3://bucket/prefix", id="open-bucket-name")
+                yield Button("Open", id="open-bucket", variant="primary")
+            with Horizontal(classes="command-row"):
+                yield Button("Back", id="back")
+                yield Button("Refresh", id="refresh")
+                yield Button("Preview", id="preview-file", variant="primary")
+                yield Button("Browse ▾", id="actions-browse")
+                yield Button("Transfer ▾", id="actions-transfer")
+                yield Button("View ▾", id="actions-view")
+                yield Button("Session ▾", id="actions-session")
+                yield Input(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
             yield DataTable(id="table", cursor_type="row")
             yield PaneDivider("x", id="split-x")
@@ -933,8 +963,65 @@ class AwsBrowser(App):
             file.write(redact(self._export()))
         self.notify("Report saved: " + path)
 
+    def action_groups(self):
+        objects = self.mode == "objects"
+        selected = objects and bool(self.selected and self.selected.get("kind") == "object")
+        log = self.query_one("#activity-log")
+        return [
+            ("Browse", [
+                ("buckets", "Discover buckets", True),
+                ("retry-bucket", "Retry known bucket", True),
+                ("inspect", "Inspect object metadata", selected),
+                ("preview-file", "Preview file", selected),
+                ("inspect-prefix", "Inspect folder", True),
+                ("versions", "Object versions", selected),
+                ("more", "Next page", bool(objects and self.next_token)),
+                ("index-bucket", "Index bucket", True),
+                ("live-refresh", "Live refresh (invalidate cache)", True),
+                ("copy-uri", "Copy S3 URI", selected),
+            ]),
+            ("Transfer", [
+                ("upload", "Upload file", True),
+                ("download", "Download file", True),
+                ("copy-object", "Copy object", True),
+            ]),
+            ("View", [
+                ("toggle-logs", "Restore explorer" if log.has_class("expanded") else "Expand logs", True),
+                ("hide-logs", "Show logs" if log.has_class("hidden-pane") else "Hide logs", True),
+                ("reset-layout", "Reset panel layout", True),
+                ("copy-view", "Copy view JSON", True),
+                ("copy-logs", "Copy activity logs", True),
+                ("save-report", "Save diagnostic report", True),
+            ]),
+            ("Session", [
+                ("identity", "AWS identity", not bool(self.cloud.endpoint)),
+                ("instances", "EC2 instances", not bool(self.cloud.endpoint)),
+                ("reconnect", "Reconnect", True),
+                ("menu", "Switch workspace", True),
+            ]),
+        ]
+
+    def open_actions(self, category=None):
+        groups = self.action_groups()
+        if category:
+            groups = [group for group in groups if group[0].lower() == category]
+        self.push_screen(ExplorerActions(category.title() + " actions" if category else "All explorer actions", groups), self._action_chosen)
+
+    def action_explorer_actions(self):
+        self.open_actions()
+
+    async def _action_chosen(self, control):
+        if control:
+            await self.dispatch_control(control)
+
     async def on_button_pressed(self, event):
         control = event.button.id
+        if control and control.startswith("actions-"):
+            self.open_actions(control[8:])
+            return
+        await self.dispatch_control(control)
+
+    async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
         if control == "open-bucket":
             if self.use_target():
@@ -986,8 +1073,6 @@ class AwsBrowser(App):
             log.set_class(expanded, "expanded")
             self.query_one("#split-y").set_class(expanded, "hidden-pane")
             self.query_one("#explorer-body").set_class(expanded, "hidden-pane")
-            self.query_one("#toggle-logs", Button).label = "Restore logs" if expanded else "Expand logs"
-            self.query_one("#hide-logs", Button).label = "Hide logs"
         elif control == "hide-logs":
             log = self.query_one("#activity-log")
             hidden = not log.has_class("hidden-pane")
@@ -997,8 +1082,6 @@ class AwsBrowser(App):
             self.query_one("#split-y").set_class(hidden, "hidden-pane")
             self.query_one("#activity-title").set_class(hidden, "hidden-pane")
             self.query_one("#explorer-body").remove_class("hidden-pane")
-            self.query_one("#toggle-logs", Button).label = "Expand logs"
-            self.query_one("#hide-logs", Button).label = "Show logs" if hidden else "Hide logs"
         elif control == "reset-layout":
             self.query_one("#table").styles.width = "2fr"
             log = self.query_one("#activity-log")
@@ -1006,8 +1089,6 @@ class AwsBrowser(App):
             log.remove_class("expanded", "hidden-pane")
             for name in ("explorer-body", "split-y", "activity-title"):
                 self.query_one("#" + name).remove_class("hidden-pane")
-            self.query_one("#toggle-logs", Button).label = "Expand logs"
-            self.query_one("#hide-logs", Button).label = "Hide logs"
         elif control == "copy-logs":
             self._copy(json.dumps(self.activity, indent=2, ensure_ascii=False))
         elif control == "copy-view":
