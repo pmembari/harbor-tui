@@ -96,3 +96,46 @@ def test_tui_mode_passes_arguments(monkeypatch):
 def test_bad_registry_rejected():
     with pytest.raises(SystemExit):
         cli.main(["--registry", "http://registry.example.org", "project", "list"])
+
+
+def test_copy_dry_run_no_registry(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "resolve_auth", lambda *_: pytest.fail("No network credentials in a dry-run"))
+    code = cli.main([
+        "--registry", "registry.example.org", "--output", "json", "--dry-run",
+        "artifact", "copy", "production", "worker", "--from", "staging/worker:2.4.0"
+    ])
+    assert code == 0
+    plan = json.loads(capsys.readouterr().out)["plan"]
+    assert plan["method"] == "POST"
+    assert plan["params"] == {"from": "staging/worker:2.4.0"}
+
+
+def test_helm_push_uses_chart_namespace(tmp_path, monkeypatch):
+    archive = tmp_path / "worker-0.8.0.tgz"
+    archive.write_bytes(b"fixture")
+    _, args = cli.parse([
+        "--registry", "registry.example.org", "--yes", "chart", "push",
+        "platform", str(archive), "--namespace", "charts"
+    ])
+    monkeypatch.setattr(cli, "require_client", lambda kind: "/usr/bin/helm")
+    commands = []
+    monkeypatch.setattr(cli, "execute_client", lambda command: commands.append(command) or {"ok": True})
+    assert cli.run(args, "https://registry.example.org") == {"ok": True}
+    assert commands == [[
+        "/usr/bin/helm", "push", str(archive), "oci://registry.example.org/platform/charts"
+    ]]
+
+
+def test_artifact_delete_is_different_from_tag_delete(capsys):
+    digest = "sha256:" + "a" * 64
+    for group in ("artifact", "tag"):
+        arguments = [
+            "--registry", "registry.example.org", "--output", "json", "--dry-run",
+            group, "delete", "demo", "worker", digest,
+        ]
+        if group == "tag":
+            arguments.append("stable")
+        assert cli.main(arguments) == 0
+        plan = json.loads(capsys.readouterr().out)["plan"]
+        assert plan["method"] == "DELETE"
+        assert plan["path"].endswith("/tags/stable") == (group == "tag")
