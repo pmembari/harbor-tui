@@ -15,7 +15,9 @@ from .aws import Cloud, CloudError, check_endpoint, printable
 
 def build_parser():
     p = argparse.ArgumentParser(description="Platform TUI - Harbor and AWS/S3 terminal workspaces")
-    p.add_argument("--graphics", action="store_true", help="Prepare a graphics-capable terminal before opening the TUI")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--graphics", action="store_true", help="Use native graphics (default)")
+    mode.add_argument("--classic", action="store_true", help="Stay in the current terminal with classic rendering")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--registry", default=os.environ.get("HARBOR_REGISTRY", ""),
                    help="Harbor HTTPS host (required only for Harbor)")
@@ -75,30 +77,47 @@ def aws_command(cloud, arguments):
     raise ValueError("Unsupported AWS command. Use: identity | s3 buckets | s3 ls BUCKET [PREFIX] | s3 inspect BUCKET KEY | s3 versions BUCKET KEY | s3 inspect-prefix BUCKET [PREFIX] | s3 upload BUCKET KEY FILE --yes | s3 download BUCKET KEY FILE | s3 copy SRC_BUCKET SRC_KEY DST_BUCKET DST_KEY --yes | ec2 instances")
 
 
-def prepare_graphics(argv, required=False):
-    """Choose the terminal before login; never spawn windows from previews."""
+def prepare_graphics(argv):
+    """Prepare native graphics before login, with explicit installation consent."""
     if os.environ.get("PLATFORM_TUI_TERMINAL_READY") or not sys.stdin.isatty() or not sys.stdout.isatty():
         return None
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
         return None
     from .aws.app import native_backend, TGPImage
     if native_backend() != "classic":
         return None
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return None
     if TGPImage is None:
-        if required:
-            print('Graphics dependencies missing: pip install -e ".[graphics]"', file=sys.stderr)
+        print("Native graphics dependencies missing. Install harbor-tui[graphics] to enable them.", file=sys.stderr)
         return None
     kitty = shutil.which("kitty")
-    if not kitty and required:
+    if not kitty:
         apt, sudo = shutil.which("apt"), shutil.which("sudo")
         if apt and sudo:
-            print("Graphics mode requires Kitty. Authorize installation when prompted.")
-            if subprocess.run([sudo, apt, "install", "kitty"], check=False).returncode == 0:
-                kitty = shutil.which("kitty")
+            print("Platform TUI uses Kitty for high-resolution inline graphics.")
+            print("Installation command: sudo apt install kitty")
+            try:
+                consent = input("Install Kitty now? [y/N] ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                consent = ""
+            if consent in ("y", "yes"):
+                try:
+                    if subprocess.run([sudo, apt, "install", "kitty"], check=False).returncode == 0:
+                        kitty = shutil.which("kitty")
+                except (OSError, KeyboardInterrupt):
+                    pass
+        else:
+            print("Install Kitty using your system package manager to enable native graphics.")
     if not kitty:
+        print("Continuing with classic rendering.")
         return None
     env = dict(os.environ, PLATFORM_TUI_TERMINAL_READY="1")
-    return subprocess.run([kitty, sys.executable, "-m", "platform_tui.cli", *argv], env=env, check=False).returncode
+    try:
+        return subprocess.run([kitty, sys.executable, "-m", "platform_tui.cli", *argv], env=env, check=False).returncode
+    except OSError:
+        print("Could not launch Kitty; continuing with classic rendering.", file=sys.stderr)
+        return None
 
 
 def main(argv=None):
@@ -108,8 +127,10 @@ def main(argv=None):
         parser.error("Choose 'aws' or 'harbor' before command arguments")
     try:
         check_endpoint(args.endpoint_url)
-        if not remainder and args.workspace in (None, "aws"):
-            status = prepare_graphics(list(sys.argv[1:] if argv is None else argv), args.graphics)
+        if args.classic:
+            os.environ["PLATFORM_TUI_CLASSIC"] = "1"
+        if not args.classic and not remainder and args.workspace in (None, "aws", "harbor"):
+            status = prepare_graphics(list(sys.argv[1:] if argv is None else argv))
             if status is not None:
                 return status
         if args.workspace == "aws":

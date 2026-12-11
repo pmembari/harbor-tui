@@ -87,6 +87,8 @@ if TGPImage is not None:
 
 
 def native_backend():
+    if os.environ.get("PLATFORM_TUI_CLASSIC"):
+        return "classic"
     if TGPImage is not None and (os.environ.get("KITTY_WINDOW_ID") or AutoRenderable is KittyRenderable):
         return "kitty"
     if SixelImage is not None and AutoRenderable is SixelRenderable:
