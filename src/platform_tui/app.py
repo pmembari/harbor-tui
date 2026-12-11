@@ -47,10 +47,39 @@ DataTable > .datatable--cursor { background: #244b4b; color: #f1f5f9; }
 """
 
 
-class WorkspaceMenu(App):
+class SafeDiagnostics:
+    """Explicit allowlist for connection screens; never serialize credential inputs."""
+
+    def diagnostic_view(self):
+        fields = {}
+        for name in ("registry", "profile", "region", "endpoint"):
+            matches = self.query("#" + name)
+            if matches:
+                fields[name] = matches.first().value
+        status = self.query("#auth-status")
+        return {"screen": type(self).__name__, "fields": fields,
+                "status": str(status.first().render()) if status else "",
+                "credentials": "[EXCLUDED]"}
+
+    def action_copy_view(self):
+        value = redact(json.dumps(self.diagnostic_view(), indent=2))
+        if native_copy(value):
+            self.notify("Copied view to system clipboard")
+        else:
+            self.copy_to_clipboard(value)
+            self.notify("Terminal clipboard requested; paste to verify.")
+
+    def action_save_report(self):
+        fd, path = tempfile.mkstemp(prefix="platform-support-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(redact(json.dumps(self.diagnostic_view(), indent=2)))
+        self.notify("Report saved: " + path)
+
+
+class WorkspaceMenu(SafeDiagnostics, App):
     TITLE = "Platform TUI"
     CSS = THEME
-    BINDINGS = [("q", "quit", "Quit")]
+    BINDINGS = [("q", "quit", "Quit"), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
 
     def __init__(self, registry="", profile="", region="", endpoint=""):
         super().__init__()
@@ -79,10 +108,19 @@ class WorkspaceMenu(App):
                 yield Static("S3-compatible endpoint (optional, HTTPS)")
                 yield Input(value=self.endpoint, placeholder="https://s3.example.org", id="endpoint")
             yield Static("Harbor uses Docker credentials / CLI secret. AWS uses standard AWS profiles or SSO.", classes="muted")
+            with Horizontal(classes="row"):
+                yield Button("Copy view", id="diagnostic-copy")
+                yield Button("Save report", id="diagnostic-save")
         yield Footer()
 
     def on_button_pressed(self, event):
         choice = event.button.id
+        if choice == "diagnostic-copy":
+            self.action_copy_view()
+            return
+        if choice == "diagnostic-save":
+            self.action_save_report()
+            return
         if choice not in ("aws", "harbor"):
             return
         registry = self.query_one("#registry", Input).value.strip()
@@ -103,10 +141,10 @@ class WorkspaceMenu(App):
         self.exit()
 
 
-class AwsLogin(App):
+class AwsLogin(SafeDiagnostics, App):
     TITLE = "Platform TUI | AWS authentication"
     CSS = THEME + "\n#home-panel { height: 1fr; }"
-    BINDINGS = [("escape", "quit", "Cancel")]
+    BINDINGS = [("escape", "quit", "Cancel"), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
 
     def __init__(self, profile="", region="", endpoint=""):
         super().__init__()
@@ -135,6 +173,9 @@ class AwsLogin(App):
                 yield Button("SSO login", id="sso")
                 yield Button("Cancel", id="cancel")
             yield Static("Connect uses existing AWS credentials. SSO login opens the AWS sign-in flow.", id="auth-status", markup=False)
+            with Horizontal(classes="row"):
+                yield Button("Copy view", id="diagnostic-copy")
+                yield Button("Save report", id="diagnostic-save")
         yield Footer()
 
     async def on_mount(self):
