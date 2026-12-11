@@ -41,6 +41,16 @@ except ImportError:
     TGPImage = SixelImage = None
     AutoRenderable = KittyRenderable = SixelRenderable = None
 
+if TGPImage is not None:
+    class ClickableKitty(TGPImage):
+        def on_click(self, event):
+            self.app.inspect_native_pixel(self, event.x, event.y)
+
+    class ClickableSixel(SixelImage):
+        def on_click(self, event):
+            self.app.inspect_native_pixel(self, event.x, event.y)
+
+
 def native_backend():
     if TGPImage is not None and (os.environ.get("KITTY_WINDOW_ID") or AutoRenderable is KittyRenderable):
         return "kitty"
@@ -585,8 +595,8 @@ class AwsBrowser(App):
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                     yield RasterCanvas("", id="raster-image", markup=False)
                     if TGPImage is not None:
-                        yield TGPImage(id="native-kitty")
-                        yield SixelImage(id="native-sixel")
+                        yield ClickableKitty(id="native-kitty")
+                        yield ClickableSixel(id="native-sixel")
                     yield Static("", id="raster-legend", markup=False)
                     yield Static("", id="raster-pixel", markup=False)
                     yield Static("", id="raster-histogram", markup=False)
@@ -941,7 +951,23 @@ class AwsBrowser(App):
         for widget in self.query("#native-kitty, #native-sixel"):
             active = widget.id == "native-" + mode
             widget.display = active
-            widget.image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"]) if active else None
+            if active:
+                image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
+                from PIL import ImageDraw
+                from affine import Affine
+                inverse = ~Affine(*info["transform"])
+                vertices = [(x*image.width/info["window"][2], y*image.height/info["window"][3])
+                            for x,y in (inverse * p for p in ctx.get("aoi", []))]
+                draw = ImageDraw.Draw(image)
+                if len(vertices)>1:
+                    line = vertices if ctx.get("drawing") or len(vertices)<3 else vertices+[vertices[0]]
+                    draw.line(line, fill="#ffffff", width=5)
+                    draw.line(line, fill="#00d9ff", width=3)
+                for x,y in vertices:
+                    draw.ellipse((x-4,y-4,x+4,y+4), fill="#ffffff", outline="#00a0c0", width=2)
+                widget.image = image
+            else:
+                widget.image = None
         self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
         self.query_one("#raster-legend", Static).update(result["legend"])
         self.query_one("#raster-status", Static).update(
@@ -966,13 +992,21 @@ class AwsBrowser(App):
             f"Visible bounds: {', '.join(f'{v:.4g}' for v in info['bounds'])}")
         self.query_one("#raster-pixel", Static).update("Click the image to inspect a sampled pixel.")
 
-    def inspect_raster_pixel(self, x, y):
+    def inspect_native_pixel(self, widget, x, y):
+        if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
+            return
+        h,w = self.raster_result["pixels"].shape
+        col = int((x+.5)*w/widget.content_size.width)
+        row = int((y+.5)*h/widget.content_size.height)
+        self.inspect_raster_pixel(col, row, native=True)
+
+    def inspect_raster_pixel(self, x, y, native=False):
         """GeoKit-style sampled value/coordinate inspection, no remote request."""
         result = self.raster_result
         if not result:
             return
         pixels = result["pixels"]
-        row, col = (int(y)-1)*2, int(x)
+        row, col = (int(y) if native else (int(y)-1)*2), int(x)
         if not (0 <= row < pixels.shape[0] and 0 <= col < pixels.shape[1]):
             return
         ctx = self.raster_context
@@ -1036,10 +1070,8 @@ class AwsBrowser(App):
         if control == "raster-aoi-draw":
             ctx["drawing"] = not ctx.get("drawing", False)
             self.query_one("#raster-aoi-draw", Button).label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
-            if ctx["drawing"] and ctx.get("renderer") != "classic":
-                ctx["renderer"] = "classic"
-                await self._load_inline_raster()
-            self.query_one("#aoi-status", Static).update("Click polygon vertices on the Classic image; Finish AOI closes the polygon." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
+            self._render_inline_raster(self.raster_result)
+            self.query_one("#aoi-status", Static).update("Click polygon vertices on the image; Finish AOI closes the polygon." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
             return
         if control in ("raster-aoi-undo", "raster-aoi-clear"):
             points = ctx.setdefault("aoi", [])
