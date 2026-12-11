@@ -13,7 +13,7 @@ Python 3.10+, access to a Harbor registry, and at least one compatible pull clie
 ```bash
 git clone https://github.com/pmembari/harbor-tui.git
 cd harbor-tui
-git checkout feature/tui-mvp
+git checkout feature/registry-resilience
 python -m venv .venv
 source .venv/bin/activate
 pip install -e .
@@ -29,6 +29,16 @@ harbor-tui --registry registry.example.org
 ```
 
 If Docker credentials are unavailable, enter your Harbor username and CLI secret when prompted. A successful project list verifies API access, not necessarily permission to pull every artifact.
+
+## Switch registry or refresh credentials
+
+1. Click **Connection** and enter your HTTPS registry URL.
+2. Enter your username, or leave it blank to discover the Docker username.
+3. Enter a Harbor CLI secret, or leave it blank and select the Docker configuration directory using **Browse**.
+4. Click **Reload Docker** to explicitly use the saved credentials, or **Connect** to use the entered secret (if present).
+5. After successful validation, explore the new registry inventory. If validation fails, the previous connection is retained.
+
+For an expired OIDC session, refresh your Harbor browser login first, then press **a** and reconnect. See [troubleshooting](../operations/troubleshooting.md).
 
 ## Explore
 
