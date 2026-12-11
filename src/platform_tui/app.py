@@ -372,10 +372,10 @@ class AwsBrowser(App):
             yield Static("Buckets", id="path", markup=False)
             yield Input(placeholder="Filter displayed rows", id="filter")
             with Horizontal(classes="row"):
-                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Known bucket name (optional)", id="open-bucket-name")
+                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Enter bucket name or s3://bucket/prefix", id="open-bucket-name")
                 yield Button("Open bucket", id="open-bucket")
             with Horizontal(classes="row"):
-                yield Button("Buckets (b)", id="buckets", variant="primary")
+                yield Button("Discover buckets", id="buckets", variant="primary")
                 yield Button("AWS identity (i)", id="identity", disabled=bool(self.cloud.endpoint))
                 yield Button("EC2 instances (e)", id="instances", disabled=bool(self.cloud.endpoint))
                 yield Button("Refresh (r)", id="refresh")
@@ -411,7 +411,11 @@ class AwsBrowser(App):
 
     async def on_mount(self):
         self.log_event("session", "opened", authentication_method=getattr(self.cloud, "auth_method", "unknown"))
-        await self.show_buckets()
+        if getattr(self.cloud, "initial_bucket", ""):
+            self.bucket = self.cloud.initial_bucket
+            await self.show_objects()
+        else:
+            await self.show_buckets()
 
     def log_event(self, action, outcome, **fields):
         entry = {"timestamp": datetime.now(timezone.utc).isoformat(), "action": action, "outcome": outcome, "view": self.mode, "bucket": self.bucket, "prefix": self.prefix, **fields}
@@ -590,21 +594,39 @@ class AwsBrowser(App):
             self._status(name + " failed; see details")
 
     async def inspect_folder(self):
-        if self.mode != "objects":
-            self.notify("Open a bucket first")
+        if self.mode != "objects" and not self.use_target():
             return
         prefix = self.selected["key"] if self.selected and self.selected.get("kind") == "folder" else self.prefix
         bucket = self.bucket
         await self.resource_operation("ListObjectsV2", bucket + "/" + prefix, lambda: self.cloud.inspect_prefix(bucket, prefix))
 
+    def use_target(self):
+        value = self.query_one("#open-bucket-name", Input).value.strip().removeprefix("s3://")
+        bucket, _, prefix = value.partition("/")
+        if not bucket or any(c.isspace() for c in bucket):
+            self.notify("Enter a bucket name or s3://bucket/key in the target field.", severity="warning")
+            return False
+        self.bucket, self.prefix = bucket, prefix
+        self.mode = "objects"
+        self.rows, self.visible_rows, self.selected, self.next_token = [], [], None, None
+        self.query_one("#path", Static).update("s3://" + bucket + "/" + prefix)
+        self.render_rows()
+        self.log_event("target", "selected", scope=bucket + "/" + prefix)
+        return True
+
     def transfer(self, action):
-        if self.mode != "objects":
-            self.notify("Open a bucket first")
+        direct = self.mode != "objects" or not self.selected
+        if self.mode != "objects" and not self.use_target():
             return
         bucket, prefix = self.bucket, self.prefix
         key = self.selected.get("key", "") if self.selected and self.selected.get("kind") == "object" else ""
+        if action != "Upload" and not key and direct:
+            value = self.query_one("#open-bucket-name", Input).value.strip().removeprefix("s3://")
+            target_bucket, _, target_key = value.partition("/")
+            if target_bucket == bucket:
+                key = target_key
         if action != "Upload" and not key:
-            self.notify("Select an object first")
+            self.notify("Select an object or enter s3://bucket/key in the target field")
             return
         async def confirmed(result):
             self.log_event(action, "confirmed" if result else "cancelled")
@@ -705,12 +727,8 @@ class AwsBrowser(App):
         control = event.button.id
         self.log_event("button", "clicked", button=control)
         if control == "open-bucket":
-            name = self.query_one("#open-bucket-name", Input).value.strip()
-            if not name or "/" in name or any(c.isspace() for c in name):
-                self.notify("Enter a bucket name, not a URI.", severity="warning")
-                return
-            self.bucket, self.prefix = name, ""
-            await self.show_objects()
+            if self.use_target():
+                await self.show_objects()
         elif control == "reconnect":
             self.exit("reconnect")
         elif control == "menu":
