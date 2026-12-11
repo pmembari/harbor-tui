@@ -9,3 +9,7 @@ Both modes retry GET requests up to twice after the initial attempt for transien
 HTTP 401 requires renewed credentials; HTTP 403 requires permission review. In the TUI press a or click Reconnect to enter a masked CLI secret or reload matching Docker credentials. A new session replaces the old one only after a successful project listing. Press r to refresh inventory. This does not renew OIDC tokens or log external clients in automatically.
 
 Connection states, artifact kinds and operation results use color and text labels. JSON metadata is syntax highlighted. CLI errors use terminal color only on interactive stderr unless NO_COLOR is set; JSON stdout and private debug files remain plain.
+
+### Expired OIDC browser session
+
+If private projects disappear (HTTP 200 with an empty list), or HTTP 401 occurs, refresh the Harbor browser session by signing in again if needed. Then press `a` to reconnect; leave the secret blank to reload Docker credentials. A network timeout is not proof of OIDC expiry: check connectivity first. The TUI reports recoverable operation errors without intentionally exiting, and failed reconnects retain the previous session. Never blindly repeat a failed write.
