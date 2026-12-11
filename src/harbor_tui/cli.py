@@ -116,9 +116,11 @@ def parse(argv=None):
     p = project.add_subparsers(dest="action", required=True)
     p.add_parser("list")
     c = p.add_parser("create"); c.add_argument("name"); c.add_argument("--public", action="store_true")
+    c = p.add_parser("delete"); c.add_argument("name")
     repo = commands.add_parser("repo")
     r = repo.add_subparsers(dest="action", required=True)
     c = r.add_parser("list"); c.add_argument("project")
+    c = r.add_parser("delete"); c.add_argument("project"); c.add_argument("repository")
     artifact = commands.add_parser("artifact")
     a = artifact.add_subparsers(dest="action", required=True)
     c = a.add_parser("list"); c.add_argument("project"); c.add_argument("repository")
@@ -130,6 +132,7 @@ def parse(argv=None):
     c.add_argument("--media-type", default="application/octet-stream")
     tag = commands.add_parser("tag")
     t = tag.add_subparsers(dest="action", required=True)
+    c = t.add_parser("list"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference")
     c = t.add_parser("create"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference"); c.add_argument("name")
     c = t.add_parser("delete"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference"); c.add_argument("name")
     image = commands.add_parser("image")
@@ -178,6 +181,10 @@ def run(args, registry):
     target = repository_path(project, repository) if repository is not None else ""
     if group == "project" and action == "create":
         method, path, payload = "POST", "projects", {"project_name": args.name, "metadata": {"public": str(args.public).lower()}}
+    elif group == "project" and action == "delete":
+        method, path, payload = "DELETE", "projects/" + segment(args.name), None
+    elif group == "repo" and action == "delete":
+        method, path, payload = "DELETE", repository_path(project, repository), None
     elif group == "artifact" and action == "delete":
         method, path, payload = "DELETE", resource_path(project, repository, reference), None
     elif group == "tag" and action == "create":
@@ -224,6 +231,8 @@ def run(args, registry):
             return api.list(target + "/artifacts")
         if group == "artifact" and action == "inspect":
             return api.request("GET", resource_path(project, repository, reference))
+        if group == "tag" and action == "list":
+            return api.list(resource_path(project, repository, reference) + "/tags")
         if group == "artifact" and action == "pull":
             data = api.request("GET", resource_path(project, repository, reference))
             digest = data.get("digest")
