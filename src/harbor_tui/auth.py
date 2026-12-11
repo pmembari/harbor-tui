@@ -5,12 +5,18 @@ from pathlib import Path
 import subprocess
 import shutil
 
-def docker_credentials(host):
+def docker_config_path(location=None):
+    path = Path(location or os.environ.get('DOCKER_CONFIG') or Path.home() / '.docker').expanduser()
+    return path if path.name == 'config.json' else path / 'config.json'
+
+def docker_credentials(host, location=None):
     """Return username/password for an exact registry host, or None."""
-    path = Path(os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker") / "config.json"
+    path = docker_config_path(location)
     try:
         config = json.loads(path.read_text())
-    except (OSError, ValueError):
+        if not isinstance(config, dict):
+            return None
+    except (OSError, ValueError, RuntimeError):
         return None
     auths = config.get("auths") or {}
     helpers = config.get("credHelpers") or {}

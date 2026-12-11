@@ -1,5 +1,6 @@
 """Lazy registry path explorer; namespaces are virtual, not filesystem paths."""
 import json
+from .support import SupportBar
 import asyncio
 from textual.screen import ModalScreen
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -27,6 +28,7 @@ class RegistryExplorer(ModalScreen):
     def compose(self):
         with Vertical(id="explorer"):
             yield Static("◇ Registry path explorer", classes="panel-title")
+            yield SupportBar()
             yield Input(placeholder="Filter loaded paths or metadata (Enter)", id="tree-query")
             yield Static("Expand a node to load its children.", id="explorer-status", markup=False)
             with Horizontal(id="explorer-body"):
@@ -135,11 +137,18 @@ class QueryScreen(ModalScreen):
     def compose(self):
         with Vertical(id="query-panel"):
             yield Static("⌕ Advanced registry query", classes="panel-title")
+            yield SupportBar()
+            yield Static("Resource scope")
             yield Select([(x,x) for x in ("projects","repositories","artifacts","tags")], value="artifacts", allow_blank=False,id="scope")
+            yield Static("Project pattern (glob)")
             yield Input(value="*",placeholder="Project glob",id="project-pattern")
+            yield Static("Repository path pattern (glob)")
             yield Input(value="*",placeholder="Repository path glob",id="path-pattern")
+            yield Static("Artifact type")
             yield Select([(x,x) for x in ("Any","Image","CWL","Helm","OCI")],value="Any",allow_blank=False,id="kind")
+            yield Static("Reported scan severity")
             yield Select([(x,x) for x in ("Any","Critical","High","Medium","Low","None","Unknown")],value="Any",allow_blank=False,id="severity")
+            yield Select([(x,x) for x in ("JSON","Paths","Tree")],value="Paths",allow_blank=False,id="query-view")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Run query",id="run-query",variant="primary")
                 yield Button("Close",id="close-query")
@@ -151,12 +160,12 @@ class QueryScreen(ModalScreen):
         if event.button.id=="close-query":
             self.dismiss()
         elif event.button.id=="run-query":
-            values=[self.query_one("#"+k,Select).value for k in ("scope","kind","severity")]
+            values=[self.query_one("#"+k,Select).value for k in ("scope","kind","severity","query-view")]
             patterns=[self.query_one("#"+k,Input).value for k in ("project-pattern","path-pattern")]
             self.run_worker(self.execute(values,patterns),exclusive=True,exit_on_error=False)
     async def execute(self,values,patterns):
         from .cli import HarborAPI
-        from .query import query
+        from .query import query, path_tree
         output=self.query_one("#query-output",Static)
         output.update("Running bounded query…")
         def work():
@@ -168,6 +177,9 @@ class QueryScreen(ModalScreen):
                 api.close()
         try:
             result=await asyncio.to_thread(work)
-            output.update(Syntax(json.dumps(result,indent=2),"json",theme="monokai",word_wrap=True))
+            if values[3] == "Paths":
+                output.update(Text(f"{len(result['items'])} matches | {result['requests']} requests | truncated: {result['truncated']}\n" + "\n".join(row["path"] for row in result["items"])))
+            else:
+                output.update(Syntax(json.dumps(path_tree(result) if values[3] == "Tree" else result,indent=2),"json",theme="monokai",word_wrap=True))
         except Exception as exc:
             output.update(report_error(exc))

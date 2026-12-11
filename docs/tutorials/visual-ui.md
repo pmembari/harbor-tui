@@ -2,6 +2,8 @@
 
 These annotated terminal wireframes use fictional data and reproduce the main controls from the application source. They are illustrative, not screenshots; layout varies with terminal size and version.
 
+See [architecture and relationship graphs](../explanation/relationship-graphs.md) for a map of UI navigation and registry relationships.
+
 ## 1. Connect and browse
 
 ```text

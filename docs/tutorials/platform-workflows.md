@@ -119,6 +119,7 @@ Use per-project robot accounts with the narrowest necessary permissions. Inject 
 
 See [CLI reference](../reference/management-cli.md) and [design rationale](../explanation/dual-mode.md).
 
-## Advanced inventory inspection
+## Advanced registry inspector
 
-Open Platform operations (`m`) and choose Advanced inspector if available in your build, or open Registry tree (`t`) and its Advanced query action. Filter project and repository paths, artifact type and reported scan severity. Queries are read-only and bounded; missing scan data is not evidence of safety. Full CWL/Helm dependency analysis remains planned.
+Press **m** to open Platform operations, select **Advanced inspector — inventory queries**, then click **Open inspector**. The registry tree (**t**) also provides an Advanced query button. Choose projects, repositories, artifacts or tags; enter project and repository glob patterns (for example platform and services/*); optionally filter artifact type and reported scan severity for artifact or tag queries. Choose Paths, Tree (nested JSON) or JSON and run the query. Results are limited to 100 matches and 100 logical page requests by default; truncation is reported. Requests use GET only and reuse the active registry credentials. Harbor permissions remain authoritative. Scan summaries are requested explicitly; Unknown includes missing severity and does not mean safe. This is metadata inspection, not a new scan or content dependency analysis. Runtime validation is pending.
+

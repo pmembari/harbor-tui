@@ -30,6 +30,7 @@ nav:
       - Design decisions: explanation/design-decisions.md
       - Dual-mode architecture: explanation/dual-mode.md
       - Architecture: explanation/index.md
+      - Relationship graphs: explanation/relationship-graphs.md
       - Container security: container/policy.md
   - Contracts:
       - Project structure: contracts/project-structure-contract.md

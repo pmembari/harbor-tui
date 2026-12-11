@@ -10,13 +10,18 @@ import subprocess
 from urllib.parse import urlsplit
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
+from collections import deque
+from rich.console import Console
+import io
+from .support import SupportBar, snapshot, redact, native_copy
 from textual.widgets import Header, Footer, DataTable, Input, Static
 from textual.containers import VerticalScroll, Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button
 from .client import Harbor, artifact_kind
 from .pull import probe_clients, resolve_pull
-from .auth import docker_credentials
+from .auth import docker_credentials, docker_config_path
 from .management import Management
 from .explorer import RegistryExplorer
 from .diagnostics import report_error, empty_projects, SESSION_HINT
@@ -166,17 +171,28 @@ class PullDialog(ModalScreen):
             self.dismiss(value)
 
 class ReconnectDialog(ModalScreen):
-    def __init__(self, username):
+    def __init__(self, username, registry=None):
         super().__init__()
         self.username = username
+        self.registry = registry
 
     def compose(self):
         with VerticalScroll(id="pull-panel"):
-            yield Static("↻ Refresh registry access", classes="panel-title")
-            yield Static(SESSION_HINT, classes="muted")
-            yield Static("Leave the secret blank to use saved Docker credentials. Enter a secret only to override.")
-            yield Input(value=self.username, id="reconnect-user")
-            yield Input(password=True, placeholder="Optional CLI secret (blank = Docker)", id="reconnect-secret")
+            yield Static("＋ Registry connection" if self.registry is not None else "↻ Refresh registry access", classes="panel-title")
+            if self.registry is not None:
+                yield Static("Registry URL (HTTPS)")
+                yield Input(value=self.registry, id="registry-url")
+            yield Static("Username")
+            yield Input(value=self.username, placeholder="Harbor username", id="reconnect-user")
+            yield Static("OCI token / Harbor CLI secret (optional)")
+            yield Input(password=True, placeholder="Leave blank to reuse Docker credentials", id="reconnect-secret")
+            yield Static("Docker configuration (directory or config.json)")
+            with Horizontal(id="docker-path-row"):
+                yield Input(value=str(docker_config_path()), id="docker-path")
+                yield Button("Browse", id="browse-docker")
+            yield Static("Reload Docker uses this configuration; Connect uses the secret if entered.", classes="muted")
+            if self.registry is None:
+                yield Static(SESSION_HINT, classes="muted")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Reload Docker", id="saved")
                 yield Button("Cancel", id="cancel")
@@ -186,25 +202,65 @@ class ReconnectDialog(ModalScreen):
         if event.button.id == "cancel":
             self.dismiss(None)
             return
+        if event.button.id == "browse-docker":
+            field = self.query_one("#docker-path", Input)
+            self.app.push_screen(DirectoryPicker(str(docker_config_path(field.value).parent)), lambda path: setattr(field, "value", path) if path is not None else None)
+            return
+        url = self.app.harbor.url
+        if self.registry is not None:
+            raw = self.query_one("#registry-url", Input).value.strip()
+            try:
+                parsed = urlsplit(raw if "://" in raw else "https://" + raw)
+                if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.path not in ("", "/") or parsed.query or parsed.fragment or any(c.isspace() for c in raw):
+                    raise ValueError()
+                _ = parsed.port
+                url = "https://" + parsed.netloc
+            except ValueError:
+                self.notify("Enter a valid HTTPS registry origin", severity="error")
+                return
         user = self.query_one("#reconnect-user", Input).value.strip()
         secret = self.query_one("#reconnect-secret", Input).value
         if event.button.id == "saved" or not secret:
-            saved = await asyncio.to_thread(docker_credentials, urlsplit(self.app.harbor.url).netloc)
+            try:
+                location = self.query_one("#docker-path", Input).value.strip()
+                path = docker_config_path(location)
+                if not path.is_file():
+                    self.notify("Docker config.json not found. Select its directory or file.", severity="error")
+                    log.warning("Docker authentication: configuration not found")
+                    return
+                saved = await asyncio.to_thread(docker_credentials, urlsplit(url).netloc, location)
+            except Exception as exc:
+                log.warning("Docker credential lookup failed: %s", type(exc).__name__)
+                self.notify("Unable to read Docker configuration or credential helper.", severity="error")
+                return
             if not saved or (user and saved[0] != user):
+                log.warning("Docker authentication: no matching registry credentials")
                 self.notify("No matching Docker credentials. Run docker login or enter a CLI secret.", severity="error")
                 return
             self.query_one("#reconnect-secret", Input).value = ""
-            self.dismiss(saved)
+            log.info("Authentication source: Docker configuration; validating registry access")
+            self.dismiss((url, saved) if self.registry is not None else saved)
         elif user and secret:
             self.query_one("#reconnect-secret", Input).value = ""
-            self.dismiss((user, secret))
+            log.info("Authentication source: manually entered CLI secret; validating registry access")
+            self.dismiss((url, (user, secret)) if self.registry is not None else (user, secret))
         else:
             self.notify("Username and secret required", severity="error")
 
 
+
+class SupportHandler(logging.Handler):
+    def __init__(self, entries):
+        super().__init__(logging.INFO)
+        self.entries = entries
+
+    def emit(self, record):
+        self.entries.append((record.levelname, record.getMessage()))
+
+
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit"), Binding("ctrl+l", "support_logs", "Copy logs", priority=True), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }
     Header { background: #171d25; color: #5eead4; }
@@ -220,6 +276,9 @@ class Browser(App):
     #details { height: 1fr; margin: 1 2; padding: 0 1; background: #171d25; border: round #334155; }
     .panel-title { color: #5eead4; text-style: bold; height: auto; padding: 0 0 1 0; }
     .muted { color: #a0aab8; height: auto; margin: 0 0 1 0; }
+    #docker-path-row { height: auto; }
+    #docker-path-row Input { width: 1fr; }
+    #docker-path-row Button { width: 14; }
     #destination-row { height: auto; }
     #destination-row Input { width: 1fr; }
     #destination-row Button { width: 14; }
@@ -249,6 +308,35 @@ class Browser(App):
         self.rows = []
         self.selected = None
         self.generation = 0
+        self.support_entries = deque(maxlen=200)
+        self.support_handler = SupportHandler(self.support_entries)
+        log.addHandler(self.support_handler)
+        log.setLevel(logging.INFO if log.getEffectiveLevel() > logging.INFO else log.getEffectiveLevel())
+
+    def support_snapshot(self):
+        return snapshot(self.screen)
+
+    def copy_support(self, value):
+        try:
+            secret = self.credentials[1] if self.credentials else None
+            safe = redact(value, secret)
+            provider = native_copy(safe)
+            if provider:
+                self.notify("Copied to system clipboard via " + provider)
+            else:
+                self.copy_to_clipboard(safe)
+                self.notify("Terminal clipboard requested (unverified). Install wl-clipboard or xclip if paste fails.", severity="warning")
+        except Exception:
+            self.notify("Clipboard unavailable in this terminal.", severity="warning")
+
+    def support_logs(self):
+        return "\n".join(f"[{level}] {message}" for level, message in self.support_entries)
+
+    def action_copy_view(self):
+        self.copy_support(self.support_snapshot())
+
+    def action_support_logs(self):
+        self.copy_support(self.support_logs())
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -256,10 +344,12 @@ class Browser(App):
             yield Static("Projects", id="breadcrumb", markup=False)
             yield Input(placeholder="Search or filter current view", id="filter")
             yield Static("○ Connecting", id="connection")
+            yield SupportBar()
             with Horizontal(classes="dialog-actions"):
                 yield Button("⚙ Platform operations (m)", id="manage")
                 yield Button("◇ Registry tree (t)", id="tree")
                 yield Button("↻ Reconnect (a)", id="reconnect")
+                yield Button("＋ Connection", id="new-connection")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
             yield Static("◇ Artifact details", classes="panel-title")
@@ -284,7 +374,7 @@ class Browser(App):
                 rows = await self.harbor.artifacts(self.project, self.repo)
             if generation != self.generation:
                 return
-            self.query_one("#connection", Static).update(Text("● Connected", style="green"))
+            self.query_one("#connection", Static).update(Text("● Connected | " + self.harbor.url + " | " + (self.credentials[0] if self.credentials else "unknown user"), style="green"))
             self.rows = rows
             self.render_rows()
             if self.level == 0 and not rows:
@@ -360,6 +450,8 @@ class Browser(App):
             self.action_manage()
         elif event.button.id == "tree":
             self.action_tree()
+        elif event.button.id == "new-connection":
+            self.action_new_connection()
         elif event.button.id == "reconnect":
             self.action_reauth()
 
@@ -371,22 +463,52 @@ class Browser(App):
                 self.run_worker(self.reconnect(credentials), group="reconnect", exclusive=True, exit_on_error=False)
         self.push_screen(ReconnectDialog(self.credentials[0]), confirmed)
 
-    async def reconnect(self, credentials):
-        candidate = Harbor(self.harbor.url, *credentials)
+    def action_new_connection(self):
+        def confirmed(choice):
+            if choice is not None:
+                url, credentials = choice
+                self.run_worker(self.reconnect(credentials, url), group="reconnect", exclusive=True, exit_on_error=False)
+        self.push_screen(ReconnectDialog("", self.harbor.url), confirmed)
+
+    async def reconnect(self, credentials, url=None):
+        candidate = Harbor(url or self.harbor.url, *credentials)
         try:
+            if url is not None:
+                response = await candidate.client.get("users/current")
+                response.raise_for_status()
+                if response.json().get("username") != credentials[0]:
+                    raise ValueError("Registry identity could not be verified")
             projects = await candidate.projects()
-            if not projects:
+            if not projects and url is None:
                 await candidate.client.aclose()
                 self.notify(empty_projects() + " Existing session retained.", severity="warning", timeout=15)
                 return
         except Exception as exc:
             await candidate.client.aclose()
-            self.notify(report_error(exc) + " Existing session retained.", severity="error", timeout=15)
+            message = report_error(exc)
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status == 401:
+                message = "Authentication rejected (HTTP 401). " + SESSION_HINT
+            elif status == 403:
+                message = "Access forbidden (HTTP 403). Check Harbor permissions."
+            elif isinstance(exc, httpx.TimeoutException):
+                message = "Registry request timed out. Check network connectivity and retry. If your Harbor login expired, " + SESSION_HINT
+            log.warning("Registry connection failed: %s", message)
+            self.notify(message + " Existing session retained.", severity="error", timeout=15)
             return
         old = self.harbor
         self.harbor, self.credentials = candidate, credentials
+        self.generation += 1
+        if url is not None:
+            self.level = 0
+            self.project = self.repo = ""
+            self.rows = []
+            self.selected = None
+            self.query_one("#filter", Input).value = ""
+            self.render_rows()
         await old.client.aclose()
-        self.notify("Registry session refreshed", severity="information")
+        log.info("Registry connection accepted; accessible projects: %d", len(projects))
+        self.notify("Registry connection verified" if url is not None else "Registry session refreshed", severity="information")
         await self.load()
 
     def action_tree(self):
@@ -447,6 +569,7 @@ class Browser(App):
             input("Press Enter to return...")
     
     async def on_unmount(self):
+        log.removeHandler(self.support_handler)
         await self.harbor.client.aclose()
 
 def main(argv=None):
