@@ -1,5 +1,7 @@
 import argparse
 import getpass
+import logging
+from pathlib import Path
 import json
 import os
 import shlex
@@ -14,6 +16,9 @@ from textual.screen import ModalScreen
 from textual.widgets import Button
 from .client import Harbor, artifact_kind
 from .pull import probe_clients, resolve_pull
+from .auth import docker_credentials
+
+log = logging.getLogger('harbor_tui')
 
 class PullDialog(ModalScreen):
     def __init__(self, command):
@@ -75,7 +80,9 @@ class Browser(App):
         except Exception as exc:
             self.rows = []
             self.render_rows()
-            self.query_one("#metadata", Static).update(str(exc))
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            log.warning("Registry operation failed: %s HTTP %s", type(exc).__name__, status)
+            self.query_one("#metadata", Static).update(f"Registry request failed: HTTP {status}" if status else "Registry request failed: " + type(exc).__name__)
 
     def render_rows(self):
         table = self.query_one(DataTable)
@@ -147,7 +154,8 @@ class Browser(App):
 
     def run_pull(self, command):
         with self.suspend():
-            result = subprocess.run(command, check=False)
+            result = subprocess.run(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            log.info("Pull client=%s exit=%s", Path(command[0]).name, result.returncode)
             print("Exit code:", result.returncode)
             input("Press Enter to return...")
     
@@ -157,11 +165,36 @@ class Browser(App):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", required=True)
-    parser.add_argument("--username", required=True)
+    parser.add_argument("--username")
+    parser.add_argument("--debug", action="store_true", help="Enable private diagnostic log")
     parser.add_argument("--engine", choices=["auto", "docker", "podman"], default="auto")
     args = parser.parse_args()
     url = args.registry if "://" in args.registry else "https://" + args.registry
-    if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
+    if urlsplit(url).scheme != "https" or not urlsplit(url).hostname or urlsplit(url).username or urlsplit(url).password:
         parser.error("An HTTPS registry is required")
-    secret = os.environ.get("HARBOR_SECRET") or getpass.getpass("Harbor CLI secret: ")
-    Browser(Harbor(url, args.username, secret), args.engine).run()
+    log.propagate = False
+    log.addHandler(logging.NullHandler())
+    if args.debug:
+        directory = Path.home() / ".local" / "state" / "harbor-tui"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(directory / "debug.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        os.fchmod(fd, 0o600)
+        handler = logging.StreamHandler(os.fdopen(fd, "a"))
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        log.addHandler(handler)
+        log.setLevel(logging.DEBUG)
+    username = args.username or os.getenv("HARBOR_USERNAME")
+    secret = os.getenv("HARBOR_SECRET")
+    source = "environment"
+    if not secret:
+        saved = docker_credentials(urlsplit(url).netloc)
+        if saved and (not username or username == saved[0]):
+            username, secret = saved
+            source = "Docker configuration"
+    if not username:
+        username = input("Harbor username: ")
+    if not secret:
+        secret = getpass.getpass("Harbor CLI secret: ")
+        source = "prompt"
+    log.info("Authentication source: %s", source)
+    Browser(Harbor(url, username, secret), args.engine).run()
