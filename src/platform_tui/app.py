@@ -321,7 +321,11 @@ class PreviewDialog(ModalScreen):
             yield Static(self.key, markup=False)
             yield Static(self.result["note"], markup=False)
             with VerticalScroll():
-                yield Static(Syntax(self.result["text"], self.result["lexer"], theme="monokai", word_wrap=True))
+                if "raster" in self.result:
+                    yield Static(self.result["raster"], markup=False)
+                    yield Static(self.result["legend"], markup=False)
+                else:
+                    yield Static(Syntax(self.result["text"], self.result["lexer"], theme="monokai", word_wrap=True))
             yield Button("Close preview", id="close-preview")
 
     def on_button_pressed(self, event):
@@ -809,7 +813,7 @@ class AwsBrowser(App):
         bucket, key = self.bucket, self.selected["key"]
         self.log_event("Preview", "started", scope=bucket + "/" + key)
         try:
-            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"))
+            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"), max(16, int(self.size.width * .90)-4), max(16, int(self.size.height * .75)*2-8))
         except Exception as exc:
             self.log_event("Preview", "failed", error_type=type(exc).__name__, error_code=getattr(exc, "code", ""))
             self.notify(str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log", severity="warning")
