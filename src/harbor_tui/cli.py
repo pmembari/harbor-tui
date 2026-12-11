@@ -126,6 +126,8 @@ def parse(argv=None):
     c = a.add_parser("list"); c.add_argument("project"); c.add_argument("repository")
     c = a.add_parser("inspect"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference")
     c = a.add_parser("delete"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference")
+    c = a.add_parser("copy"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("--from", dest="source", required=True)
+    c = a.add_parser("scan"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference")
     c = a.add_parser("pull"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference")
     c = a.add_parser("push"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("tag")
     c.add_argument("file", type=Path); c.add_argument("--artifact-type", required=True)
@@ -135,6 +137,10 @@ def parse(argv=None):
     c = t.add_parser("list"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference")
     c = t.add_parser("create"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference"); c.add_argument("name")
     c = t.add_parser("delete"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("reference"); c.add_argument("name")
+    chart = commands.add_parser("chart")
+    h = chart.add_subparsers(dest="action", required=True)
+    c = h.add_parser("push"); c.add_argument("project"); c.add_argument("archive", type=Path)
+    c.add_argument("--namespace", default="", help="Optional repository namespace below project")
     image = commands.add_parser("image")
     im = image.add_subparsers(dest="action", required=True)
     c = im.add_parser("push"); c.add_argument("project"); c.add_argument("repository"); c.add_argument("tag"); c.add_argument("--from", dest="local", required=True)
@@ -151,10 +157,10 @@ def execute_client(command):
 
 def require_client(kind, preferred="auto"):
     clients = probe_clients()
-    if kind == "oras":
-        status, executable = clients.get("oras", ("missing", None))
+    if kind in ("oras", "helm"):
+        status, executable = clients.get(kind, ("missing", None))
         if status != "ready":
-            raise ValueError("ORAS is missing or unavailable; authenticate it separately")
+            raise ValueError(f"{kind} is missing or unavailable; authenticate it separately")
         return executable
     order = ["docker", "podman"] if preferred == "auto" else [preferred, "podman" if preferred == "docker" else "docker"]
     for engine in order:
@@ -185,6 +191,10 @@ def run(args, registry):
         method, path, payload = "DELETE", "projects/" + segment(args.name), None
     elif group == "repo" and action == "delete":
         method, path, payload = "DELETE", repository_path(project, repository), None
+    elif group == "artifact" and action == "copy":
+        method, path, payload = "POST", target + "/artifacts", None
+    elif group == "artifact" and action == "scan":
+        method, path, payload = "POST", resource_path(project, repository, reference) + "/scan", None
     elif group == "artifact" and action == "delete":
         method, path, payload = "DELETE", resource_path(project, repository, reference), None
     elif group == "tag" and action == "create":
@@ -194,7 +204,7 @@ def run(args, registry):
     else:
         method = None
 
-    mutates = method is not None or (group == "artifact" and action == "push") or (group == "image" and action == "push")
+    mutates = method is not None or (group == "artifact" and action == "push") or (group == "image" and action == "push") or (group == "chart" and action == "push")
     if mutates:
         if group == "artifact" and action == "push":
             filename = args.file.expanduser().resolve()
@@ -202,11 +212,21 @@ def run(args, registry):
                 raise ValueError("Upload file does not exist")
             destination = urlsplit(registry).netloc + "/" + project + "/" + repository.removeprefix(project + "/") + ":" + args.tag
             plan = {"operation": "oras push", "target": destination, "file": str(filename), "artifact_type": args.artifact_type}
+        elif group == "chart" and action == "push":
+            filename = args.archive.expanduser().resolve()
+            if not filename.is_file() or filename.suffix != ".tgz":
+                raise ValueError("Helm push requires an existing chart .tgz archive")
+            if args.namespace and (args.namespace.startswith("/") or args.namespace.endswith("/") or ".." in args.namespace.split("/")):
+                raise ValueError("Invalid chart namespace")
+            destination = "oci://" + urlsplit(registry).netloc + "/" + project + ("/" + args.namespace if args.namespace else "")
+            plan = {"operation": "helm push", "repository": destination, "archive": str(filename)}
         elif group == "image" and action == "push":
             destination = urlsplit(registry).netloc + "/" + project + "/" + repository.removeprefix(project + "/") + ":" + args.tag
             plan = {"operation": "image push", "target": destination, "local_image": args.local}
         else:
             plan = {"method": method, "path": path, "payload": payload}
+            if group == "artifact" and action == "copy":
+                plan["params"] = {"from": args.source}
         if args.dry_run:
             return {"dry_run": True, "plan": plan}
         if not args.yes:
@@ -214,6 +234,9 @@ def run(args, registry):
         if group == "artifact" and action == "push":
             executable = require_client("oras")
             return execute_client([executable, "push", destination, str(filename) + ":" + args.media_type, "--artifact-type", args.artifact_type])
+        if group == "chart" and action == "push":
+            executable = require_client("helm")
+            return execute_client([executable, "push", str(filename), destination])
         if group == "image" and action == "push":
             executable = require_client("image", args.engine)
             execute_client([executable, "tag", args.local, destination])
@@ -222,6 +245,8 @@ def run(args, registry):
     api = HarborAPI(registry, user, secret)
     try:
         if method:
+            if group == "artifact" and action == "copy":
+                return api.request(method, path, params={"from": args.source})
             return api.request(method, path, json=payload) if payload is not None else api.request(method, path)
         if group == "project" and action == "list":
             return api.list("projects")
