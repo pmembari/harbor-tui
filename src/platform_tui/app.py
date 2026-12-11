@@ -19,7 +19,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Footer, Header, Input, Static
 
-from harbor_tui.support import native_copy, redact
+from harbor_tui.support import native_copy, redact, save_report, clipboard_status, plain
 
 from .aws import Cloud, check_endpoint, printable, profiles
 
@@ -52,22 +52,24 @@ class SafeDiagnostics:
 
     def diagnostic_view(self):
         fields = {}
-        for name in ("registry", "profile", "region", "endpoint"):
+        for name in ("registry", "profile", "region", "endpoint", "bucket"):
             matches = self.query("#" + name)
             if matches:
                 fields[name] = matches.first().value
         status = self.query("#auth-status")
         return {"screen": type(self).__name__, "fields": fields,
-                "status": str(status.first().render()) if status else "",
+                "status": plain(status.first().render()) if status else "",
                 "credentials": "[EXCLUDED]"}
 
     def action_copy_view(self):
         value = redact(json.dumps(self.diagnostic_view(), indent=2))
-        if native_copy(value):
-            self.notify("Copied view to system clipboard")
+        path = save_report(value)
+        provider = native_copy(value)
+        if provider:
+            self.notify("Copied via " + provider + " | Backup: " + path)
         else:
             self.copy_to_clipboard(value)
-            self.notify("Terminal clipboard requested; paste to verify.")
+            self.notify("Clipboard unverified. Report: " + path, timeout=15)
 
     def action_save_report(self):
         fd, path = tempfile.mkstemp(prefix="platform-support-", suffix=".json")
@@ -161,6 +163,8 @@ class AwsLogin(SafeDiagnostics, App):
             yield Input(value=self.region, id="region")
             yield Static("S3 endpoint (optional)")
             yield Input(value=self.endpoint, id="endpoint")
+            yield Static("Bucket (optional; for bucket-scoped credentials)")
+            yield Input(id="bucket", placeholder="results-coplac")
             yield Static("Access key ID (optional)")
             yield Input(id="access-key", password=True)
             yield Static("Secret access key (optional)")
@@ -187,6 +191,12 @@ class AwsLogin(SafeDiagnostics, App):
 
     async def on_button_pressed(self, event):
         choice = event.button.id
+        if choice == "diagnostic-copy":
+            self.action_copy_view()
+            return
+        if choice == "diagnostic-save":
+            self.action_save_report()
+            return
         if choice == "cancel":
             self.exit()
             return
@@ -229,7 +239,11 @@ class AwsLogin(SafeDiagnostics, App):
                 cloud = await asyncio.to_thread(Cloud, None, region, endpoint, session=session)
             else:
                 cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
-            if endpoint:
+            bucket = self.query_one("#bucket", Input).value.strip()
+            if bucket:
+                await asyncio.to_thread(cloud.objects, bucket)
+                cloud.initial_bucket = bucket
+            elif endpoint:
                 await asyncio.to_thread(cloud.buckets)
             else:
                 await asyncio.to_thread(cloud.identity)
@@ -302,7 +316,11 @@ class AwsBrowser(App):
                 + (" | S3 endpoint: " + self.cloud.endpoint if self.cloud.endpoint else ""))
 
     async def on_mount(self):
-        await self.show_buckets()
+        if getattr(self.cloud, "initial_bucket", ""):
+            self.bucket = self.cloud.initial_bucket
+            await self.show_objects()
+        else:
+            await self.show_buckets()
 
     def _status(self, message):
         self.query_one("#status", Static).update(message)
@@ -502,11 +520,13 @@ class AwsBrowser(App):
 
     def _copy(self, text):
         safe = redact(text)
-        if native_copy(safe):
-            self.notify("Copied to system clipboard")
+        path = save_report(safe)
+        provider = native_copy(safe)
+        if provider:
+            self.notify("Copied via " + provider + " | Backup: " + path)
         else:
             self.copy_to_clipboard(safe)
-            self.notify("Terminal clipboard requested; paste to verify.", severity="warning")
+            self.notify("Clipboard unverified. Report: " + path, severity="warning", timeout=15)
 
     def action_copy_view(self):
         self._copy(self._export())
