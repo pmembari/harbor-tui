@@ -102,11 +102,34 @@ class RangeReader(io.RawIOBase):
         buffer[:len(data)] = data
         return len(data)
 
-def raster_preview(cloud, bucket, key, width=120, height=80):
+def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews=True):
+    """Bounded geographic viewport; without overviews start from a 2048px region.
+
+    The center is normalized to the whole raster. A zoom of 1 fits the entire
+    raster when overviews are available, or a central bounded region otherwise.
+    """
+    from rasterio.windows import Window
+
+    zoom = max(1.0, min(64.0, float(zoom)))
+    base_w = width if has_overviews else min(width, 2048)
+    base_h = height if has_overviews else min(height, 2048)
+    view_w = max(1, min(width, int(round(base_w / zoom))))
+    view_h = max(1, min(height, int(round(base_h / zoom))))
+    cx = max(0., min(1., float(center[0]))) * width
+    cy = max(0., min(1., float(center[1]))) * height
+    x = max(0, min(width-view_w, int(round(cx-view_w/2))))
+    y = max(0, min(height-view_h, int(round(cy-view_h/2))))
+    return Window(x, y, view_w, view_h)
+
+
+def raster_preview(cloud, bucket, key, width=120, height=80, *,
+                   band=1, zoom=1.0, center=(0.5, 0.5),
+                   colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH):
+    """Render a sampled remote Rasterio window; never issue a full-object GET."""
     try:
         import rasterio
         import numpy as np
-        from rasterio.windows import Window
+        from rasterio.enums import Resampling
     except ImportError:
         raise ValueError("Install optional raster support: pip install 'harbor-tui[raster]'") from None
     meta = cloud.request("head_object", Bucket=bucket, Key=key)
@@ -114,41 +137,77 @@ def raster_preview(cloud, bucket, key, width=120, height=80):
     if not size or not etag:
         raise ValueError("Raster size and ETag required for consistent range reads")
     readers = []
+
     def opener(path, mode="rb"):
         if path != "preview.tif":
             raise FileNotFoundError(path)
         reader = RangeReader(cloud, bucket, key, size, etag)
         readers.append(reader)
         return reader
-    try:
-        with rasterio.Env(GDAL_CACHEMAX=128*1024*1024, GDAL_NUM_THREADS="1", GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
-            with rasterio.open("preview.tif", opener=opener, driver="GTiff", sharing=False) as src:
-                bh, bw = src.block_shapes[0]
-                if bh*bw*np.dtype(src.dtypes[0]).itemsize*src.count > 128*1024*1024:
-                    raise ValueError("Raster block exceeds local decode budget")
-                if src.overviews(1):
-                    window = Window(0, 0, src.width, src.height)
-                    scope = "overview"
-                else:
-                    w, h = min(src.width, 2048), min(src.height, 2048)
-                    window = Window((src.width-w)//2, (src.height-h)//2, w, h)
-                    scope = "central window (no overview)"
-                from rasterio.enums import Resampling
-                from rich.text import Text
-                width = max(16, min(240, int(width)))
-                height = max(16, min(240, int(height)))
-                aspect = window.width / max(1, window.height)
-                width = min(width, max(1, round(height * aspect)))
-                height = min(height, max(2, round(width / aspect)))
-                height = max(2, height // 2 * 2)
-                arr = src.read(1, window=window, out_shape=(height,width), masked=True, resampling=Resampling.average)
-                arr = np.ma.masked_invalid(arr.astype("float64"))
-                rendered, legend, stats = render_raster(arr, DEFAULT_COLORMAP, DEFAULT_STRETCH)
-                note = (f"Band 1 | {scope} | {src.width} x {src.height} | {src.crs} | "
-                        f"{width} x {height} preview | data range {stats['min']:g} to {stats['max']:g} | "
-                        f"valid coverage {stats['coverage']:.1f}%")
 
-        return {"raster": rendered, "legend": legend, "note": note + f" | {sum(r.received for r in readers):,} bytes fetched", "pixels": arr, "raster_stats": stats, "colormap": DEFAULT_COLORMAP, "stretch": DEFAULT_STRETCH}
+    try:
+        with rasterio.Env(GDAL_CACHEMAX=128*1024*1024, GDAL_NUM_THREADS="1",
+                          GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+            with rasterio.open("preview.tif", opener=opener, driver="GTiff", sharing=False) as src:
+                if not 1 <= int(band) <= src.count:
+                    raise ValueError("Raster band outside available range")
+                band = int(band)
+                bh, bw = src.block_shapes[band-1]
+                if bh*bw*np.dtype(src.dtypes[band-1]).itemsize > 128*1024*1024:
+                    raise ValueError("Raster block exceeds local decode budget")
+                overviews = src.overviews(band)
+                window = viewport_window(src.width, src.height, zoom, center, has_overviews=bool(overviews))
+                # Unicode half-blocks represent two raster rows per terminal row.
+                # Preserve aspect approximately in character space; the UI sets the
+                # maximum available columns and rows.
+                width = max(8, min(240, int(width)))
+                height = max(8, min(160, int(height)))
+                aspect = window.width / max(1, window.height)
+                width = min(width, max(8, round(height * aspect)))
+                height = min(height, max(8, round(width / aspect)))
+                height += height % 2
+                arr = src.read(band, window=window, out_shape=(height, width),
+                               masked=True, resampling=Resampling.average)
+                arr = np.ma.masked_invalid(arr.astype("float64"))
+                rendered, legend, stats = render_raster(arr, colormap, stretch)
+                valid = np.asarray(arr.compressed(), dtype="float64")
+                valid = valid[np.isfinite(valid)]
+                if valid.size:
+                    hist, _ = np.histogram(valid, bins=32)
+                    heights = "▁▂▃▄▅▆▇█"
+                    peak = max(1, int(hist.max()))
+                    histogram = "".join(heights[min(7, int((n / peak)*7))] for n in hist)
+                    stats.update({"mean": float(valid.mean()),
+                                  "median": float(np.median(valid)),
+                                  "stddev": float(valid.std())})
+                else:
+                    histogram = "No valid pixels"
+                    stats.update({"mean": None, "median": None, "stddev": None})
+                bounds = tuple(float(v) for v in src.window_bounds(window))
+                file_bounds = tuple(float(v) for v in src.bounds)
+                info = {
+                    "band": band, "bands": src.count, "dtype": src.dtypes[band-1],
+                    "width": src.width, "height": src.height,
+                    "crs": str(src.crs or "unknown"),
+                    "nodata": src.nodatavals[band-1],
+                    "compression": str(src.compression.value) if src.compression else "unknown",
+                    "block": [bh, bw], "overviews": overviews,
+                    "bounds": bounds, "file_bounds": file_bounds,
+                    "window": [int(window.col_off), int(window.row_off), int(window.width), int(window.height)],
+                    "zoom": zoom,
+                    "center": center,
+                }
+                scope = "full extent / overview" if overviews and zoom == 1 else "remote window"
+                if not overviews and zoom == 1:
+                    scope = "central window (no overviews)"
+                note = (f"Band {band}/{src.count} | {scope} | {src.width:,} × {src.height:,}"
+                        f" | {str(src.crs or 'unknown')}")
+        return {
+            "raster": rendered, "legend": legend, "note": note,
+            "pixels": arr, "raster_stats": stats, "raster_info": info,
+            "histogram": histogram, "colormap": colormap, "stretch": stretch,
+            "bytes_fetched": sum(r.received for r in readers),
+        }
     finally:
         for reader in readers:
             reader.close()
