@@ -20,6 +20,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
+from textual import events
 from textual.widgets import Button, DataTable, Footer, Header, Input, Static, RichLog
 
 from harbor_tui.support import native_copy, redact, save_report, clipboard_status, plain
@@ -336,6 +337,48 @@ class TransferDialog(ModalScreen):
                 self.dismiss((source, destination))
 
 
+class PaneDivider(Static):
+    """Mouse-captured splitter; resize in terminal cells."""
+
+    def __init__(self, axis, **kwargs):
+        super().__init__("│" if axis == "x" else "──── Drag to resize logs ────", **kwargs)
+        self.axis = axis
+        self.dragging = False
+
+    def on_mouse_down(self, event: events.MouseDown):
+        if event.button != 1:
+            return
+        self.dragging = True
+        self.capture_mouse()
+        event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove):
+        if not self.dragging:
+            return
+        app = self.app
+        if self.axis == "x":
+            body = app.query_one("#explorer-body")
+            table = app.query_one("#table")
+            available = body.content_size.width
+            if available >= 36:
+                width = max(18, min(available - 18, event.screen_x - body.region.x - 1))
+                table.styles.width = width
+        else:
+            body = app.query_one("#explorer-body")
+            log = app.query_one("#activity-log")
+            available = body.region.height + log.region.height
+            if available >= 8:
+                height = max(3, min(available - 5, log.region.bottom - event.screen_y - 1))
+                log.styles.height = height
+        event.stop()
+
+    def on_mouse_up(self, event: events.MouseUp):
+        if self.dragging:
+            self.dragging = False
+            self.release_mouse()
+            event.stop()
+
+
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
     CSS = THEME + """
@@ -344,7 +387,11 @@ class AwsBrowser(App):
     #toolbar Button { min-width: 10; }
     #open-bucket-name { width: 1fr; }
     #open-bucket, #retry-bucket { width: 18; }
-    #explorer-body { height: 1fr; }
+    #explorer-body { height: 1fr; min-height: 5; }
+    #split-x { width: 1; height: 1fr; background: #334155; color: #5eead4; content-align: center middle; }
+    #split-y { height: 1; background: #334155; color: #5eead4; content-align: center middle; }
+    PaneDivider:hover { background: #164e63; }
+    #split-y.hidden-pane { display: none; }
     #table { width: 2fr; height: 1fr; margin: 0 1; }
     #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
     #activity-log { height: 8; margin: 0 1; border: round #334155; }
@@ -410,14 +457,17 @@ class AwsBrowser(App):
                 yield Button("Copy logs", id="copy-logs")
                 yield Button("Expand logs", id="toggle-logs")
                 yield Button("Hide logs", id="hide-logs")
+                yield Button("Reset layout", id="reset-layout")
                 yield Button("Save report", id="save-report")
                 yield Button("Reconnect", id="reconnect")
                 yield Button("Workspaces (q)", id="menu")
         with Horizontal(id="explorer-body"):
             yield DataTable(id="table", cursor_type="row")
+            yield PaneDivider("x", id="split-x")
             with VerticalScroll(id="details"):
                 yield Static("Details", id="details-title", classes="panel-title")
                 yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+        yield PaneDivider("y", id="split-y")
         yield Static("Activity log (session)", id="activity-title", classes="panel-title")
         yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
         yield Footer()
@@ -805,7 +855,9 @@ class AwsBrowser(App):
             log.remove_class("hidden-pane")
             self.query_one("#activity-title").remove_class("hidden-pane")
             expanded = not log.has_class("expanded")
+            log.styles.height = "1fr" if expanded else 8
             log.set_class(expanded, "expanded")
+            self.query_one("#split-y").set_class(expanded, "hidden-pane")
             self.query_one("#explorer-body").set_class(expanded, "hidden-pane")
             self.query_one("#toggle-logs", Button).label = "Restore logs" if expanded else "Expand logs"
             self.query_one("#hide-logs", Button).label = "Hide logs"
@@ -813,11 +865,22 @@ class AwsBrowser(App):
             log = self.query_one("#activity-log")
             hidden = not log.has_class("hidden-pane")
             log.remove_class("expanded")
+            log.styles.height = 8
             log.set_class(hidden, "hidden-pane")
+            self.query_one("#split-y").set_class(hidden, "hidden-pane")
             self.query_one("#activity-title").set_class(hidden, "hidden-pane")
             self.query_one("#explorer-body").remove_class("hidden-pane")
             self.query_one("#toggle-logs", Button).label = "Expand logs"
             self.query_one("#hide-logs", Button).label = "Show logs" if hidden else "Hide logs"
+        elif control == "reset-layout":
+            self.query_one("#table").styles.width = "2fr"
+            log = self.query_one("#activity-log")
+            log.styles.height = 8
+            log.remove_class("expanded", "hidden-pane")
+            for name in ("explorer-body", "split-y", "activity-title"):
+                self.query_one("#" + name).remove_class("hidden-pane")
+            self.query_one("#toggle-logs", Button).label = "Expand logs"
+            self.query_one("#hide-logs", Button).label = "Hide logs"
         elif control == "copy-logs":
             self._copy(json.dumps(self.activity, indent=2, ensure_ascii=False))
         elif control == "copy-view":
