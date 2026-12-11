@@ -21,27 +21,41 @@ from .auth import docker_credentials
 log = logging.getLogger('harbor_tui')
 
 class PullDialog(ModalScreen):
-    def __init__(self, command):
+    def __init__(self, command, destination=None):
         super().__init__()
         self.command = command
+        self.destination = destination
 
     def compose(self):
         with VerticalScroll():
             yield Static("Run locally? Authenticate the selected client first.\n" + shlex.join(self.command), markup=False)
+            if self.destination is not None:
+                yield Static("Download directory", markup=False)
+                yield Input(value=str(self.destination), id="destination")
             yield Button("Pull", id="yes", variant="primary")
             yield Button("Cancel", id="no")
 
     def on_button_pressed(self, event):
-        self.dismiss(event.button.id == "yes")
+        if event.button.id != "yes":
+            self.dismiss(None)
+        elif self.destination is None:
+            self.dismiss(True)
+        else:
+            value = self.query_one("#destination", Input).value.strip()
+            if not value:
+                self.notify("Enter a download directory", severity="error")
+                return
+            self.dismiss(value)
 
 class Browser(App):
     TITLE = "Harbor TUI"
     BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("q", "quit", "Quit")]
     CSS = "DataTable { height: 2fr; } #details { height: 1fr; border: solid $primary; }"
-    def __init__(self, harbor, engine):
+    def __init__(self, harbor, engine, destination):
         super().__init__()
         self.harbor = harbor
         self.engine = engine
+        self.destination = destination
         self.level = 0
         self.project = ""
         self.repo = ""
@@ -146,11 +160,26 @@ class Browser(App):
         ref = host + "/" + self.repo
         clients = await asyncio.to_thread(probe_clients)
         try:
-            command = resolve_pull(artifact_kind(item), ref, item, clients, self.engine)
+            kind = artifact_kind(item)
+            command = resolve_pull(kind, ref, item, clients, self.engine, self.destination)
         except ValueError as exc:
             self.notify(str(exc), severity="error")
             return
-        self.push_screen(PullDialog(command), lambda yes: self.run_pull(command) if yes else None)
+        def confirmed(choice):
+            if choice is None:
+                return
+            try:
+                if kind != "Image":
+                    destination = Path(choice).expanduser().resolve()
+                    destination.mkdir(parents=True, exist_ok=True)
+                    resolved = resolve_pull(kind, ref, item, clients, self.engine, destination)
+                    self.run_pull(resolved)
+                else:
+                    self.run_pull(command)
+            except (OSError, ValueError) as exc:
+                log.warning("Pull preparation failed: %s", type(exc).__name__)
+                self.notify("Could not prepare download destination or client", severity="error")
+        self.push_screen(PullDialog(command, self.destination if kind != "Image" else None), confirmed)
 
     def run_pull(self, command):
         with self.suspend():
@@ -166,6 +195,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", required=True)
     parser.add_argument("--username")
+    parser.add_argument("--download-dir", default=os.getenv("HARBOR_DOWNLOAD_DIR") or "harbor-downloads", help="Default local artifact download directory")
     parser.add_argument("--debug", action="store_true", help="Enable private diagnostic log")
     parser.add_argument("--engine", choices=["auto", "docker", "podman"], default="auto")
     args = parser.parse_args()
@@ -197,4 +227,4 @@ def main():
         secret = getpass.getpass("Harbor CLI secret: ")
         source = "prompt"
     log.info("Authentication source: %s", source)
-    Browser(Harbor(url, username, secret), args.engine).run()
+    Browser(Harbor(url, username, secret), args.engine, args.download_dir).run()
