@@ -135,6 +135,18 @@ def parse(argv=None):
     commands = parser.add_subparsers(dest="group")
     commands.add_parser("tui", help="Launch the interactive browser")
     commands.add_parser("doctor", help="Check registry and local pull clients")
+    for command in ("query", "tree"):
+        q = commands.add_parser(command)
+        if command == "query":
+            q.add_argument("scope", choices=["projects","repositories","artifacts","tags"])
+        else:
+            q.set_defaults(scope="artifacts")
+        q.add_argument("--project", default="*")
+        q.add_argument("--path", default="*")
+        q.add_argument("--type", dest="kind", choices=["Any","Image","CWL","Helm","OCI"], default="Any")
+        q.add_argument("--severity", choices=["Any","Critical","High","Medium","Low","None","Unknown"], default="Any")
+        q.add_argument("--limit", type=int, default=100)
+        q.add_argument("--budget", type=int, default=100)
     project = commands.add_parser("project")
     p = project.add_subparsers(dest="action", required=True)
     p.add_parser("list")
@@ -267,6 +279,10 @@ def run(args, registry, credentials=None):
     user, secret = credentials if credentials is not None else resolve_auth(registry, args.username)
     api = HarborAPI(registry, user, secret)
     try:
+        if group in ("query", "tree"):
+            from .query import query, path_tree
+            result = query(api, args.scope, args.project, args.path, args.kind, args.severity, args.limit, args.budget)
+            return path_tree(result) if group == "tree" else result
         if method:
             if group == "artifact" and action == "copy":
                 return api.request(method, path, params={"from": args.source})
