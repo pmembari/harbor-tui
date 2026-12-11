@@ -169,9 +169,9 @@ class ReconnectDialog(ModalScreen):
     def compose(self):
         with VerticalScroll(id="pull-panel"):
             yield Static("↻ Refresh registry access", classes="panel-title")
-            yield Static("Enter a new Harbor CLI secret, or reload saved Docker credentials.")
+            yield Static("Leave the secret blank to use saved Docker credentials. Enter a secret only to override.")
             yield Input(value=self.username, id="reconnect-user")
-            yield Input(password=True, placeholder="Harbor CLI secret", id="reconnect-secret")
+            yield Input(password=True, placeholder="Optional CLI secret (blank = Docker)", id="reconnect-secret")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Reload Docker", id="saved")
                 yield Button("Cancel", id="cancel")
@@ -183,11 +183,12 @@ class ReconnectDialog(ModalScreen):
             return
         user = self.query_one("#reconnect-user", Input).value.strip()
         secret = self.query_one("#reconnect-secret", Input).value
-        if event.button.id == "saved":
+        if event.button.id == "saved" or not secret:
             saved = await asyncio.to_thread(docker_credentials, urlsplit(self.app.harbor.url).netloc)
             if not saved or (user and saved[0] != user):
-                self.notify("No matching saved credentials", severity="error")
+                self.notify("No matching Docker credentials. Run docker login or enter a CLI secret.", severity="error")
                 return
+            self.query_one("#reconnect-secret", Input).value = ""
             self.dismiss(saved)
         elif user and secret:
             self.query_one("#reconnect-secret", Input).value = ""
@@ -359,7 +360,11 @@ class Browser(App):
     async def reconnect(self, credentials):
         candidate = Harbor(self.harbor.url, *credentials)
         try:
-            await candidate.projects()
+            projects = await candidate.projects()
+            if not projects:
+                await candidate.client.aclose()
+                self.notify("No visible projects; authentication unverified. Existing session retained.", severity="warning")
+                return
         except (httpx.HTTPError, ValueError):
             await candidate.client.aclose()
             self.notify("Reconnect failed; existing session retained", severity="error")
