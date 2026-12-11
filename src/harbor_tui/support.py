@@ -26,7 +26,7 @@ def snapshot(screen):
     if type(screen).__name__ == "ReconnectDialog":
         return json.dumps(result, indent=2)
     for widget in screen.query("*"):
-        if not widget.display or isinstance(widget, SupportBar) or widget.id in ("support-copy-logs", "support-copy-view", "support-copy-both"):
+        if not widget.display or isinstance(widget, SupportBar) or widget.id in ("support-copy-logs", "support-copy-view", "support-copy-both", "support-save"):
             continue
         key = widget.id or ""
         if SENSITIVE.search(key):
@@ -65,6 +65,7 @@ class SupportBar(Horizontal):
         yield Button("Copy logs", id="support-copy-logs")
         yield Button("Copy view", id="support-copy-view")
         yield Button("Copy both", id="support-copy-both")
+        yield Button("Save report", id="support-save")
 
     def on_button_pressed(self, event):
         event.stop()
@@ -75,7 +76,12 @@ class SupportBar(Horizontal):
                 value = self.app.support_snapshot()
             else:
                 value = self.app.support_snapshot() + "\n\nLOGS\n" + self.app.support_logs()
-            self.app.copy_support(value)
+            if event.button.id == "support-save":
+                secret = self.app.credentials[1] if self.app.credentials else None
+                path = save_report(redact(value, secret))
+                self.app.notify("Report saved: " + path)
+            else:
+                self.app.copy_support(value)
         except Exception:
             self.app.notify("Could not export current diagnostics.", severity="warning")
 
