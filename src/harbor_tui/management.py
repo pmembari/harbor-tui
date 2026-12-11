@@ -10,6 +10,7 @@ from textual.screen import ModalScreen
 from textual.containers import VerticalScroll, Horizontal
 from textual.widgets import Static, Input, Button, Select, Checkbox
 from . import cli
+from .permissions import check, RULES
 from .diagnostics import report_error, empty_projects
 from .__about__ import __version__
 
@@ -83,6 +84,7 @@ class Management(ModalScreen):
             with VerticalScroll(id="management-fields"):
                 pass
             yield Checkbox("Public project (private by default)", id="public-project")
+            yield Static("Permissions are checked against Harbor before approval.", id="permission-status", markup=False)
             yield Static("Writes require preview and explicit approval. External clients need their own login.")
             with Horizontal(classes="dialog-actions"):
                 yield Button("▷ Preview / Run read", id="preview", variant="primary")
@@ -151,6 +153,15 @@ class Management(ModalScreen):
             for widget in self.query("Input, Select, Checkbox, Button"):
                 widget.disabled = True
             result.update(Text("↻ Working / retrying reads if needed", style="yellow"))
+            if operation in RULES:
+                def verify():
+                    api = cli.HarborAPI(self.registry, *self.credentials)
+                    try:
+                        check(api, operation, values.get("name") if operation == "project delete" else values.get("project"))
+                    finally:
+                        api.close()
+                await asyncio.to_thread(verify)
+                self.query_one("#permission-status", Static).update(Text("✓ Required permission verified", style="green"))
             data = await asyncio.to_thread(cli.run, args, self.registry, self.credentials)
             result.update(Group(Text("◇ Offline preview" if write and action == "preview" else "✓ Operation completed", style="yellow" if write and action == "preview" else "green"), Syntax(json.dumps(data, indent=2), "json", theme="monokai", word_wrap=True), Text("CLI: " + shlex.join(["harbor-tui", *argv]))))
             if operation == "project list" and data == []:
@@ -164,7 +175,8 @@ class Management(ModalScreen):
             result.update(Text("Invalid command arguments. Review the fields.", style="red"))
         except Exception as exc:
             self.plan = None
-            result.update(Text(report_error(exc) + (" Check the target before repeating a write." if write and action == "approve" else ""), style="red"))
+            self.query_one("#permission-status", Static).update(Text("⚠ Operation not approved; verify permissions", style="yellow"))
+            result.update(Text((str(exc) if isinstance(exc, ValueError) and str(exc).startswith("Operation disabled:") else report_error(exc)) + (" Check the target before repeating a write." if write and action == "approve" else ""), style="red"))
         finally:
             self.busy = False
             for widget in self.query("Input, Select, Checkbox, Button"):
