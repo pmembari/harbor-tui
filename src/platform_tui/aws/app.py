@@ -79,10 +79,10 @@ if TGPImage is not None:
             event.stop()
             self.app.run_worker(self.app.raster_action("raster-zoom-out"), group="map-navigation", exclusive=True)
 
-    class ClickableKitty(MapInteraction, TGPImage):
+    class ClickableKitty(MapInteraction, TGPImage, Renderable=KittyRenderable):
         pass
 
-    class ClickableSixel(MapInteraction, SixelImage):
+    class ClickableSixel(MapInteraction, SixelImage, Renderable=SixelRenderable):
         pass
 
 
