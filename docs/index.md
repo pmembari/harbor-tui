@@ -15,4 +15,4 @@ A dual-mode tool for Harbor OCI registries: an interactive terminal browser for 
 - [Dual-mode design](explanation/dual-mode.md): interactive discovery and automation.
 - [Architecture](explanation/index.md): algorithms and component boundaries.
 
-The current release is an early development version. Examples use fictional registry names and do not expose private inventory. Registry operations are read-only; confirmed pulls and folder creation affect local storage.
+The current release is an early development version. Examples use fictional registry names and do not expose private inventory. Browsing and inventory queries are read-only. Management operations require explicit approval and verified permissions; CLI writes require `--yes`.
