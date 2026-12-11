@@ -496,17 +496,29 @@ class AwsBrowser(App):
                         yield Button("+", id="raster-zoom-in", variant="primary")
                         yield Button("Fit", id="raster-fit")
                         yield Button("Close", id="raster-close")
-                    with Horizontal(classes="raster-row"):
-                        yield Button("Draw AOI", id="raster-aoi-draw")
-                        yield Button("Undo vertex", id="raster-aoi-undo")
-                        yield Button("Clear AOI", id="raster-aoi-clear")
-                        yield Button("Export AOI", id="raster-aoi-export")
-                    yield Static("", id="aoi-status", markup=False)
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                     yield RasterCanvas("", id="raster-image", markup=False)
                     if TGPImage is not None:
                         yield ClickableKitty(id="native-kitty")
                         yield ClickableSixel(id="native-sixel")
+                    with Collapsible(title="AOI workspace", collapsed=False):
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
+                            yield Button("Undo", id="raster-aoi-undo")
+                            yield Button("Clear", id="raster-aoi-clear")
+                        yield Static("", id="aoi-status", markup=False)
+                        yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Export AOI", id="raster-aoi-export", variant="primary")
+                            yield Button("Copy all settings", id="copy-aoi-all")
+                        with Collapsible(title="Geometry / advanced export settings", collapsed=True):
+                            yield Static("AOI geometry (EPSG:4326)")
+                            yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                            yield Button("Apply WKT", id="raster-aoi-wkt")
+                            yield Static("Output CRS (blank = preserve source)")
+                            yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
+                            yield Static("Resampling (only for reprojection)")
+                            yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
                     with Collapsible(title="Display settings", collapsed=True):
                         with Horizontal(classes="raster-row"):
                             yield Button("←", id="raster-pan-left")
@@ -523,17 +535,6 @@ class AwsBrowser(App):
                             yield Button("Contrast +", id="raster-stretch-up")
                         with Horizontal(classes="raster-row"):
                             yield Button("Renderer: Classic", id="raster-renderer")
-                    with Collapsible(title="AOI export settings / WKT", collapsed=True):
-                        yield Button("Copy all AOI settings", id="copy-aoi-all")
-                        yield Static("AOI geometry (EPSG:4326)")
-                        yield CopyableInput(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                        yield Button("Apply WKT", id="raster-aoi-wkt")
-                        yield Static("Output CRS (blank = preserve source)")
-                        yield CopyableInput(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
-                        yield Static("Resampling")
-                        yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                        yield Static("Local output path")
-                        yield CopyableInput(placeholder="AOI output path (new .tif file)", id="aoi-output")
                     with Collapsible(title="Raster information", collapsed=True):
                         yield Static("", id="raster-legend", markup=False)
                         yield Static("", id="raster-pixel", markup=False)
