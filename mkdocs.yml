@@ -1,0 +1,27 @@
+site_name: Harbor TUI
+site_description: Terminal-native Harbor registry explorer
+site_url: https://pmembari.github.io/harbor-tui/
+repo_url: https://github.com/pmembari/harbor-tui
+theme:
+  name: material
+  palette:
+    scheme: slate
+    primary: teal
+    accent: teal
+  features:
+    - navigation.sections
+    - content.code.copy
+nav:
+  - Home: index.md
+  - Operations:
+      - Installation and usage: operations/local-execution.md
+      - Troubleshooting: operations/troubleshooting.md
+  - Architecture: explanation/index.md
+  - Container security: container/policy.md
+  - Contracts:
+      - Project structure: contracts/project-structure-contract.md
+      - Release: contracts/release-contract.md
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.superfences

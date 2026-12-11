@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+ARG ROCKY_IMAGE=rockylinux:9-minimal
+FROM ${ROCKY_IMAGE} AS builder
+RUN microdnf -y update && microdnf -y install python3.12 python3.12-pip ca-certificates && microdnf clean all
+WORKDIR /build
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+RUN python3.12 -m pip wheel --no-cache-dir --wheel-dir /wheels . && \
+    python3.12 -m venv /opt/venv && \
+    /opt/venv/bin/pip install --no-index --find-links=/wheels harbor-tui && \
+    /opt/venv/bin/pip check && /opt/venv/bin/harbor-tui --help
+
+FROM ${ROCKY_IMAGE} AS runtime
+RUN microdnf -y update && microdnf -y install python3.12 ca-certificates && microdnf clean all && \
+    mkdir -p /home/harbor /downloads && chown 2000:2000 /home/harbor /downloads
+COPY --from=builder /opt/venv /opt/venv
+ENV HOME=/home/harbor PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HARBOR_DOWNLOAD_DIR=/downloads
+USER 2000:2000
+WORKDIR /downloads
+ENTRYPOINT ["harbor-tui"]
+CMD ["--help"]

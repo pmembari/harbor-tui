@@ -1,0 +1,10 @@
+version: '3'
+tasks:
+  test:
+    cmds: [hatch run test:test]
+  docs:
+    cmds: [hatch run docs:build]
+  build:
+    cmds: [hatch build]
+  container:
+    cmds: [docker build -t harbor-tui:local .]
