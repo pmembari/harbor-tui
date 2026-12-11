@@ -1,5 +1,6 @@
 """Lazy registry path explorer; namespaces are virtual, not filesystem paths."""
 import json
+from .support import SupportBar
 import asyncio
 from textual.screen import ModalScreen
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -27,6 +28,7 @@ class RegistryExplorer(ModalScreen):
     def compose(self):
         with Vertical(id="explorer"):
             yield Static("◇ Registry path explorer", classes="panel-title")
+            yield SupportBar()
             yield Input(placeholder="Filter loaded paths or metadata (Enter)", id="tree-query")
             yield Static("Expand a node to load its children.", id="explorer-status", markup=False)
             with Horizontal(id="explorer-body"):
@@ -135,6 +137,7 @@ class QueryScreen(ModalScreen):
     def compose(self):
         with Vertical(id="query-panel"):
             yield Static("⌕ Advanced registry query", classes="panel-title")
+            yield SupportBar()
             yield Static("Resource scope")
             yield Select([(x,x) for x in ("projects","repositories","artifacts","tags")], value="artifacts", allow_blank=False,id="scope")
             yield Static("Project pattern (glob)")
