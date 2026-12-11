@@ -1,6 +1,6 @@
 # Platform engineering workflows
 
-These examples use a fictional registry and require permissions for the relevant Harbor projects. Nothing is executed against the registry by reading this page. In the initial release, the **TUI remains a browsing and download experience**; registry writes are available through the CLI only.
+These examples use a fictional registry and require permissions for the relevant Harbor projects. Nothing is executed against the registry by reading this page. The TUI supports browsing and permission-aware management; CLI writes require explicit approval.
 
 ## 1. Explore interactively
 
@@ -10,7 +10,7 @@ harbor-tui --registry registry.example.org
 harbor-tui --registry registry.example.org tui
 ```
 
-Open a project, inspect repository metadata and select an artifact. Press `p` to pull and `c` to check installed clients. The current TUI does not expose destructive actions.
+Open a project, inspect repository metadata and select an artifact. Press `p` to pull and `c` to check installed clients. Press `m` for Platform operations and `t` for Registry tree. Protected actions require permission checks and explicit approval.
 
 ## 2. Inventory for scripting and pipelines
 
@@ -48,7 +48,13 @@ harbor-tui --registry registry.example.org --dry-run image push platform service
 harbor-tui --registry registry.example.org --yes image push platform services/worker 2.4.0 --from worker:2.4.0
 ```
 
-For Podman add `--engine podman` before `image`. The external engine must be authenticated separately. Creating the target local tag changes your local image store.\n\nAfter publishing, retrieve the registry-confirmed digest for your deployment manifest or release record:\n\n```bash\nharbor-tui --registry registry.example.org --output json artifact inspect platform services/worker 2.4.0 | jq -r '.digest'\n```
+For Podman add `--engine podman` before `image`. The external engine must be authenticated separately. Creating the target local tag changes your local image store.
+
+After publishing, retrieve the registry-confirmed digest for your deployment manifest or release record:
+
+```bash
+harbor-tui --registry registry.example.org --output json artifact inspect platform services/worker 2.4.0 | jq -r '.digest'
+```
 
 ## 5. Publish an OCI application artifact
 
@@ -82,11 +88,11 @@ Helm derives the chart's name and version from its package metadata. The target 
 
 ## 7. Promote an artifact between projects without downloading
 
-Harbor's server-side copy API can promote a source artifact to a target project/repository.
+Harbor supports server-side copy, but Harbor TUI currently blocks execution pending source authorization verification. The following commands illustrate the planned workflow; use dry-run only.
 
 ```bash
 harbor-tui --registry registry.example.org --dry-run artifact copy production services/worker --from staging/services/worker:2.4.0
-harbor-tui --registry registry.example.org --yes artifact copy production services/worker --from staging/services/worker:2.4.0
+ # Execution intentionally blocked in this version.
 ```
 
 Use a digest-based `--from staging/services/worker@sha256:...` reference for stronger reproducibility. The target may be subject to Harbor policies, permissions and immutable-tag restrictions.
@@ -110,3 +116,7 @@ Deleting a **tag** is distinct from deleting an **artifact**. `artifact delete`,
 Use per-project robot accounts with the narrowest necessary permissions. Inject `HARBOR_USERNAME` and `HARBOR_SECRET` from your CI secret manager; never commit them or pass the secret on a command line. The application returns exit code 0 on success and non-zero on failure. Prefer digest references, immutable tags, and controlled promotion workflows. Evaluate policy and scanner findings before production releases.
 
 See [CLI reference](../reference/management-cli.md) and [design rationale](../explanation/dual-mode.md).
+
+## Advanced inventory inspection
+
+Open Platform operations (`m`) and choose Advanced inspector if available in your build, or open Registry tree (`t`) and its Advanced query action. Filter project and repository paths, artifact type and reported scan severity. Queries are read-only and bounded; missing scan data is not evidence of safety. Full CWL/Helm dependency analysis remains planned.
