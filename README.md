@@ -29,7 +29,7 @@ harbor-tui --registry registry.example.org --dry-run project create platform
 harbor-tui --registry registry.example.org --yes project create platform
 ```
 
-Additional commands support project, repository, tag and artifact deletion; artifact inspection, download, upload, copy, scan and tagging; container image push; and Helm chart push. **All remote writes require `--yes`**. The TUI currently performs no registry writes.
+Additional commands support project, repository, tag and artifact deletion; artifact inspection, download, upload, copy, scan and tagging; container image push; and Helm chart push. **All remote writes require `--yes`**. The TUI supports permission-aware management with preview and explicit approval. Artifact copy is blocked pending source authorization verification.
 
 Docker configuration and credential helpers are reused when available. `HARBOR_USERNAME` and `HARBOR_SECRET` provide noninteractive authentication. External clients require their own login. Never commit secrets.
 
