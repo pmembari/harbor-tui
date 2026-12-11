@@ -1,6 +1,7 @@
 """Interactive front end for the shared CLI operation runner."""
 import asyncio
 import json
+import logging
 import shlex
 import httpx
 from rich.text import Text
@@ -13,6 +14,8 @@ from . import cli
 from .permissions import check, RULES
 from .diagnostics import report_error, empty_projects
 from .__about__ import __version__
+
+log = logging.getLogger('harbor_tui')
 
 # field name, label, optional CLI flag
 OPERATIONS = {
@@ -84,7 +87,7 @@ class Management(ModalScreen):
             with VerticalScroll(id="management-fields"):
                 pass
             yield Checkbox("Public project (private by default)", id="public-project")
-            yield Static("Permissions are checked against Harbor before approval.", id="permission-status", markup=False)
+            yield Static(Text("Configured user: " + self.credentials[0] + " | Authorization: not checked"), id="permission-status", markup=False)
             yield Static("Writes require preview and explicit approval. External clients need their own login.")
             with Horizontal(classes="dialog-actions"):
                 yield Button("▷ Preview / Run read", id="preview", variant="primary")
@@ -116,6 +119,7 @@ class Management(ModalScreen):
     def invalidate(self):
         self.plan = None
         self.query_one("#approve", Button).disabled = True
+        self.query_one("#permission-status", Static).update(Text("Configured user: " + self.credentials[0] + " | Authorization: not checked", style="yellow"))
 
     def on_input_changed(self, event):
         self.invalidate()
@@ -153,6 +157,11 @@ class Management(ModalScreen):
             for widget in self.query("Input, Select, Checkbox, Button"):
                 widget.disabled = True
             result.update(Text("↻ Working / retrying reads if needed", style="yellow"))
+            project = values.get("name") if operation == "project delete" else values.get("project")
+            scope = project or "registry"
+            audit = f"User: {self.credentials[0]} | Scope: {scope} | Operation: {operation}"
+            permission_status = self.query_one("#permission-status", Static)
+            permission_status.update(Text(audit + " | Checking…", style="yellow"))
             if operation in RULES:
                 def verify():
                     api = cli.HarborAPI(self.registry, *self.credentials)
@@ -161,9 +170,23 @@ class Management(ModalScreen):
                     finally:
                         api.close()
                 await asyncio.to_thread(verify)
-                self.query_one("#permission-status", Static).update(Text("✓ Required permission verified", style="green"))
+                required = "/".join(RULES[operation])
+                if operation.endswith(" push"):
+                    required += ", repository/pull"
+                message = audit + " | ✓ RBAC grant verified: " + required
+                permission_status.update(Text(message, style="green"))
+                log.info("%s", message)
             data = await asyncio.to_thread(cli.run, args, self.registry, self.credentials)
             result.update(Group(Text("◇ Offline preview" if write and action == "preview" else "✓ Operation completed", style="yellow" if write and action == "preview" else "green"), Syntax(json.dumps(data, indent=2), "json", theme="monokai", word_wrap=True), Text("CLI: " + shlex.join(["harbor-tui", *argv]))))
+            if operation not in RULES:
+                if operation == "doctor":
+                    message = audit + " | Diagnostics completed; no RBAC grant asserted"
+                elif operation == "project list" and data == []:
+                    message = audit + " | Empty inventory; identity/access unverified"
+                else:
+                    message = audit + " | Read succeeded; configured identity not independently verified"
+                permission_status.update(Text(message, style="yellow" if operation == "project list" and data == [] else "green"))
+                log.info("%s", message)
             if operation == "project list" and data == []:
                 result.update(Text(empty_projects(), style="yellow"))
             if write and action == "preview":
@@ -175,7 +198,11 @@ class Management(ModalScreen):
             result.update(Text("Invalid command arguments. Review the fields.", style="red"))
         except Exception as exc:
             self.plan = None
-            self.query_one("#permission-status", Static).update(Text("⚠ Operation not approved; verify permissions", style="yellow"))
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith("Operation disabled:") else ("HTTP " + str(status) if status else type(exc).__name__)
+            message = f"User: {self.credentials[0]} | Operation: {operation} | Scope: {values.get('project') or (values.get('name') if operation == 'project delete' else None) or 'registry'} | Not completed: {reason}"
+            self.query_one("#permission-status", Static).update(Text(message, style="red"))
+            log.warning("%s", message)
             result.update(Text((str(exc) if isinstance(exc, ValueError) and str(exc).startswith("Operation disabled:") else report_error(exc)) + (" Check the target before repeating a write." if write and action == "approve" else ""), style="red"))
         finally:
             self.busy = False
