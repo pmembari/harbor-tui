@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from textual.app import App, ComposeResult
 from textual.widgets import Header, Footer, DataTable, Input, Static
-from textual.containers import VerticalScroll
+from textual.containers import VerticalScroll, Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button
 from .client import Harbor, artifact_kind
@@ -21,19 +21,31 @@ from .auth import docker_credentials
 log = logging.getLogger('harbor_tui')
 
 class PullDialog(ModalScreen):
-    def __init__(self, command, destination=None):
+    def __init__(self, command, destination=None, artifact='', kind='OCI'):
         super().__init__()
         self.command = command
         self.destination = destination
+        self.artifact = artifact
+        self.kind = kind
 
     def compose(self):
-        with VerticalScroll():
-            yield Static("Run locally? Authenticate the selected client first.\n" + shlex.join(self.command), markup=False)
+        with VerticalScroll(id="pull-panel"):
+            yield Static("↓  Pull artifact", classes="panel-title")
+            yield Static("Review the artifact and destination before downloading.", classes="muted")
+            for label, value in (("Artifact", self.artifact), ("Type", self.kind), ("Client", Path(self.command[0]).name.upper()), ("Protocol", "OCI / Registry V2")):
+                with Horizontal(classes="field"):
+                    yield Static(label, classes="field-label")
+                    yield Static(value, classes="field-value", markup=False)
             if self.destination is not None:
-                yield Static("Download directory", markup=False)
+                yield Static("Download directory", classes="muted")
                 yield Input(value=str(self.destination), id="destination")
-            yield Button("Pull", id="yes", variant="primary")
-            yield Button("Cancel", id="no")
+                yield Static("Directories are created after confirmation.", classes="muted")
+            else:
+                yield Static("Destination: local container image store", classes="muted")
+            yield Static("The selected client must already be authenticated.", classes="muted")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Cancel", id="no")
+                yield Button("Pull artifact", id="yes", variant="primary")
 
     def on_button_pressed(self, event):
         if event.button.id != "yes":
@@ -50,7 +62,30 @@ class PullDialog(ModalScreen):
 class Browser(App):
     TITLE = "Harbor TUI"
     BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("q", "quit", "Quit")]
-    CSS = "DataTable { height: 2fr; } #details { height: 1fr; border: solid $primary; }"
+    CSS = """
+    Screen { background: #10151c; color: #e5e7eb; }
+    Header { background: #171d25; color: #5eead4; }
+    Footer { background: #171d25; color: #aab4c2; }
+    #toolbar { height: auto; padding: 1 2; background: #171d25; }
+    #breadcrumb { height: auto; color: #5eead4; text-style: bold; padding: 0 0 1 0; }
+    Input { background: #10151c; color: #e5e7eb; border: round #475569; }
+    Input:focus { border: round #5eead4; }
+    DataTable { height: 2fr; margin: 1 2 0 2; background: #171d25; border: round #334155; }
+    DataTable > .datatable--header { background: #24303c; color: #5eead4; text-style: bold; }
+    DataTable > .datatable--cursor { background: #244b4b; color: #f1f5f9; }
+    #details { height: 1fr; margin: 1 2; padding: 0 1; background: #171d25; border: round #334155; }
+    .panel-title { color: #5eead4; text-style: bold; height: auto; padding: 0 0 1 0; }
+    .muted { color: #a0aab8; height: auto; margin: 0 0 1 0; }
+    PullDialog { align: center middle; background: #10151c 75%; }
+    #pull-panel { width: 90%; max-width: 90; height: auto; max-height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
+    .field { height: auto; min-height: 2; }
+    .field-label { width: 18; color: #a0aab8; }
+    .field-value { width: 1fr; height: auto; text-align: right; color: #e5e7eb; }
+    .dialog-actions { height: auto; margin: 1 0 0 0; }
+    .dialog-actions Button { width: 1fr; margin: 0 1; }
+    Button { background: #24303c; color: #e5e7eb; border: round #475569; }
+    Button.-primary { background: #5eead4; color: #10151c; border: round #5eead4; }
+    """
     def __init__(self, harbor, engine, destination):
         super().__init__()
         self.harbor = harbor
@@ -65,9 +100,12 @@ class Browser(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Input(placeholder="Filter current view")
+        with Vertical(id="toolbar"):
+            yield Static("Projects", id="breadcrumb", markup=False)
+            yield Input(placeholder="Search or filter current view", id="filter")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
+            yield Static("Artifact details", classes="panel-title")
             yield Static("", id="metadata", markup=False)
         yield Footer()
 
@@ -103,6 +141,7 @@ class Browser(App):
         table.clear(columns=True)
         self.selected = None
         self.sub_title = ["Projects", self.project, self.repo][self.level]
+        self.query_one("#breadcrumb", Static).update(" / ".join(["Projects"] + ([self.project] if self.level >= 1 else []) + ([self.repo.removeprefix(self.project + "/")] if self.level >= 2 else [])))
         columns = [("Project", "Repositories"), ("Repository", "Artifacts"), ("Tags / versions", "Type", "Digest", "Pushed")][self.level]
         table.add_columns(*columns)
         term = self.query_one(Input).value.lower()
@@ -179,7 +218,7 @@ class Browser(App):
             except (OSError, ValueError) as exc:
                 log.warning("Pull preparation failed: %s", type(exc).__name__)
                 self.notify("Could not prepare download destination or client", severity="error")
-        self.push_screen(PullDialog(command, self.destination if kind != "Image" else None), confirmed)
+        self.push_screen(PullDialog(command, self.destination if kind != "Image" else None, ref + "@" + item["digest"], kind), confirmed)
 
     def run_pull(self, command):
         with self.suspend():
