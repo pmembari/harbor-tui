@@ -18,7 +18,7 @@ flowchart TB
     E --> I[Docker / Podman / Helm / ORAS]
 ```
 
-The TUI is currently read-only with respect to the registry and supports local downloads. Write commands are implemented in the CLI with safeguards. No write operation is triggered by selecting a row in the TUI.
+The TUI is currently read-only with respect to the registry and supports local downloads. The containerized CLI can perform API-based management operations without bundling Docker, Podman, Helm or ORAS. Write commands are implemented in the CLI with safeguards. No write operation is triggered by selecting a row in the TUI.
 
 ## Why not wrap the official Harbor CLI?
 
