@@ -15,7 +15,7 @@ raster = ["rasterio>=1.4,<2"]
 graphics = ["rasterio>=1.4,<2", "textual-image>=0.8,<1"]
 
 [project.scripts]
-harbor-tui = "harbor_tui.cli:main"
+harbor-tui = "platform_tui.harbor.cli:main"
 platform-tui = "platform_tui.cli:main"
 ptui = "platform_tui.cli:main"
 
@@ -24,10 +24,10 @@ Documentation = "https://pmembari.github.io/harbor-tui/"
 Source = "https://github.com/pmembari/harbor-tui"
 
 [tool.hatch.version]
-path = "src/harbor_tui/__about__.py"
+path = "src/platform_tui/__about__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/harbor_tui", "src/platform_tui"]
+packages = ["src/platform_tui"]
 
 [tool.hatch.envs.test]
 dependencies = ["pytest>=8,<10"]

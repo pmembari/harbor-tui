@@ -8,7 +8,7 @@ import sys
 import shutil
 import subprocess
 
-from harbor_tui.__about__ import __version__
+from .__about__ import __version__
 
 from .aws import Cloud, CloudError, check_endpoint, printable
 
@@ -32,7 +32,7 @@ def build_parser():
 
 
 def open_aws(profile, region, endpoint):
-    from .app import AwsLogin, AwsBrowser
+    from .aws.app import AwsLogin, AwsBrowser
     while True:
         login = AwsLogin(profile, region, endpoint)
         login.run()
@@ -46,7 +46,7 @@ def open_aws(profile, region, endpoint):
 
 def aws_command(cloud, arguments):
     if not arguments:
-        from .app import AwsBrowser
+        from .aws.app import AwsBrowser
         AwsBrowser(cloud).run()
         return 0
     command = arguments[0]
@@ -81,7 +81,7 @@ def prepare_graphics(argv, required=False):
         return None
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return None
-    from .app import native_backend, TGPImage
+    from .aws.app import native_backend, TGPImage
     if native_backend() != "classic":
         return None
     if TGPImage is None:
@@ -121,11 +121,11 @@ def main(argv=None):
         elif args.workspace == "harbor":
             if not args.registry:
                 parser.error("--registry is required for Harbor workspace")
-            from harbor_tui.cli import main as harbor_main
+            from .harbor.cli import main as harbor_main
             # Harbor handles its own scriptable flags/arguments and credentials.
             return harbor_main(["--registry", args.registry, *remainder]) or 0
         else:
-            from .app import WorkspaceMenu, AwsBrowser
+            from .app import WorkspaceMenu
             # Each selected workspace is a full-screen Textual app. Returning from
             # either app opens the menu again without retaining credentials.
             while True:
@@ -136,7 +136,7 @@ def main(argv=None):
                 args.registry, args.profile = menu.registry, menu.profile
                 args.region, args.endpoint_url = menu.region, menu.endpoint
                 if menu.choice == "harbor":
-                    from harbor_tui.cli import main as harbor_main
+                    from .harbor.cli import main as harbor_main
                     harbor_main(["--registry", args.registry])
                 else:
                     open_aws(args.profile, args.region, args.endpoint_url)

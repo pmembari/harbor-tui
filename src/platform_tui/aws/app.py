@@ -1,0 +1,1363 @@
+"""Mouse-friendly platform launcher and AWS workspace.
+
+Harbor keeps its existing Textual app; the launcher returns to the workspace
+selector when that application closes. S3 operations use explicit confirmation for writes.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import tempfile
+import shutil
+import subprocess
+
+from rich.syntax import Syntax
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual import events
+from textual.widgets import Button, DataTable, Footer, Header, Input, Static, RichLog
+
+from ..harbor.support import native_copy, redact, save_report, clipboard_status, plain
+
+from .service import Cloud, check_endpoint, printable, profiles
+from . import history
+from .preview import preview, raster_preview
+from .preview import histogram_text
+from .aoi import export_aoi, polygon_overlay, to_wkt, from_wkt
+from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
+
+try:
+    from textual_image.widget import TGPImage, SixelImage
+    from textual_image.renderable import Image as AutoRenderable
+    from textual_image.renderable.tgp import Image as KittyRenderable
+    from textual_image.renderable.sixel import Image as SixelRenderable
+except ImportError:
+    TGPImage = SixelImage = None
+    AutoRenderable = KittyRenderable = SixelRenderable = None
+
+if TGPImage is not None:
+    class MapInteraction:
+        _drag_start = None
+        _dragged = False
+
+        def on_mouse_down(self, event):
+            if event.button != 1:
+                return
+            self._drag_start = (event.screen_x, event.screen_y)
+            self._dragged = False
+            self.capture_mouse()
+
+        def on_mouse_up(self, event):
+            if self._drag_start is None:
+                return
+            x,y = self._drag_start
+            self._drag_start = None
+            self.release_mouse()
+            dx,dy = event.screen_x-x,event.screen_y-y
+            self._dragged = abs(dx)+abs(dy)>1
+            if self._dragged:
+                self.app.run_worker(self.app.map_drag(self, dx, dy), group="map-navigation", exclusive=True)
+            event.stop()
+
+        def on_click(self, event):
+            if not self._dragged:
+                self.app.inspect_native_pixel(self, event.x, event.y)
+            self._dragged = False
+            event.stop()
+
+        def on_mouse_scroll_up(self, event):
+            event.stop()
+            self.app.run_worker(self.app.raster_action("raster-zoom-in"), group="map-navigation", exclusive=True)
+
+        def on_mouse_scroll_down(self, event):
+            event.stop()
+            self.app.run_worker(self.app.raster_action("raster-zoom-out"), group="map-navigation", exclusive=True)
+
+    class ClickableKitty(MapInteraction, TGPImage):
+        pass
+
+    class ClickableSixel(MapInteraction, SixelImage):
+        pass
+
+
+def native_backend():
+    if TGPImage is not None and (os.environ.get("KITTY_WINDOW_ID") or AutoRenderable is KittyRenderable):
+        return "kitty"
+    if SixelImage is not None and AutoRenderable is SixelRenderable:
+        return "sixel"
+    return "classic"
+
+
+from ..app import THEME, SafeDiagnostics
+
+class AwsLogin(SafeDiagnostics, App):
+    TITLE = "Platform TUI | AWS authentication"
+    CSS = THEME + "\n#home-panel { height: 1fr; }"
+    BINDINGS = [("escape", "quit", "Cancel"), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
+
+    def __init__(self, profile="", region="", endpoint=""):
+        super().__init__()
+        self.history = history.load()
+        last = self.history[0] if self.history else {}
+        self.profile = profile or last.get('profile', '')
+        self.region = region or last.get('region', '')
+        self.endpoint = endpoint or last.get('endpoint', '')
+        self.initial_bucket = last.get('bucket', '') if self.endpoint == last.get('endpoint', '') else ''
+        self.history_index = 0
+        self.cloud = None
+
+    def compose(self):
+        yield Header()
+        with VerticalScroll(id="home-panel"):
+            yield Static("AWS authentication", id="heading")
+            with Horizontal(classes="row"):
+                yield Button("Previous connection", id="history-next")
+                yield Button("Clear history", id="history-clear")
+            yield Static("AWS CLI profile (~/.aws/config and ~/.aws/credentials; blank uses default chain)")
+            yield Input(value=self.profile, id="profile")
+            yield Static("Region")
+            yield Input(value=self.region, id="region")
+            yield Static("S3 endpoint (optional)")
+            yield Input(value=self.endpoint, id="endpoint")
+            yield Static("Remembered bucket (optional; used in explorer only)")
+            yield Input(value=self.initial_bucket, id="bucket", placeholder="results-coplac")
+            yield Static("Access key ID (optional)")
+            yield Input(id="access-key", password=True)
+            yield Static("Secret access key (optional)")
+            yield Input(id="secret-key", password=True)
+            yield Static("Session token (optional)")
+            yield Input(id="session-token", password=True)
+            yield Static("", id="profiles", markup=False)
+            with Horizontal(classes="row"):
+                yield Button("Connect", id="connect", variant="primary")
+                yield Button("AWS configure", id="configure")
+                yield Button("SSO login", id="sso")
+                yield Button("Cancel", id="cancel")
+            yield Static("Leave keys blank to reuse aws configure credentials. AWS configure opens the native CLI.", id="auth-status", markup=False)
+            with Horizontal(classes="row"):
+                yield Button("Copy view", id="diagnostic-copy")
+                yield Button("Save report", id="diagnostic-save")
+        yield Footer()
+
+    async def on_mount(self):
+        try:
+            names = await asyncio.to_thread(profiles)
+            self.query_one("#profiles", Static).update("Available profiles: " + ", ".join(names))
+        except Exception:
+            self.query_one("#profiles", Static).update("Could not read AWS profiles.")
+
+    async def on_button_pressed(self, event):
+        choice = event.button.id
+        if choice == "history-next":
+            if not self.history:
+                self.notify("No saved connections")
+                return
+            self.history_index = (self.history_index + 1) % len(self.history)
+            for key, value in self.history[self.history_index].items():
+                self.query_one("#" + key, Input).value = value
+            for key in ("access-key", "secret-key", "session-token"):
+                self.query_one("#" + key, Input).value = ""
+            return
+        if choice == "history-clear":
+            try:
+                history.clear()
+                self.history = []
+                self.notify("Connection history cleared")
+            except OSError:
+                self.notify("Could not clear history", severity="warning")
+            return
+        if choice == "diagnostic-copy":
+            self.action_copy_view()
+            return
+        if choice == "diagnostic-save":
+            self.action_save_report()
+            return
+        if choice == "cancel":
+            self.exit()
+            return
+        if choice == "configure":
+            executable = shutil.which("aws")
+            status = self.query_one("#auth-status", Static)
+            if not executable:
+                status.update("AWS CLI is not installed.")
+                return
+            profile = self.query_one("#profile", Input).value.strip()
+            command = [executable, "configure"]
+            if profile:
+                command.extend(["--profile", profile])
+            with self.suspend():
+                result = subprocess.run(command, check=False)
+            status.update("AWS configuration updated. Leave keys blank and Connect." if result.returncode == 0 else "AWS configure did not complete.")
+            await self.on_mount()
+            return
+        if choice not in ("connect", "sso"):
+            return
+        profile = self.query_one("#profile", Input).value.strip()
+        region = self.query_one("#region", Input).value.strip()
+        endpoint = self.query_one("#endpoint", Input).value.strip()
+        status = self.query_one("#auth-status", Static)
+        access = self.query_one("#access-key", Input).value.strip()
+        secret = self.query_one("#secret-key", Input).value
+        token = self.query_one("#session-token", Input).value
+        if bool(access) != bool(secret) or (token and not access):
+            status.update("Enter both access key and secret key.")
+            return
+        if access and (choice == "sso" or profile):
+            status.update("For direct keys, clear the profile and choose Connect.")
+            return
+        try:
+            check_endpoint(endpoint)
+            if choice == "sso":
+                executable = shutil.which("aws")
+                if not executable:
+                    status.update("AWS CLI v2 is required for SSO login. Install it and retry.")
+                    return
+                command = [executable, "sso", "login", "--use-device-code"]
+                if profile:
+                    command.extend(["--profile", profile])
+                # AWS owns the interactive sign-in; never capture its tokens or device code.
+                with self.suspend():
+                    result = subprocess.run(command, check=False)
+                if result.returncode:
+                    status.update("SSO login did not complete. Retry or choose another profile.")
+                    return
+            status.update("Preparing session...")
+            if access:
+                import boto3
+                session = boto3.Session(aws_access_key_id=access, aws_secret_access_key=secret,
+                                        aws_session_token=token or None, region_name=region or None)
+                cloud = await asyncio.to_thread(Cloud, None, region, endpoint, session=session)
+            else:
+                cloud = await asyncio.to_thread(Cloud, profile, region, endpoint)
+            credentials = await asyncio.to_thread(cloud.session.get_credentials)
+            if credentials is None:
+                status.update("No AWS credentials found. Run AWS configure or choose a configured profile.")
+                return
+            cloud.auth_method = credentials.method
+            bucket = self.query_one("#bucket", Input).value.strip()
+            cloud.initial_bucket = bucket
+            if not endpoint:
+                await asyncio.to_thread(cloud.identity)
+            try:
+                history.remember({"profile": profile, "region": region, "endpoint": endpoint, "bucket": bucket})
+            except OSError:
+                self.notify("Connected; could not save connection history", severity="warning")
+            self.cloud = cloud
+            for field in ("access-key", "secret-key", "session-token"):
+                self.query_one("#" + field, Input).value = ""
+            self.exit()
+        except Exception as exc:
+            status.update(str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else "Authentication failed. Check profile and network.")
+
+
+class TransferDialog(ModalScreen):
+    CSS = "TransferDialog { align: center middle; } TransferDialog > Vertical { width: 80%; height: auto; background: #171d25; padding: 1 2; border: round #5eead4; }"
+
+    def __init__(self, action, source, destination):
+        super().__init__()
+        self.operation, self.source, self.destination = action, source, destination
+
+    def compose(self):
+        with Vertical():
+            yield Static(self.operation + " | " + self.source, markup=False)
+            yield Static("Destination (upload: S3 key; download: existing directory or new filename; copy: s3://bucket/key)", markup=False)
+            if self.operation == "Upload":
+                yield Input(placeholder="Local source file", id="local-source")
+            yield Input(value=self.destination, id="destination")
+            yield Static("Existing destinations are not overwritten. Confirm to execute.", markup=False)
+            with Horizontal(classes="row"):
+                yield Button("Confirm", id="confirm-transfer", variant="primary")
+                yield Button("Cancel", id="cancel-transfer")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "cancel-transfer":
+            self.dismiss(None)
+        elif event.button.id == "confirm-transfer":
+            destination = self.query_one("#destination", Input).value.strip()
+            source = self.query_one("#local-source", Input).value if self.operation == "Upload" else ""
+            if destination and (source or self.operation != "Upload"):
+                self.dismiss((source, destination))
+
+
+class PaneDivider(Static):
+    """Mouse-captured splitter; resize in terminal cells."""
+
+    def __init__(self, axis, **kwargs):
+        super().__init__("│" if axis == "x" else "──── Drag to resize logs ────", **kwargs)
+        self.axis = axis
+        self.dragging = False
+
+    def on_mouse_down(self, event: events.MouseDown):
+        if event.button != 1:
+            return
+        self.dragging = True
+        self.capture_mouse()
+        event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove):
+        if not self.dragging:
+            return
+        app = self.app
+        if self.axis == "x":
+            body = app.query_one("#explorer-body")
+            table = app.query_one("#table")
+            available = body.content_size.width
+            if available >= 36:
+                width = max(18, min(available - 18, event.screen_x - body.region.x - 1))
+                table.styles.width = width
+        else:
+            body = app.query_one("#explorer-body")
+            log = app.query_one("#activity-log")
+            available = body.region.height + log.region.height
+            if available >= 8:
+                height = max(3, min(available - 5, log.region.bottom - event.screen_y - 1))
+                log.styles.height = height
+        event.stop()
+
+    def on_mouse_up(self, event: events.MouseUp):
+        if self.dragging:
+            self.dragging = False
+            self.release_mouse()
+            event.stop()
+
+
+class ExplorerActions(ModalScreen):
+    """Compact, searchable action sheet; returns an existing action identifier."""
+    CSS = """
+    ExplorerActions { align: center middle; }
+    ExplorerActions > Vertical { width: 76; max-width: 95%; height: auto; max-height: 85%; background: #171d25; border: round #475569; padding: 1 2; }
+    ExplorerActions VerticalScroll { height: auto; max-height: 24; }
+    ExplorerActions Button { width: 1fr; height: 3; text-align: left; }
+    ExplorerActions .action-heading { color: #5eead4; height: 1; text-style: bold; }
+    """
+    BINDINGS = [("escape", "cancel", "Close")]
+
+    def __init__(self, title, groups):
+        super().__init__()
+        self.title_text, self.groups = title, groups
+
+    def compose(self):
+        with Vertical():
+            yield Static(self.title_text, classes="action-heading")
+            yield Input(placeholder="Search actions…", id="action-search")
+            with VerticalScroll():
+                for group, actions in self.groups:
+                    yield Static(group, classes="action-heading")
+                    for control, label, enabled in actions:
+                        yield Button(label, id="pick-" + control, disabled=not enabled)
+            yield Button("Close", id="close-actions")
+
+    def on_mount(self):
+        self.query_one("#action-search", Input).focus()
+
+    def on_input_changed(self, event):
+        term = event.value.casefold()
+        for button in self.query("VerticalScroll Button"):
+            button.display = term in str(button.label).casefold()
+
+    def on_button_pressed(self, event):
+        event.stop()
+        control = event.button.id
+        self.dismiss(control[5:] if control.startswith("pick-") else None)
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
+class RasterCanvas(Static):
+    """Clickable Rich half-block raster rendered inside the explorer."""
+    def on_click(self, event):
+        if hasattr(self.app, "inspect_raster_pixel"):
+            self.app.inspect_raster_pixel(event.x, event.y)
+
+
+class AwsBrowser(App):
+    TITLE = "Platform TUI | AWS & S3"
+    CSS = THEME + """
+    #toolbar { padding: 0 1; }
+    #toolbar .row { margin: 0; height: 3; }
+    #toolbar .command-row { height: 3; }
+    #toolbar .command-row Button { width: auto; min-width: 12; margin-right: 1; }
+    #toolbar #filter { width: 1fr; }
+    #toolbar #path { color: #5eead4; }
+    #toolbar #heading { height: 1; }
+    #toolbar Button { min-width: 10; }
+    #open-bucket-name { width: 1fr; }
+    #open-bucket, #retry-bucket { width: 18; }
+    #explorer-body { height: 1fr; min-height: 5; }
+    #split-x { width: 1; height: 1fr; background: #334155; color: #5eead4; content-align: center middle; }
+    #split-y { height: 1; background: #334155; color: #5eead4; content-align: center middle; }
+    PaneDivider:hover { background: #164e63; }
+    #split-y.hidden-pane { display: none; }
+    #table { width: 2fr; height: 1fr; margin: 0 1; }
+    #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
+    #file-inspector { display: none; height: auto; padding: 0 1; }
+    #file-preview-note, #file-preview-content { height: auto; }
+    #raster-inspector { display: none; height: auto; padding: 0 1; }
+    #raster-inspector .raster-row { height: 3; margin: 0; }
+    #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
+    #raster-header { color: #5eead4; text-style: bold; height: auto; }
+    #raster-status { color: #94a3b8; height: auto; }
+    #native-kitty, #native-sixel { display: none; width: 100%; height: auto; }
+    #raster-image { height: auto; width: auto; background: #10151c; padding: 1 0; }
+    #raster-legend, #raster-histogram, #raster-stats, #raster-info, #raster-pixel { height: auto; margin: 1 0 0 0; }
+    #raster-histogram { color: #5eead4; }
+    #raster-pixel { color: #eab308; }
+    #raster-close { background: #4b2734; }
+    #activity-log { height: 8; margin: 0 1; border: round #334155; }
+    #activity-log.expanded { height: 1fr; }
+    #explorer-body.hidden-pane { display: none; }
+    #activity-log.hidden-pane, #activity-title.hidden-pane { display: none; }
+    """
+    BINDINGS = [
+        ("escape", "back", "Back"),
+        ("r", "refresh", "Refresh"),
+        ("ctrl+k", "explorer_actions", "Actions"),
+        ("ctrl+r", "retry_bucket", "Retry bucket"),
+        ("b", "buckets", "Buckets"),
+        ("i", "identity", "Identity"),
+        ("e", "instances", "EC2"),
+        ("q", "quit", "Workspace menu"),
+        Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True),
+    ]
+
+    def __init__(self, cloud: Cloud):
+        super().__init__()
+        self.cloud = cloud
+        self.mode = "buckets"
+        self.bucket = ""
+        self.prefix = ""
+        self.next_token = None
+        self.rows = []
+        self.visible_rows = []
+        self.selected = None
+        self.details_data = {}
+        self.generation = 0
+        self.capabilities = {}
+        self.activity = []
+        self.inventories = {}
+        self.raster_context = None
+        self.raster_result = None
+        self.raster_generation = 0
+        self.preview_target = None
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Vertical(id="toolbar"):
+            yield Static("AWS / S3 Explorer", id="heading")
+            yield Static(self._connection_label(), id="status", markup=False)
+            yield Static("Buckets", id="path", markup=False)
+            with Horizontal(classes="row"):
+                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Bucket or s3://bucket/prefix", id="open-bucket-name")
+                yield Button("Open", id="open-bucket", variant="primary")
+            with Horizontal(classes="command-row"):
+                yield Button("Back", id="back")
+                yield Button("Refresh", id="refresh")
+                yield Button("Preview", id="preview-file", variant="primary")
+                yield Button("Browse ▾", id="actions-browse")
+                yield Button("Transfer ▾", id="actions-transfer")
+                yield Button("View ▾", id="actions-view")
+                yield Button("Session ▾", id="actions-session")
+                yield Input(placeholder="Filter rows", id="filter")
+        with Horizontal(id="explorer-body"):
+            yield DataTable(id="table", cursor_type="row")
+            yield PaneDivider("x", id="split-x")
+            with VerticalScroll(id="details"):
+                yield Static("Details", id="details-title", classes="panel-title")
+                yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+                with Vertical(id="file-inspector"):
+                    yield Button("Close preview", id="preview-close")
+                    yield Static("", id="file-preview-note", markup=False)
+                    yield Static("", id="file-preview-content", markup=False)
+                with Vertical(id="raster-inspector"):
+                    yield Static("RASTER INSPECTOR  |  GeoKit", id="raster-header")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("−", id="raster-zoom-out")
+                        yield Button("+", id="raster-zoom-in", variant="primary")
+                        yield Button("Fit", id="raster-fit")
+                        yield Button("Close", id="raster-close")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("←", id="raster-pan-left")
+                        yield Button("↑", id="raster-pan-up")
+                        yield Button("↓", id="raster-pan-down")
+                        yield Button("→", id="raster-pan-right")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Band −", id="raster-band-prev")
+                        yield Button("Band +", id="raster-band-next")
+                        yield Button("Palette ◀", id="raster-palette-prev")
+                        yield Button("Palette ▶", id="raster-palette-next")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Contrast −", id="raster-stretch-down")
+                        yield Button("Contrast +", id="raster-stretch-up")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Renderer: Classic", id="raster-renderer")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Draw AOI", id="raster-aoi-draw")
+                        yield Button("Undo vertex", id="raster-aoi-undo")
+                        yield Button("Clear AOI", id="raster-aoi-clear")
+                        yield Button("Export AOI", id="raster-aoi-export")
+                    yield Input(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                    yield Button("Apply WKT", id="raster-aoi-wkt")
+                    yield Input(value="EPSG:4326", placeholder="Output CRS", id="aoi-crs")
+                    yield Input(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                    yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
+                    yield Static("", id="aoi-status", markup=False)
+                    yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                    yield RasterCanvas("", id="raster-image", markup=False)
+                    if TGPImage is not None:
+                        yield ClickableKitty(id="native-kitty")
+                        yield ClickableSixel(id="native-sixel")
+                    yield Static("", id="raster-legend", markup=False)
+                    yield Static("", id="raster-pixel", markup=False)
+                    yield Static("", id="raster-histogram", markup=False)
+                    yield Static("", id="raster-stats", markup=False)
+                    yield Static("", id="raster-info", markup=False)
+        yield PaneDivider("y", id="split-y")
+        yield Static("Activity log (session)", id="activity-title", classes="panel-title")
+        yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
+        yield Footer()
+
+    def _connection_label(self):
+        return ("AWS profile: " + (self.cloud.profile or "default")
+                + " | Region: " + (self.cloud.region or self.cloud.session.region_name or "default")
+                + (" | S3 endpoint: " + self.cloud.endpoint if self.cloud.endpoint else ""))
+
+    async def on_mount(self):
+        self.log_event("session", "opened", authentication_method=getattr(self.cloud, "auth_method", "unknown"))
+        if getattr(self.cloud, "initial_bucket", ""):
+            self.bucket = self.cloud.initial_bucket
+            await self.show_objects()
+        else:
+            await self.show_buckets()
+
+    def log_event(self, action, outcome, **fields):
+        entry = {"timestamp": datetime.now(timezone.utc).isoformat(), "action": action, "outcome": outcome, "view": self.mode, "bucket": self.bucket, "prefix": self.prefix, **fields}
+        entry = json.loads(redact(json.dumps(entry, default=str)))
+        self.activity.append(entry)
+        self.activity = self.activity[-1000:]
+        from rich.text import Text
+        colors = {"succeeded": "green", "denied": "red", "failed": "red", "started": "cyan", "warning": "yellow"}
+        line = Text(entry["timestamp"][11:19] + "  ", style="dim")
+        line.append(outcome.upper().ljust(12), style=colors.get(outcome, "white"))
+        line.append(action + " ")
+        for field in ("button", "scope", "resource", "message", "error_code", "authentication_method"):
+            if entry.get(field):
+                line.append(str(entry[field]) + " ")
+        if entry.get("http_status"):
+            line.append("HTTP " + str(entry["http_status"]) + " ")
+        if "duration_ms" in entry:
+            line.append(str(entry["duration_ms"]) + "ms", style="dim")
+        self.query_one("#activity-log", RichLog).write(line)
+
+    def notify(self, message, *args, **kwargs):
+        if self.query("#activity-log"):
+            self.log_event("notification", kwargs.get("severity", "information"), message=str(message))
+        return super().notify(message, *args, **kwargs)
+
+    def _status(self, message):
+        self.query_one("#status", Static).update(message)
+
+    def _details(self, value):
+        self.details_data = printable(value)
+        self.query_one("#metadata", Static).update(Syntax(
+            json.dumps(self.details_data, ensure_ascii=False, indent=2, default=str),
+            "json", theme="monokai", word_wrap=True))
+
+    def _columns(self):
+        if self.mode == "buckets":
+            return ("Bucket", "Region", "Created")
+        if self.mode == "objects":
+            return ("Name", "Kind", "Size", "Modified")
+        if self.mode == "instances":
+            return ("Instance", "Name", "State", "Type")
+        return ("Service", "Result")
+
+    def render_rows(self):
+        table = self.query_one("#table", DataTable)
+        table.clear(columns=True)
+        table.add_columns(*self._columns())
+        self.visible_rows = []
+        term = self.query_one("#filter", Input).value.lower()
+        for row in self.rows:
+            if term not in json.dumps(row, default=str).lower():
+                continue
+            idx = len(self.visible_rows)
+            self.visible_rows.append(row)
+            if self.mode == "buckets":
+                cells = (row["name"], row.get("region", ""), str(row.get("created") or ""))
+            elif self.mode == "objects":
+                name = row["key"][len(self.prefix):].rstrip("/")
+                cells = (("▸ " if row["kind"] == "folder" else "") + name,
+                         "Folder" if row["kind"] == "folder" else "Object",
+                         str(row.get("size", "")), str(row.get("modified") or ""))
+            elif self.mode == "instances":
+                cells = (row.get("id", ""), row.get("name", ""), row.get("state", ""), row.get("type", ""))
+            else:
+                cells = (row.get("service", ""), row.get("result", ""))
+            table.add_row(*cells, key=str(idx))
+
+    def on_input_changed(self, event):
+        if event.input.id == "filter":
+            self.render_rows()
+
+    def on_data_table_row_highlighted(self, event):
+        key = event.row_key.value
+        if key is not None and str(key).isdigit():
+            index = int(key)
+            if 0 <= index < len(self.visible_rows):
+                self.selected = self.visible_rows[index]
+                return
+        self.selected = None
+
+    async def on_data_table_row_selected(self, event):
+        key = event.row_key.value
+        if key is None or not str(key).isdigit() or int(key) >= len(self.visible_rows):
+            return
+        row = self.visible_rows[int(key)]
+        if self.preview_target and (self.bucket, row.get("key")) != self.preview_target:
+            self.close_raster()
+        self.selected = row
+        self.log_event("row-selected", "selected", resource=row.get("key", row.get("name", "")))
+        if self.mode == "buckets":
+            self.bucket, self.prefix = row["name"], ""
+            await self.show_objects()
+        elif self.mode == "objects":
+            if row["kind"] == "folder":
+                self.prefix = row["key"]
+                await self.show_objects()
+            else:
+                await self.inspect_object()
+        else:
+            self._details(row)
+
+    async def show_buckets(self):
+        if self.preview_target:
+            self.close_raster()
+        self.mode, self.bucket, self.prefix, self.next_token = "buckets", "", "", None
+        self.rows = []
+        self.selected = None
+        self.query_one("#path", Static).update("Buckets | Enter a known target to browse")
+        await self._load(self.cloud.buckets)
+
+    async def show_objects(self, append=False):
+        if self.preview_target:
+            self.close_raster()
+        if not append:
+            self.rows = []
+            self.selected = None
+            self.next_token = None
+        self.mode = "objects"
+        self.query_one("#path", Static).update("s3://" + self.bucket + "/" + self.prefix)
+        cached = self.inventories.get(self.bucket)
+        if cached and not append:
+            folders, objects = set(), []
+            for item in cached["objects"]:
+                key = item["key"]
+                if not key.startswith(self.prefix) or key == self.prefix:
+                    continue
+                relative = key[len(self.prefix):]
+                if "/" in relative:
+                    folders.add(self.prefix + relative.split("/", 1)[0] + "/")
+                else:
+                    objects.append({"kind": "object", **item})
+            self.rows = [{"kind": "folder", "key": p} for p in sorted(folders)] + objects
+            self.render_rows()
+            self._details({"source": "cached inventory", "complete": cached["complete"], "items_loaded": len(self.rows), "indexed_objects": len(cached["objects"])})
+            self._status("Cached inventory | " + str(len(self.rows)) + " items | Live refresh to update")
+            self.log_event("inventory", "cache-hit", scope=self.bucket + "/" + self.prefix)
+            return
+        token = self.next_token if append else None
+        await self._load(lambda: self.cloud.objects(self.bucket, self.prefix, token), append=append)
+
+    async def show_instances(self):
+        if self.preview_target:
+            self.close_raster()
+        self.mode, self.next_token, self.rows = "instances", None, []
+        self.selected = None
+        self.query_one("#path", Static).update("AWS / EC2 / instances")
+        await self._load(self.cloud.instances)
+
+    async def show_identity(self):
+        if self.preview_target:
+            self.close_raster()
+        self.mode, self.rows, self.next_token = "identity", [], None
+        self.query_one("#path", Static).update("AWS / STS / identity")
+        await self._load(self.cloud.identity)
+
+    async def _load(self, operation, append=False):
+        self.generation += 1
+        generation = self.generation
+        operation_name = {"buckets": "ListBuckets", "objects": "ListObjectsV2", "identity": "GetCallerIdentity", "instances": "DescribeInstances"}[self.mode]
+        scope = self.bucket + "/" + self.prefix if self.mode == "objects" else ""
+        capability = operation_name + (":" + scope if scope else "")
+        started = time.monotonic()
+        self.log_event(operation_name, "started", scope=scope)
+        self._status(self._connection_label() + " | Loading...")
+        try:
+            result = await asyncio.to_thread(operation)
+        except Exception as exc:
+            if generation != self.generation:
+                return
+            denied = getattr(exc, "denied", False)
+            self.log_event(operation_name, "denied" if denied else "failed", scope=scope, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None), duration_ms=round((time.monotonic()-started)*1000), error_type=type(exc).__name__, message=str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else type(exc).__name__)
+            self.capabilities[capability] = "denied" if denied else "unknown"
+            self._status("Bucket discovery denied. Enter a known bucket and click Open bucket." if denied and self.mode == "buckets" else "Operation denied for this resource." if denied else "Operation failed; permission not established.")
+            self._details({"operation": operation_name, "scope": scope, "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""), "http_status": getattr(exc, "http_status", None), "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
+                           "AWS request failed (" + type(exc).__name__ + ")"})
+            self.render_rows()
+            return
+        if generation != self.generation:
+            return
+        self.log_event(operation_name, "succeeded", scope=scope, duration_ms=round((time.monotonic()-started)*1000))
+        self.capabilities[capability] = "allowed"
+        if self.mode == "objects":
+            folders = [{"kind": "folder", "key": p} for p in result["folders"]]
+            objects = [{"kind": "object", **obj} for obj in result["objects"]]
+            self.rows = self.rows + folders + objects if append else folders + objects
+            self.next_token = result["next_token"]
+        elif self.mode == "identity":
+            self.rows = [{"service": "STS", "result": "Identity verified"}]
+            self._details(result)
+        else:
+            self.rows = result
+        self.render_rows()
+        if self.mode != "identity":
+            self._details({"items_loaded": len(self.rows),
+                           "more_available": bool(self.next_token),
+                           "hint": "Select a row; Enter opens folders or inspects objects."})
+        self._status(self._connection_label() + " | " + str(len(self.rows)) +
+                     " items" + (" | More available" if self.next_token else ""))
+
+    async def resource_operation(self, name, scope, call):
+        capability = name + ":" + scope
+        started = time.monotonic()
+        self.log_event(name, "started", scope=scope)
+        try:
+            value = await asyncio.to_thread(call)
+            self.log_event(name, "succeeded", scope=scope, duration_ms=round((time.monotonic()-started)*1000))
+            self.capabilities[capability] = "allowed"
+            self._details(value)
+            self._status(name + " succeeded")
+        except Exception as exc:
+            self.log_event(name, "denied" if getattr(exc, "denied", False) else "failed", scope=scope, api_operation=getattr(exc, "operation", ""), error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None), duration_ms=round((time.monotonic()-started)*1000), error_type=type(exc).__name__)
+            self.capabilities[capability] = "denied" if getattr(exc, "denied", False) else "unknown"
+            self._details({"operation": getattr(exc, "operation", "") or name, "scope": scope,
+                           "permission": self.capabilities[capability], "error_code": getattr(exc, "code", ""),
+                           "error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else type(exc).__name__})
+            self._status(name + " failed; see details")
+
+    async def index_bucket(self):
+        if self.mode != "objects" and not self.use_target():
+            return
+        bucket = self.bucket
+        started = time.monotonic()
+        self.log_event("IndexBucket", "started", scope=bucket)
+        self._status("Indexing bucket metadata (up to 100,000 objects)...")
+        try:
+            result = await asyncio.to_thread(self.cloud.inventory, bucket)
+        except Exception as exc:
+            self.log_event("IndexBucket", "failed", scope=bucket, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None))
+            self._status("Index failed; live browsing remains available")
+            return
+        self.inventories[bucket] = result
+        self.log_event("IndexBucket", "succeeded", scope=bucket, count=len(result["objects"]), complete=result["complete"], duration_ms=round((time.monotonic()-started)*1000))
+        if self.bucket == bucket and self.mode == "objects":
+            await self.show_objects()
+
+    async def inspect_folder(self):
+        if self.mode != "objects" and not self.use_target():
+            return
+        prefix = self.selected["key"] if self.selected and self.selected.get("kind") == "folder" else self.prefix
+        bucket = self.bucket
+        cached = self.inventories.get(bucket)
+        if cached:
+            rows = [item for item in cached["objects"] if item["key"].startswith(prefix)]
+            self._details({"source": "cached inventory", "prefix": prefix, "objects": len(rows), "bytes": sum(item["size"] for item in rows), "complete": cached["complete"]})
+            self.log_event("InspectPrefix", "cache-hit", scope=bucket + "/" + prefix)
+            return
+        await self.resource_operation("ListObjectsV2", bucket + "/" + prefix, lambda: self.cloud.inspect_prefix(bucket, prefix))
+
+    def use_target(self):
+        value = self.query_one("#open-bucket-name", Input).value.strip().removeprefix("s3://")
+        bucket, _, prefix = value.partition("/")
+        if not bucket or any(c.isspace() for c in bucket):
+            self.notify("Enter a bucket name or s3://bucket/key in the target field.", severity="warning")
+            return False
+        self.bucket, self.prefix = bucket, prefix
+        self.mode = "objects"
+        self.rows, self.visible_rows, self.selected, self.next_token = [], [], None, None
+        self.query_one("#path", Static).update("s3://" + bucket + "/" + prefix)
+        self.render_rows()
+        self.log_event("target", "selected", scope=bucket + "/" + prefix)
+        return True
+
+    def transfer(self, action):
+        direct = self.mode != "objects" or not self.selected
+        if self.mode != "objects" and not self.use_target():
+            return
+        bucket, prefix = self.bucket, self.prefix
+        key = self.selected.get("key", "") if self.selected and self.selected.get("kind") == "object" else ""
+        if action != "Upload" and not key and direct:
+            value = self.query_one("#open-bucket-name", Input).value.strip().removeprefix("s3://")
+            target_bucket, _, target_key = value.partition("/")
+            if target_bucket == bucket:
+                key = target_key
+        if action != "Upload" and not key:
+            self.notify("Select an object or enter s3://bucket/key in the target field")
+            return
+        async def confirmed(result):
+            self.log_event(action, "confirmed" if result else "cancelled")
+            if not result:
+                return
+            source, destination = result
+            if action == "Upload":
+                self.inventories.pop(bucket, None)
+                await self.resource_operation("PutObject", bucket + "/" + destination, lambda: self.cloud.upload(bucket, destination, source))
+            elif action == "Download":
+                last_update = [0.0]
+                def progress(received, total):
+                    now = time.monotonic()
+                    if now - last_update[0] >= 1 or received == total:
+                        last_update[0] = now
+                        message = f"Downloading: {received:,} / {total:,} bytes" if total is not None else f"Downloading: {received:,} bytes"
+                        self.call_from_thread(self._status, message)
+                await self.resource_operation("GetObject", bucket + "/" + key, lambda: self.cloud.download(bucket, key, destination, progress=progress))
+            else:
+                dest_bucket, sep, dest_key = destination.removeprefix("s3://").partition("/")
+                if not destination.startswith("s3://") or not dest_bucket or not dest_key:
+                    self.notify("Enter s3://bucket/key", severity="warning")
+                    return
+                self.inventories.pop(dest_bucket, None)
+                await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
+        self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ("./" if action == "Download" else "")), confirmed)
+
+    def close_raster(self):
+        """Return to the normal metadata pane and invalidate pending preview."""
+        self.raster_generation += 1
+        self.preview_target = None
+        self.query_one("#file-inspector", Vertical).display = False
+        self.raster_context = None
+        self.raster_result = None
+        for widget in self.query("#native-kitty, #native-sixel"):
+            widget.image = None
+            widget.display = False
+        self.query_one("#raster-inspector", Vertical).display = False
+        self.query_one("#metadata", Static).display = True
+        self.query_one("#details-title", Static).update("Details")
+        self.query_one("#table", DataTable).styles.width = "2fr"
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+
+    def _render_inline_raster(self, result):
+        self.raster_result = result
+        ctx = self.raster_context
+        if not ctx:
+            return
+        info = result["raster_info"]
+        stats = result["raster_stats"]
+        mode = ctx.get("renderer", "classic")
+        classic = self.query_one("#raster-image", RasterCanvas)
+        classic.display = mode == "classic"
+        classic.update(polygon_overlay(result, ctx.get("aoi", [])))
+        for widget in self.query("#native-kitty, #native-sixel"):
+            active = widget.id == "native-" + mode
+            widget.display = active
+            if active:
+                image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
+                from PIL import ImageDraw
+                from affine import Affine
+                inverse = ~Affine(*info["transform"])
+                vertices = [(x*image.width/info["window"][2], y*image.height/info["window"][3])
+                            for x,y in (inverse * p for p in ctx.get("aoi", []))]
+                draw = ImageDraw.Draw(image)
+                if len(vertices)>1:
+                    line = vertices if ctx.get("drawing") or len(vertices)<3 else vertices+[vertices[0]]
+                    draw.line(line, fill="#ffffff", width=5)
+                    draw.line(line, fill="#00d9ff", width=3)
+                for x,y in vertices:
+                    draw.ellipse((x-4,y-4,x+4,y+4), fill="#ffffff", outline="#00a0c0", width=2)
+                widget.image = image
+            else:
+                widget.image = None
+        self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
+        self.query_one("#raster-legend", Static).update(result["legend"])
+        self.query_one("#raster-status", Static).update(
+            f"{ctx['key'].rsplit('/', 1)[-1]} | Band {info['band']}/{info['bands']} "
+            f"| {ctx['zoom']:g}× | {ctx['colormap']} | {ctx['stretch']}% stretch"
+            f" | {result['bytes_fetched']:,} bytes retrieved")
+        self.query_one("#raster-histogram", Static).update(
+            "HISTOGRAM (sampled values, 32 bins)\n" + histogram_text(result["histogram"], stats))
+        def fmt(value):
+            return "n/a" if value is None else f"{value:.5g}"
+        self.query_one("#raster-stats", Static).update(
+            "SAMPLED PIXEL STATISTICS\n"
+            f"Min {fmt(stats['min'])}  Max {fmt(stats['max'])}  "
+            f"Mean {fmt(stats['mean'])}  Median {fmt(stats['median'])}\n"
+            f"Std dev {fmt(stats['stddev'])} | Valid {stats['valid']:,} "
+            f"({stats['coverage']:.1f}%) | Display {fmt(stats['display_min'])}–{fmt(stats['display_max'])}")
+        self.query_one("#raster-info", Static).update(
+            "BAND / DATASET INFO\n"
+            f"{info['width']:,} × {info['height']:,} px | {info['crs']} | {info['dtype']}\n"
+            f"Compression {info['compression']} | NoData {info['nodata']}\n"
+            f"Block {info['block'][1]} × {info['block'][0]} | Overviews {info['overviews']}\n"
+            f"Visible bounds: {', '.join(f'{v:.4g}' for v in info['bounds'])}")
+        self.query_one("#raster-pixel", Static).update("Wheel: zoom | Drag: pan | Click: inspect or add AOI vertex")
+
+    async def map_drag(self, widget, dx, dy):
+        ctx = self.raster_context
+        if not ctx or not self.raster_result:
+            return
+        info = self.raster_result["raster_info"]
+        w,h = widget.content_size
+        if not w or not h:
+            return
+        ctx["center"] = [
+            max(0., min(1., ctx["center"][0]-dx/w*info["window"][2]/info["width"])),
+            max(0., min(1., ctx["center"][1]-dy/h*info["window"][3]/info["height"]))]
+        await self._load_inline_raster()
+
+    def inspect_native_pixel(self, widget, x, y):
+        if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
+            return
+        h,w = self.raster_result["pixels"].shape
+        col = int((x+.5)*w/widget.content_size.width)
+        row = int((y+.5)*h/widget.content_size.height)
+        self.inspect_raster_pixel(col, row, native=True)
+
+    def inspect_raster_pixel(self, x, y, native=False):
+        """GeoKit-style sampled value/coordinate inspection, no remote request."""
+        result = self.raster_result
+        if not result:
+            return
+        pixels = result["pixels"]
+        row, col = (int(y) if native else (int(y)-1)*2), int(x)
+        if not (0 <= row < pixels.shape[0] and 0 <= col < pixels.shape[1]):
+            return
+        ctx = self.raster_context
+        if ctx and ctx.get("drawing"):
+            from affine import Affine
+            info = result["raster_info"]
+            transform = Affine(*info["transform"])
+            point = transform * ((col+.5)*info["window"][2]/pixels.shape[1], (row+.5)*info["window"][3]/pixels.shape[0])
+            ctx.setdefault("aoi", []).append(point)
+            if len(ctx["aoi"]) >= 3:
+                self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], info["crs"])
+            self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices | {point[0]:.6g}, {point[1]:.6g}")
+            self._render_inline_raster(result)
+            return
+        value = pixels[row, col]
+        bounds = result["raster_info"]["bounds"]
+        geo_x = bounds[0] + (col+.5) / pixels.shape[1] * (bounds[2]-bounds[0])
+        geo_y = bounds[3] - (row+.5) / pixels.shape[0] * (bounds[3]-bounds[1])
+        import numpy as np
+        sampled = "NoData" if np.ma.is_masked(value) else f"{float(value):.7g}"
+        self.query_one("#raster-pixel", Static).update(
+            f"Pixel ({col}, {row}): {sampled} | {geo_x:.6g}, {geo_y:.6g} ({result['raster_info']['crs']})")
+
+    async def _load_inline_raster(self):
+        ctx = self.raster_context
+        if not ctx:
+            return
+        self.raster_generation += 1
+        generation = self.raster_generation
+        self.query_one("#raster-status", Static).update("Reading requested raster blocks from S3…")
+        self.log_event("RasterPreview", "started", scope=ctx["bucket"] + "/" + ctx["key"],
+                       band=ctx["band"], zoom=ctx["zoom"])
+        try:
+            result = await asyncio.to_thread(
+                raster_preview, self.cloud, ctx["bucket"], ctx["key"],
+                max(16, min(160, self.size.width // 2 - 7)),
+                max(16, min(100, (self.size.height - 25)*2)),
+                band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
+                colormap=ctx["colormap"], stretch=ctx["stretch"],
+                native=ctx.get("renderer", "classic") != "classic")
+        except Exception as exc:
+            if generation == self.raster_generation:
+                self.query_one("#raster-status", Static).update(
+                    str(exc) if isinstance(exc, ValueError) else "Raster preview failed; inspect activity log.")
+                self.log_event("RasterPreview", "failed", error_type=type(exc).__name__,
+                               error_code=getattr(exc, "code", ""))
+            return
+        if generation != self.raster_generation or ctx is not self.raster_context:
+            return
+        self._render_inline_raster(result)
+        self.log_event("RasterPreview", "succeeded", scope=ctx["bucket"] + "/" + ctx["key"],
+                       band=ctx["band"], zoom=ctx["zoom"], bytes_fetched=result["bytes_fetched"])
+
+    async def raster_action(self, control):
+        ctx = self.raster_context
+        if control == "raster-close":
+            self.close_raster()
+            return
+        if not ctx or not self.raster_result:
+            return
+        if control == "raster-aoi-draw":
+            ctx["drawing"] = not ctx.get("drawing", False)
+            self.query_one("#raster-aoi-draw", Button).label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
+            self._render_inline_raster(self.raster_result)
+            self.query_one("#aoi-status", Static).update("Click polygon vertices on the image; Finish AOI closes the polygon." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
+            return
+        if control in ("raster-aoi-undo", "raster-aoi-clear"):
+            points = ctx.setdefault("aoi", [])
+            if control.endswith("clear"):
+                points.clear()
+            elif points:
+                points.pop()
+            self._render_inline_raster(self.raster_result)
+            self.query_one("#aoi-wkt", Input).value = to_wkt(points, self.raster_result["raster_info"]["crs"])
+            self.query_one("#aoi-status", Static).update(f"{len(points)} vertices selected")
+            return
+        if control == "raster-aoi-wkt":
+            try:
+                ctx["aoi"] = from_wkt(self.query_one("#aoi-wkt", Input).value, self.raster_result["raster_info"]["crs"])
+                self._render_inline_raster(self.raster_result)
+                self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices imported")
+            except Exception as exc:
+                self.notify("Invalid WKT or coordinate transformation", severity="warning")
+            return
+        if control == "raster-aoi-export":
+            target = self.query_one("#aoi-output", Input).value.strip()
+            if ctx.get("drawing") or len(ctx.get("aoi", [])) < 3 or not target:
+                self.notify("Finish a polygon of at least three vertices and enter a new output filename.", severity="warning")
+                return
+            self.log_event("AOIExport", "started", band=ctx["band"])
+            try:
+                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], ctx["band"], list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
+                self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels")
+                self.log_event("AOIExport", "succeeded", **result)
+            except Exception as exc:
+                self.notify(str(exc) if isinstance(exc, (ValueError, OSError)) else "AOI export failed", severity="warning")
+                self.log_event("AOIExport", "failed", error_type=type(exc).__name__)
+            return
+        if control == "raster-renderer":
+            if ctx.get("drawing"):
+                self.notify("Finish AOI drawing before switching renderer.")
+                return
+            supported = native_backend()
+            if supported == "classic":
+                self.notify("Native graphics unavailable in this terminal. Start platform-tui --graphics before connecting.", severity="warning")
+                return
+            ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
+            await self._load_inline_raster()
+            return
+        info = self.raster_result["raster_info"]
+        if control == "raster-zoom-in":
+            ctx["zoom"] = min(64.0, ctx["zoom"]*2)
+        elif control == "raster-zoom-out":
+            ctx["zoom"] = max(1.0, ctx["zoom"]/2)
+        elif control == "raster-fit":
+            ctx["zoom"], ctx["center"] = 1.0, [0.5, 0.5]
+        elif control.startswith("raster-pan-"):
+            amount_x = .25 * info["window"][2] / info["width"]
+            amount_y = .25 * info["window"][3] / info["height"]
+            dx, dy = {"raster-pan-left": (-amount_x,0),
+                      "raster-pan-right": (amount_x,0),
+                      "raster-pan-up": (0,-amount_y),
+                      "raster-pan-down": (0,amount_y)}[control]
+            ctx["center"] = [max(0.,min(1.,ctx["center"][0]+dx)),
+                             max(0.,min(1.,ctx["center"][1]+dy))]
+        elif control == "raster-band-prev":
+            ctx["band"] = max(1, ctx["band"]-1)
+        elif control == "raster-band-next":
+            ctx["band"] = min(info["bands"], ctx["band"]+1)
+        elif control in ("raster-palette-prev", "raster-palette-next"):
+            idx = PALETTE_NAMES.index(ctx["colormap"])
+            direction = 1 if control == "raster-palette-next" else -1
+            ctx["colormap"] = PALETTE_NAMES[(idx+direction) % len(PALETTE_NAMES)]
+        elif control in ("raster-stretch-down", "raster-stretch-up"):
+            change = 1 if control == "raster-stretch-up" else -1
+            ctx["stretch"] = max(0, min(10, ctx["stretch"]+change))
+        else:
+            return
+        if "palette" in control or "stretch" in control:
+            # Recolor cached sampled pixels locally, without another S3 request.
+            rendered, legend, stats = render_raster(
+                self.raster_result["pixels"], ctx["colormap"], ctx["stretch"],
+                native=ctx.get("renderer", "classic") != "classic")
+            self.raster_result.update(raster=rendered, legend=legend)
+            stats.update({key:self.raster_result["raster_stats"][key]
+                          for key in ("mean","median","stddev")})
+            self.raster_result["raster_stats"] = stats
+            self._render_inline_raster(self.raster_result)
+        else:
+            await self._load_inline_raster()
+
+    async def preview_file(self):
+        if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
+            self.notify("Select an S3 object.", severity="warning")
+            return
+        bucket, key = self.bucket, self.selected["key"]
+        self.close_raster()
+        self.preview_target = (bucket, key)
+        if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
+            self.raster_context = dict(
+                bucket=bucket, key=key, band=1, zoom=1.0,
+                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend())
+            self.query_one("#raster-inspector", Vertical).display = True
+            self.query_one("#metadata", Static).display = False
+            self.query_one("#details-title", Static).update("Raster inspector")
+            self.query_one("#table", DataTable).styles.width = "1fr"
+            self.query_one("#details", VerticalScroll).styles.width = "1fr"
+            self.raster_result = None
+            await self._load_inline_raster()
+            return
+        self.query_one("#file-inspector", Vertical).display = True
+        self.query_one("#metadata", Static).display = False
+        self.query_one("#details-title", Static).update("File preview")
+        self.query_one("#table", DataTable).styles.width = "1fr"
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+        note = self.query_one("#file-preview-note", Static)
+        content = self.query_one("#file-preview-content", Static)
+        note.update(key + "\nLoading preview…")
+        content.update("")
+        generation = self.raster_generation
+        self.log_event("Preview", "started", scope=bucket + "/" + key)
+        try:
+            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"),
+                max(16, int(self.size.width*.90)-4), max(16, int(self.size.height*.75)*2-8))
+        except Exception as exc:
+            self.log_event("Preview", "failed", error_type=type(exc).__name__,
+                           error_code=getattr(exc, "code", ""))
+            if generation == self.raster_generation:
+                note.update(key + "\n" + (str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log"))
+                content.update(self.query_one("#metadata", Static).render())
+            return
+        if generation != self.raster_generation:
+            return
+        self.log_event("Preview", "succeeded", scope=bucket + "/" + key)
+        note.update(key + "\n" + result["note"])
+        content.update(Syntax(result["text"], result["lexer"], theme="monokai", word_wrap=True))
+
+
+    async def inspect_object(self):
+        if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
+            self.notify("Select an S3 object.", severity="warning")
+            return
+        bucket, key = self.bucket, self.selected["key"]
+        await self.resource_operation("HeadObject", bucket + "/" + key, lambda: self.cloud.object_details(bucket, key))
+
+    async def show_versions(self):
+        if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
+            self.notify("Select an S3 object.", severity="warning")
+            return
+        bucket, key = self.bucket, self.selected["key"]
+        await self.resource_operation("ListObjectVersions", bucket + "/" + key, lambda: {"object": key, "versions": self.cloud.versions(bucket, key), "limit": 100})
+
+    async def action_back(self):
+        if self.mode == "objects":
+            if not self.prefix:
+                await self.show_buckets()
+            else:
+                self.prefix = self.prefix.rstrip("/").rpartition("/")[0]
+                self.prefix = self.prefix + "/" if self.prefix else ""
+                await self.show_objects()
+        else:
+            await self.show_buckets()
+
+    async def action_retry_bucket(self):
+        await self.retry_bucket()
+
+    async def retry_bucket(self):
+        if self.mode != "objects" or not self.bucket:
+            if not self.use_target():
+                return
+        self.inventories.pop(self.bucket, None)
+        self.log_event("retry-bucket", "requested", scope=self.bucket + "/" + self.prefix)
+        await self.show_objects()
+
+    async def action_refresh(self):
+        if self.mode == "objects":
+            await self.show_objects()
+        elif self.mode == "instances":
+            await self.show_instances()
+        elif self.mode == "identity":
+            await self.show_identity()
+        else:
+            await self.show_buckets()
+
+    async def action_buckets(self):
+        await self.show_buckets()
+
+    async def action_identity(self):
+        await self.show_identity()
+
+    async def action_instances(self):
+        await self.show_instances()
+
+    def _export(self):
+        return json.dumps(printable({
+            "workspace": "AWS/S3", "profile": self.cloud.profile or "default",
+            "region": self.cloud.region or self.cloud.session.region_name,
+            "endpoint": self.cloud.endpoint, "authentication_method": getattr(self.cloud, "auth_method", "unknown"), "view": self.mode,
+            "bucket": self.bucket, "prefix": self.prefix,
+            "rows": self.visible_rows, "details": self.details_data, "observed_capabilities": self.capabilities, "activity_log": self.activity
+        }), indent=2, ensure_ascii=False, default=str)
+
+    def _copy(self, text):
+        safe = redact(text)
+        path = save_report(safe)
+        provider = native_copy(safe)
+        if provider:
+            self.notify("Copied via " + provider + " | Backup: " + path)
+        else:
+            self.copy_to_clipboard(safe)
+            self.notify("Clipboard unverified. Report: " + path, severity="warning", timeout=15)
+
+    def action_copy_view(self):
+        self._copy(self._export())
+
+    def action_copy_uri(self):
+        if self.mode != "objects" or not self.selected:
+            self.notify("Select an S3 folder or object.", severity="warning")
+            return
+        self._copy("s3://" + self.bucket + "/" + self.selected["key"])
+
+    def action_save_report(self):
+        fd, path = tempfile.mkstemp(prefix="platform-support-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(redact(self._export()))
+        self.notify("Report saved: " + path)
+
+    def action_groups(self):
+        objects = self.mode == "objects"
+        selected = objects and bool(self.selected and self.selected.get("kind") == "object")
+        log = self.query_one("#activity-log")
+        return [
+            ("Browse", [
+                ("buckets", "Discover buckets", True),
+                ("retry-bucket", "Retry known bucket", True),
+                ("inspect", "Inspect object metadata", selected),
+                ("preview-file", "Preview file", selected),
+                ("inspect-prefix", "Inspect folder", True),
+                ("versions", "Object versions", selected),
+                ("more", "Next page", bool(objects and self.next_token)),
+                ("index-bucket", "Index bucket", True),
+                ("live-refresh", "Live refresh (invalidate cache)", True),
+                ("copy-uri", "Copy S3 URI", selected),
+            ]),
+            ("Transfer", [
+                ("upload", "Upload file", True),
+                ("download", "Download file", True),
+                ("copy-object", "Copy object", True),
+            ]),
+            ("View", [
+                ("toggle-logs", "Restore explorer" if log.has_class("expanded") else "Expand logs", True),
+                ("hide-logs", "Show logs" if log.has_class("hidden-pane") else "Hide logs", True),
+                ("reset-layout", "Reset panel layout", True),
+                ("copy-view", "Copy view JSON", True),
+                ("copy-logs", "Copy activity logs", True),
+                ("save-report", "Save diagnostic report", True),
+            ]),
+            ("Session", [
+                ("identity", "AWS identity", not bool(self.cloud.endpoint)),
+                ("instances", "EC2 instances", not bool(self.cloud.endpoint)),
+                ("reconnect", "Reconnect", True),
+                ("menu", "Switch workspace", True),
+            ]),
+        ]
+
+    def open_actions(self, category=None):
+        groups = self.action_groups()
+        if category:
+            groups = [group for group in groups if group[0].lower() == category]
+        self.push_screen(ExplorerActions(category.title() + " actions" if category else "All explorer actions", groups), self._action_chosen)
+
+    def action_explorer_actions(self):
+        self.open_actions()
+
+    async def _action_chosen(self, control):
+        if control:
+            await self.dispatch_control(control)
+
+    async def on_button_pressed(self, event):
+        control = event.button.id
+        if control and control.startswith("actions-"):
+            self.open_actions(control[8:])
+            return
+        await self.dispatch_control(control)
+
+    async def dispatch_control(self, control):
+        self.log_event("button", "clicked", button=control)
+        if control == "preview-close":
+            self.close_raster()
+            return
+        if control and control.startswith("raster-"):
+            await self.raster_action(control)
+            return
+        if control == "open-bucket":
+            if self.use_target():
+                await self.show_objects()
+        elif control == "retry-bucket":
+            await self.retry_bucket()
+        elif control == "reconnect":
+            self.exit("reconnect")
+        elif control == "menu":
+            self.exit()
+        elif control == "buckets":
+            await self.show_buckets()
+        elif control == "identity":
+            await self.show_identity()
+        elif control == "instances":
+            await self.show_instances()
+        elif control == "refresh":
+            await self.action_refresh()
+        elif control == "back":
+            await self.action_back()
+        elif control == "index-bucket":
+            await self.index_bucket()
+        elif control == "live-refresh":
+            self.inventories.pop(self.bucket, None)
+            await self.retry_bucket()
+        elif control == "preview-file":
+            await self.preview_file()
+        elif control == "inspect-prefix":
+            await self.inspect_folder()
+        elif control in ("upload", "download", "copy-object"):
+            self.transfer({"upload": "Upload", "download": "Download", "copy-object": "Copy"}[control])
+        elif control == "inspect":
+            await self.inspect_object()
+        elif control == "versions":
+            await self.show_versions()
+        elif control == "more":
+            if self.mode == "objects" and self.next_token:
+                await self.show_objects(append=True)
+            else:
+                self.notify("No additional S3 page.", severity="information")
+        elif control == "copy-uri":
+            self.action_copy_uri()
+        elif control == "toggle-logs":
+            log = self.query_one("#activity-log")
+            log.remove_class("hidden-pane")
+            self.query_one("#activity-title").remove_class("hidden-pane")
+            expanded = not log.has_class("expanded")
+            log.styles.height = "1fr" if expanded else 8
+            log.set_class(expanded, "expanded")
+            self.query_one("#split-y").set_class(expanded, "hidden-pane")
+            self.query_one("#explorer-body").set_class(expanded, "hidden-pane")
+        elif control == "hide-logs":
+            log = self.query_one("#activity-log")
+            hidden = not log.has_class("hidden-pane")
+            log.remove_class("expanded")
+            log.styles.height = 8
+            log.set_class(hidden, "hidden-pane")
+            self.query_one("#split-y").set_class(hidden, "hidden-pane")
+            self.query_one("#activity-title").set_class(hidden, "hidden-pane")
+            self.query_one("#explorer-body").remove_class("hidden-pane")
+        elif control == "reset-layout":
+            self.query_one("#table").styles.width = "2fr"
+            log = self.query_one("#activity-log")
+            log.styles.height = 8
+            log.remove_class("expanded", "hidden-pane")
+            for name in ("explorer-body", "split-y", "activity-title"):
+                self.query_one("#" + name).remove_class("hidden-pane")
+        elif control == "copy-logs":
+            self._copy(json.dumps(self.activity, indent=2, ensure_ascii=False))
+        elif control == "copy-view":
+            self.action_copy_view()
+        elif control == "save-report":
+            self.action_save_report()
