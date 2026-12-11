@@ -1,4 +1,4 @@
-"""Local single-band polygon crop using bounded S3 range reads."""
+"""Local polygon crop using bounded S3 range reads."""
 import os
 import tempfile
 from pathlib import Path
@@ -73,9 +73,14 @@ def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, r
             with rasterio.open("aoi.tif", opener=opener, driver="GTiff", sharing=False) as src:
                 if not src.crs:
                     raise ValueError("Source CRS required")
-                bh,bw = src.block_shapes[band-1]
-                if bh*bw*np.dtype(src.dtypes[band-1]).itemsize > 128*1024*1024:
-                    raise ValueError("Source block exceeds decode budget")
+                bands = list(range(1, src.count+1)) if band is None else [band]
+                if len({src.dtypes[i-1] for i in bands}) != 1:
+                    raise ValueError("Mixed band data types cannot be preserved in one GeoTIFF")
+                for i in bands:
+                    bh,bw = src.block_shapes[i-1]
+                    if bh*bw*np.dtype(src.dtypes[i-1]).itemsize > 128*1024*1024:
+                        raise ValueError("Source block exceeds decode budget")
+                band = bands[0]
                 if output_crs and rasterio.crs.CRS.from_user_input(output_crs) != src.crs:
                     geometry = transform_geom(src.crs, output_crs, geometry)
                     vrt = WarpedVRT(src, crs=output_crs, resampling=Resampling[resampling], warp_mem_limit=128, add_alpha=True)
@@ -86,22 +91,25 @@ def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, r
                     src_view = src
                 crop = geometry_window(src_view,[geometry])
                 width,height = int(crop.width),int(crop.height)
-                profile = dict(driver="GTiff",width=width,height=height,count=1,
+                profile = dict(driver="GTiff",width=width,height=height,count=len(bands),
                     dtype=src.dtypes[band-1],crs=src_view.crs,transform=src_view.window_transform(crop),
                     nodata=src.nodatavals[band-1],compress="deflate",tiled=True,
                     blockxsize=256,blockysize=256,BIGTIFF="IF_SAFER")
                 with rasterio.open(temp,"w",**profile) as dst:
                     for _,win in dst.block_windows(1):
                         source = Window(crop.col_off+win.col_off,crop.row_off+win.row_off,win.width,win.height)
-                        data = src_view.read(band,window=source,masked=True)
-                        inside = geometry_mask([geometry],out_shape=data.shape,transform=src_view.window_transform(source),invert=True)
-                        valid = inside & ~np.ma.getmaskarray(data) & np.isfinite(data.data)
-                        dst.write(np.where(valid,data.data,profile["nodata"] if profile["nodata"] is not None else 0),1,window=win)
-                        dst.write_mask(valid.astype("uint8")*255,window=win)
+                        inside = geometry_mask([geometry],out_shape=(int(win.height),int(win.width)),transform=src_view.window_transform(source),invert=True)
+                        any_valid = np.zeros(inside.shape, dtype=bool)
+                        for out_band, source_band in enumerate(bands, 1):
+                            data = src_view.read(source_band,window=source,masked=True)
+                            valid = inside & ~np.ma.getmaskarray(data) & np.isfinite(data.data)
+                            dst.write(np.where(valid,data.data,profile["nodata"] if profile["nodata"] is not None else 0),out_band,window=win)
+                            any_valid |= valid
+                        dst.write_mask(any_valid.astype("uint8")*255,window=win)
                 if vrt is not None:
                     vrt.close()
         os.link(temp,target)
-        return {"width":width,"height":height,"bytes_fetched":sum(x.received for x in readers)}
+        return {"width":width,"height":height,"bands":len(bands),"bytes_fetched":sum(x.received for x in readers)}
     finally:
         for reader in readers:
             reader.close()

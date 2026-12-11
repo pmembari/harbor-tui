@@ -21,7 +21,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual import events
-from textual.widgets import Button, DataTable, Footer, Header, Input, Static, RichLog
+from textual.widgets import Collapsible, Button, DataTable, Footer, Header, Input, Static, RichLog
 
 from ..harbor.support import native_copy, redact, save_report, clipboard_status, plain
 
@@ -495,41 +495,44 @@ class AwsBrowser(App):
                         yield Button("Fit", id="raster-fit")
                         yield Button("Close", id="raster-close")
                     with Horizontal(classes="raster-row"):
-                        yield Button("←", id="raster-pan-left")
-                        yield Button("↑", id="raster-pan-up")
-                        yield Button("↓", id="raster-pan-down")
-                        yield Button("→", id="raster-pan-right")
-                    with Horizontal(classes="raster-row"):
-                        yield Button("Band −", id="raster-band-prev")
-                        yield Button("Band +", id="raster-band-next")
-                        yield Button("Palette ◀", id="raster-palette-prev")
-                        yield Button("Palette ▶", id="raster-palette-next")
-                    with Horizontal(classes="raster-row"):
-                        yield Button("Contrast −", id="raster-stretch-down")
-                        yield Button("Contrast +", id="raster-stretch-up")
-                    with Horizontal(classes="raster-row"):
-                        yield Button("Renderer: Classic", id="raster-renderer")
-                    with Horizontal(classes="raster-row"):
                         yield Button("Draw AOI", id="raster-aoi-draw")
                         yield Button("Undo vertex", id="raster-aoi-undo")
                         yield Button("Clear AOI", id="raster-aoi-clear")
                         yield Button("Export AOI", id="raster-aoi-export")
-                    yield Input(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                    yield Button("Apply WKT", id="raster-aoi-wkt")
-                    yield Input(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
-                    yield Input(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                    yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
                     yield Static("", id="aoi-status", markup=False)
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                     yield RasterCanvas("", id="raster-image", markup=False)
                     if TGPImage is not None:
                         yield ClickableKitty(id="native-kitty")
                         yield ClickableSixel(id="native-sixel")
-                    yield Static("", id="raster-legend", markup=False)
-                    yield Static("", id="raster-pixel", markup=False)
-                    yield Static("", id="raster-histogram", markup=False)
-                    yield Static("", id="raster-stats", markup=False)
-                    yield Static("", id="raster-info", markup=False)
+                    with Collapsible(title="Display settings", collapsed=True):
+                        with Horizontal(classes="raster-row"):
+                            yield Button("←", id="raster-pan-left")
+                            yield Button("↑", id="raster-pan-up")
+                            yield Button("↓", id="raster-pan-down")
+                            yield Button("→", id="raster-pan-right")
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Band −", id="raster-band-prev")
+                            yield Button("Band +", id="raster-band-next")
+                            yield Button("Palette ◀", id="raster-palette-prev")
+                            yield Button("Palette ▶", id="raster-palette-next")
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Contrast −", id="raster-stretch-down")
+                            yield Button("Contrast +", id="raster-stretch-up")
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Renderer: Classic", id="raster-renderer")
+                    with Collapsible(title="AOI export settings / WKT", collapsed=True):
+                        yield Input(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                        yield Button("Apply WKT", id="raster-aoi-wkt")
+                        yield Input(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
+                        yield Input(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                        yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
+                    with Collapsible(title="Raster information", collapsed=True):
+                        yield Static("", id="raster-legend", markup=False)
+                        yield Static("", id="raster-pixel", markup=False)
+                        yield Static("", id="raster-histogram", markup=False)
+                        yield Static("", id="raster-stats", markup=False)
+                        yield Static("", id="raster-info", markup=False)
         yield PaneDivider("y", id="split-y")
         yield Static("Activity log (session)", id="activity-title", classes="panel-title")
         yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
@@ -1115,10 +1118,10 @@ class AwsBrowser(App):
             if not target:
                 target = str(Path.home() / (Path(ctx["key"]).stem + "_aoi.tif"))
                 self.query_one("#aoi-output", Input).value = target
-            self.log_event("AOIExport", "started", band=ctx["band"])
+            self.log_event("AOIExport", "started", bands="all", destination=target)
             try:
-                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], ctx["band"], list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
-                self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels")
+                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
+                self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels | {result['bands']} bands | {target}")
                 self.log_event("AOIExport", "succeeded", **result)
             except Exception as exc:
                 self.notify(str(exc) if isinstance(exc, (ValueError, OSError)) else "AOI export failed", severity="warning")
