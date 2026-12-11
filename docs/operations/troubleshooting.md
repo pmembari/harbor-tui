@@ -13,3 +13,7 @@ Connection states, artifact kinds and operation results use color and text label
 ### Expired OIDC browser session
 
 If private projects disappear (HTTP 200 with an empty list), or HTTP 401 occurs, refresh the Harbor browser session by signing in again if needed. Then press `a` to reconnect; leave the secret blank to reload Docker credentials. A network timeout is not proof of OIDC expiry: check connectivity first. The TUI reports recoverable operation errors without intentionally exiting, and failed reconnects retain the previous session. Never blindly repeat a failed write.
+
+### Permission-aware operations
+
+The management console checks server-reported scoped permissions before approving a write or running a pull. CLI writes also check permissions before execution; CLI dry runs remain offline. Unknown permissions block approval. Copy is conservatively blocked until source permissions can be verified. Harbor remains authoritative: immutability, quotas, external client identity and other policies may still reject an operation. Permission checks do not modify roles or grant access.
