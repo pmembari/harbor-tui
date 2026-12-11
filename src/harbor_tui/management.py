@@ -10,6 +10,7 @@ from textual.screen import ModalScreen
 from textual.containers import VerticalScroll, Horizontal
 from textual.widgets import Static, Input, Button, Select, Checkbox
 from . import cli
+from .diagnostics import report_error, empty_projects
 from .__about__ import __version__
 
 # field name, label, optional CLI flag
@@ -152,14 +153,18 @@ class Management(ModalScreen):
             result.update(Text("↻ Working / retrying reads if needed", style="yellow"))
             data = await asyncio.to_thread(cli.run, args, self.registry, self.credentials)
             result.update(Group(Text("◇ Offline preview" if write and action == "preview" else "✓ Operation completed", style="yellow" if write and action == "preview" else "green"), Syntax(json.dumps(data, indent=2), "json", theme="monokai", word_wrap=True), Text("CLI: " + shlex.join(["harbor-tui", *argv]))))
+            if operation == "project list" and data == []:
+                result.update(Text(empty_projects(), style="yellow"))
             if write and action == "preview":
                 self.plan = argv
             if write and action == "approve":
                 self.changed = True
-        except httpx.HTTPStatusError as exc:
-            result.update(Text("✗ Harbor API HTTP " + str(exc.response.status_code) + (" — close and reconnect (a)" if exc.response.status_code == 401 else ""), style="red"))
-        except (ValueError, RuntimeError, OSError, httpx.RequestError) as exc:
-            result.update(Text("✗ Operation failed: " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__), style="red"))
+        except SystemExit:
+            self.plan = None
+            result.update(Text("Invalid command arguments. Review the fields.", style="red"))
+        except Exception as exc:
+            self.plan = None
+            result.update(Text(report_error(exc) + (" Check the target before repeating a write." if write and action == "approve" else ""), style="red"))
         finally:
             self.busy = False
             for widget in self.query("Input, Select, Checkbox, Button"):
