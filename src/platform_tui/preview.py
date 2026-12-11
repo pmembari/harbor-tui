@@ -170,16 +170,12 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
                 rendered, legend, stats = render_raster(arr, colormap, stretch, native=native)
                 valid = np.asarray(arr.compressed(), dtype="float64")
                 valid = valid[np.isfinite(valid)]
+                histogram = sampled_histogram(valid)
                 if valid.size:
-                    hist, _ = np.histogram(valid, bins=32)
-                    heights = "▁▂▃▄▅▆▇█"
-                    peak = max(1, int(hist.max()))
-                    histogram = "".join(heights[min(7, int((n / peak)*7))] for n in hist)
                     stats.update({"mean": float(valid.mean()),
                                   "median": float(np.median(valid)),
                                   "stddev": float(valid.std())})
                 else:
-                    histogram = "No valid pixels"
                     stats.update({"mean": None, "median": None, "stddev": None})
                 bounds = tuple(float(v) for v in src.window_bounds(window))
                 file_bounds = tuple(float(v) for v in src.bounds)
@@ -207,3 +203,35 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
     finally:
         for reader in readers:
             reader.close()
+
+
+def sampled_histogram(values, bins=32):
+    """Equal-width bins of finite, unmasked sampled values, not stretched colors."""
+    import numpy as np
+    values = np.ma.masked_invalid(np.ma.asarray(values, dtype="float64")).compressed()
+    if not values.size:
+        return {"counts": [], "edges": []}
+    counts, edges = np.histogram(values, bins=bins)
+    return {"counts": counts.tolist(), "edges": edges.tolist()}
+
+
+def histogram_text(histogram, stats, rows=6):
+    """Show both count scales without discarding low-frequency bins."""
+    import math
+    counts, edges = histogram["counts"], histogram["edges"]
+    if not counts:
+        return "No valid pixels"
+    peak = max(counts)
+    lines = []
+    for label, transform in (("Linear", float), ("Log (1 + count)", math.log1p)):
+        top = transform(peak)
+        heights = [math.ceil(rows * transform(n) / top) if n and top else 0 for n in counts]
+        lines.append(f"{label} | peak {peak:,}")
+        for level in range(rows, 0, -1):
+            lines.append("│" + "".join("█" if h >= level else " " for h in heights))
+        lines.append("└" + "─" * len(counts))
+    lines.append(f"Range {edges[0]:.5g} to {edges[-1]:.5g} | n={sum(counts):,}")
+    lo, hi = stats.get("display_min"), stats.get("display_max")
+    if lo is not None and hi is not None:
+        lines.append(f"Stretch limits: {lo:.5g} to {hi:.5g}")
+    return "\n".join(lines)

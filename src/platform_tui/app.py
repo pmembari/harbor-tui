@@ -28,6 +28,7 @@ from harbor_tui.support import native_copy, redact, save_report, clipboard_statu
 from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
 from .preview import preview, raster_preview
+from .preview import histogram_text
 from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
 
 try:
@@ -936,7 +937,7 @@ class AwsBrowser(App):
             f"| {ctx['zoom']:g}× | {ctx['colormap']} | {ctx['stretch']}% stretch"
             f" | {result['bytes_fetched']:,} bytes retrieved")
         self.query_one("#raster-histogram", Static).update(
-            "HISTOGRAM (sampled values, 32 bins)\n" + result["histogram"])
+            "HISTOGRAM (sampled values, 32 bins)\n" + histogram_text(result["histogram"], stats))
         def fmt(value):
             return "n/a" if value is None else f"{value:.5g}"
         self.query_one("#raster-stats", Static).update(
