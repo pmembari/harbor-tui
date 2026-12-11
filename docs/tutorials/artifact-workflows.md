@@ -38,13 +38,13 @@ helm registry login registry.example.org
 harbor-tui --registry registry.example.org
 ```
 
-Select the chart and confirm a download directory. The resolver constructs a digest-based OCI Helm pull. Compatibility with installed Helm versions is not yet verified. If it fails, a manual version-based alternative is:
+Select a chart with exactly one version tag and confirm a download directory. The resolver uses Helm's supported version-based OCI pull. If multiple tags refer to the same chart artifact, the TUI refuses to guess; use an explicit version in CLI mode:\n\n```bash\nharbor-tui --registry registry.example.org artifact pull platform charts/worker 0.8.0\n```\n\nThe equivalent Helm command is:
 
 ```bash
 helm pull oci://registry.example.org/platform/charts/worker --version 0.8.0 --destination ./charts
 ```
 
-This fallback resolves a tag and is not equivalent to a verified digest-pinned download. Pulling a chart does not install it in Kubernetes.
+Helm resolves the version tag; this is not equivalent to a verified digest-pinned download. Pulling a chart does not install it in Kubernetes.
 
 ## Compare versions
 
