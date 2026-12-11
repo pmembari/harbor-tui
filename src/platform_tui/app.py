@@ -22,6 +22,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Static
 from harbor_tui.support import native_copy, redact, save_report, clipboard_status, plain
 
 from .aws import Cloud, check_endpoint, printable, profiles
+from . import history
 
 
 THEME = """
@@ -150,13 +151,22 @@ class AwsLogin(SafeDiagnostics, App):
 
     def __init__(self, profile="", region="", endpoint=""):
         super().__init__()
-        self.profile, self.region, self.endpoint = profile, region, endpoint
+        self.history = history.load()
+        last = self.history[0] if self.history else {}
+        self.profile = profile or last.get('profile', '')
+        self.region = region or last.get('region', '')
+        self.endpoint = endpoint or last.get('endpoint', '')
+        self.initial_bucket = last.get('bucket', '') if self.endpoint == last.get('endpoint', '') else ''
+        self.history_index = 0
         self.cloud = None
 
     def compose(self):
         yield Header()
         with VerticalScroll(id="home-panel"):
             yield Static("AWS authentication", id="heading")
+            with Horizontal(classes="row"):
+                yield Button("Previous connection", id="history-next")
+                yield Button("Clear history", id="history-clear")
             yield Static("AWS profile (blank uses default credential chain)")
             yield Input(value=self.profile, id="profile")
             yield Static("Region")
@@ -164,7 +174,7 @@ class AwsLogin(SafeDiagnostics, App):
             yield Static("S3 endpoint (optional)")
             yield Input(value=self.endpoint, id="endpoint")
             yield Static("Bucket (optional; for bucket-scoped credentials)")
-            yield Input(id="bucket", placeholder="results-coplac")
+            yield Input(value=self.initial_bucket, id="bucket", placeholder="results-coplac")
             yield Static("Access key ID (optional)")
             yield Input(id="access-key", password=True)
             yield Static("Secret access key (optional)")
@@ -191,6 +201,24 @@ class AwsLogin(SafeDiagnostics, App):
 
     async def on_button_pressed(self, event):
         choice = event.button.id
+        if choice == "history-next":
+            if not self.history:
+                self.notify("No saved connections")
+                return
+            self.history_index = (self.history_index + 1) % len(self.history)
+            for key, value in self.history[self.history_index].items():
+                self.query_one("#" + key, Input).value = value
+            for key in ("access-key", "secret-key", "session-token"):
+                self.query_one("#" + key, Input).value = ""
+            return
+        if choice == "history-clear":
+            try:
+                history.clear()
+                self.history = []
+                self.notify("Connection history cleared")
+            except OSError:
+                self.notify("Could not clear history", severity="warning")
+            return
         if choice == "diagnostic-copy":
             self.action_copy_view()
             return
@@ -247,6 +275,10 @@ class AwsLogin(SafeDiagnostics, App):
                 await asyncio.to_thread(cloud.buckets)
             else:
                 await asyncio.to_thread(cloud.identity)
+            try:
+                history.remember({"profile": profile, "region": region, "endpoint": endpoint, "bucket": bucket})
+            except OSError:
+                self.notify("Connected; could not save connection history", severity="warning")
             self.cloud = cloud
             for field in ("access-key", "secret-key", "session-token"):
                 self.query_one("#" + field, Input).value = ""
