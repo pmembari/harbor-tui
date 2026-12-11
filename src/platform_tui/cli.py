@@ -5,6 +5,8 @@ import argparse
 import json
 import os
 import sys
+import shutil
+import subprocess
 
 from harbor_tui.__about__ import __version__
 
@@ -13,6 +15,7 @@ from .aws import Cloud, CloudError, check_endpoint, printable
 
 def build_parser():
     p = argparse.ArgumentParser(description="Platform TUI - Harbor and AWS/S3 terminal workspaces")
+    p.add_argument("--graphics", action="store_true", help="Prepare a graphics-capable terminal before opening the TUI")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--registry", default=os.environ.get("HARBOR_REGISTRY", ""),
                    help="Harbor HTTPS host (required only for Harbor)")
@@ -72,6 +75,32 @@ def aws_command(cloud, arguments):
     raise ValueError("Unsupported AWS command. Use: identity | s3 buckets | s3 ls BUCKET [PREFIX] | s3 inspect BUCKET KEY | s3 versions BUCKET KEY | s3 inspect-prefix BUCKET [PREFIX] | s3 upload BUCKET KEY FILE --yes | s3 download BUCKET KEY FILE | s3 copy SRC_BUCKET SRC_KEY DST_BUCKET DST_KEY --yes | ec2 instances")
 
 
+def prepare_graphics(argv, required=False):
+    """Choose the terminal before login; never spawn windows from previews."""
+    if os.environ.get("PLATFORM_TUI_TERMINAL_READY") or not sys.stdin.isatty() or not sys.stdout.isatty():
+        return None
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return None
+    from .app import native_backend, TGPImage
+    if native_backend() != "classic":
+        return None
+    if TGPImage is None:
+        if required:
+            print('Graphics dependencies missing: pip install -e ".[graphics]"', file=sys.stderr)
+        return None
+    kitty = shutil.which("kitty")
+    if not kitty and required:
+        apt, sudo = shutil.which("apt"), shutil.which("sudo")
+        if apt and sudo:
+            print("Graphics mode requires Kitty. Authorize installation when prompted.")
+            if subprocess.run([sudo, apt, "install", "kitty"], check=False).returncode == 0:
+                kitty = shutil.which("kitty")
+    if not kitty:
+        return None
+    env = dict(os.environ, PLATFORM_TUI_TERMINAL_READY="1")
+    return subprocess.run([kitty, sys.executable, "-m", "platform_tui.cli", *argv], env=env, check=False).returncode
+
+
 def main(argv=None):
     parser = build_parser()
     args, remainder = parser.parse_known_args(argv)
@@ -79,6 +108,10 @@ def main(argv=None):
         parser.error("Choose 'aws' or 'harbor' before command arguments")
     try:
         check_endpoint(args.endpoint_url)
+        if not remainder and args.workspace in (None, "aws"):
+            status = prepare_graphics(list(sys.argv[1:] if argv is None else argv), args.graphics)
+            if status is not None:
+                return status
         if args.workspace == "aws":
             if not remainder:
                 open_aws(args.profile, args.region, args.endpoint_url)

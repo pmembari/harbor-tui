@@ -1001,50 +1001,6 @@ class AwsBrowser(App):
         self.log_event("RasterPreview", "succeeded", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"], bytes_fetched=result["bytes_fetched"])
 
-    async def launch_graphics_terminal(self):
-        """Install Kitty with explicit OS authorization, then open the same workspace."""
-        import sys
-        if TGPImage is None:
-            self.notify("Graphics Python dependencies missing: install .[graphics]", severity="warning")
-            return
-        kitty = shutil.which("kitty")
-        if not kitty:
-            apt, sudo = shutil.which("apt"), shutil.which("sudo")
-            if not apt or not sudo:
-                self.notify("Automatic Kitty installation requires apt and sudo.", severity="warning")
-                return
-            try:
-                with self.suspend():
-                    print("Graphics mode requires Kitty. The package manager will ask for authorization.")
-                    result = subprocess.run([sudo, apt, "install", "kitty"], check=False)
-                if result.returncode:
-                    self.notify("Kitty installation cancelled or failed; Classic remains available.", severity="warning")
-                    return
-            except OSError:
-                self.notify("Could not run the package manager.", severity="warning")
-                return
-            kitty = shutil.which("kitty")
-        if not kitty:
-            self.notify("Kitty executable not found after installation.", severity="warning")
-            return
-        if os.environ.get("KITTY_WINDOW_ID"):
-            self.notify("Kitty is already running but graphics detection failed.", severity="warning")
-            return
-        args = [kitty, sys.executable, "-c", "from platform_tui.cli import main; main()"]
-        if self.cloud.profile:
-            args.extend(["--profile", self.cloud.profile])
-        if self.cloud.region:
-            args.extend(["--region", self.cloud.region])
-        if self.cloud.endpoint:
-            args.extend(["--endpoint-url", self.cloud.endpoint])
-        args.append("aws")
-        try:
-            subprocess.Popen(args, start_new_session=True)
-            self.notify("Kitty launched. Connect and open the raster there; credentials are not transferred.")
-            self.log_event("GraphicsTerminal", "launched", terminal="kitty")
-        except OSError:
-            self.notify("Could not launch Kitty; Classic remains available.", severity="warning")
-
     async def raster_action(self, control):
         ctx = self.raster_context
         if control == "raster-close":
@@ -1055,7 +1011,7 @@ class AwsBrowser(App):
         if control == "raster-renderer":
             supported = native_backend()
             if supported == "classic":
-                await self.launch_graphics_terminal()
+                self.notify("Native graphics unavailable in this terminal. Start platform-tui --graphics before connecting.", severity="warning")
                 return
             ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
             await self._load_inline_raster()
