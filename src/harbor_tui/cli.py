@@ -14,9 +14,10 @@ import httpx
 from .__about__ import __version__
 from .auth import docker_credentials
 from .client import artifact_kind
+from .retry import request as retry_request
 from .pull import probe_clients, resolve_pull
 
-logger = logging.getLogger('harbor_tui.cli')
+logger = logging.getLogger('harbor_tui')
 
 
 def configure_logging(enabled):
@@ -67,7 +68,7 @@ class HarborAPI:
         self.client.close()
 
     def request(self, method, path, **kwargs):
-        response = self.client.request(method, path, **kwargs)
+        response = retry_request(self.client, method, path, **kwargs)
         response.raise_for_status()
         if response.status_code == 204 or not response.content:
             return {"ok": True, "status": response.status_code}
@@ -134,6 +135,18 @@ def parse(argv=None):
     commands = parser.add_subparsers(dest="group")
     commands.add_parser("tui", help="Launch the interactive browser")
     commands.add_parser("doctor", help="Check registry and local pull clients")
+    for command in ("query", "tree"):
+        q = commands.add_parser(command)
+        if command == "query":
+            q.add_argument("scope", choices=["projects","repositories","artifacts","tags"])
+        else:
+            q.set_defaults(scope="artifacts")
+        q.add_argument("--project", default="*")
+        q.add_argument("--path", default="*")
+        q.add_argument("--type", dest="kind", choices=["Any","Image","CWL","Helm","OCI"], default="Any")
+        q.add_argument("--severity", choices=["Any","Critical","High","Medium","Low","None","Unknown"], default="Any")
+        q.add_argument("--limit", type=int, default=100)
+        q.add_argument("--budget", type=int, default=100)
     project = commands.add_parser("project")
     p = project.add_subparsers(dest="action", required=True)
     p.add_parser("list")
@@ -253,6 +266,14 @@ def run(args, registry, credentials=None):
             return {"dry_run": True, "plan": plan}
         if not args.yes:
             raise ValueError("This writes to the registry; inspect --dry-run, then supply --yes")
+        from .permissions import check
+        auth = credentials if credentials is not None else resolve_auth(registry, args.username)
+        permission_api = HarborAPI(registry, *auth)
+        try:
+            check(permission_api, group + " " + action, args.name if group == "project" and action == "delete" else project)
+        finally:
+            permission_api.close()
+        credentials = auth
         if group == "artifact" and action == "push":
             executable = require_client("oras")
             return execute_client([executable, "push", destination, str(filename) + ":" + args.media_type, "--artifact-type", args.artifact_type])
@@ -266,6 +287,10 @@ def run(args, registry, credentials=None):
     user, secret = credentials if credentials is not None else resolve_auth(registry, args.username)
     api = HarborAPI(registry, user, secret)
     try:
+        if group in ("query", "tree"):
+            from .query import query, path_tree
+            result = query(api, args.scope, args.project, args.path, args.kind, args.severity, args.limit, args.budget)
+            return path_tree(result) if group == "tree" else result
         if method:
             if group == "artifact" and action == "copy":
                 return api.request(method, path, params={"from": args.source})
@@ -297,6 +322,11 @@ def run(args, registry, credentials=None):
         api.close()
 
 
+def error(message):
+    colored = sys.stderr.isatty() and "NO_COLOR" not in os.environ
+    print(("\\033[31m✗ ERROR\\033[0m " if colored else "ERROR: ") + message, file=sys.stderr)
+
+
 def main(argv=None):
     parser, args = parse(argv)
     registry = args.registry if "://" in args.registry else "https://" + args.registry
@@ -320,14 +350,14 @@ def main(argv=None):
         return 0
     except httpx.HTTPStatusError as exc:
         logger.warning("Harbor API HTTP %d", exc.response.status_code)
-        print(f"Harbor API returned HTTP {exc.response.status_code}", file=sys.stderr)
+        error(f"Harbor API returned HTTP {exc.response.status_code}")
     except (httpx.RequestError, ValueError, RuntimeError, OSError) as exc:
         logger.warning("Command failure class=%s", type(exc).__name__)
         # Never echo HTTPX exceptions containing userinfo or auth headers.
         if isinstance(exc, httpx.RequestError):
-            print("Harbor API connection failed", file=sys.stderr)
+            error("Harbor API connection failed")
         else:
-            print(str(exc), file=sys.stderr)
+            error(str(exc))
     return 1
 
 

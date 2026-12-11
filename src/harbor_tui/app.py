@@ -18,6 +18,11 @@ from .client import Harbor, artifact_kind
 from .pull import probe_clients, resolve_pull
 from .auth import docker_credentials
 from .management import Management
+from .explorer import RegistryExplorer
+from .diagnostics import report_error, empty_projects, SESSION_HINT
+from rich.text import Text
+from rich.syntax import Syntax
+import httpx
 
 log = logging.getLogger('harbor_tui')
 
@@ -79,7 +84,9 @@ class DirectoryPicker(ModalScreen):
             self.notify("Directory is unavailable", severity="error")
 
     def on_data_table_row_selected(self, event):
-        self.navigate(self.entries[int(event.row_key.value)])
+        index = int(event.row_key.value) if event.row_key.value is not None else -1
+        if 0 <= index < len(self.entries):
+            self.navigate(self.entries[index])
 
     def on_input_submitted(self, event):
         if event.input.id == "local-path":
@@ -158,14 +165,52 @@ class PullDialog(ModalScreen):
                 return
             self.dismiss(value)
 
+class ReconnectDialog(ModalScreen):
+    def __init__(self, username):
+        super().__init__()
+        self.username = username
+
+    def compose(self):
+        with VerticalScroll(id="pull-panel"):
+            yield Static("↻ Refresh registry access", classes="panel-title")
+            yield Static(SESSION_HINT, classes="muted")
+            yield Static("Leave the secret blank to use saved Docker credentials. Enter a secret only to override.")
+            yield Input(value=self.username, id="reconnect-user")
+            yield Input(password=True, placeholder="Optional CLI secret (blank = Docker)", id="reconnect-secret")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Reload Docker", id="saved")
+                yield Button("Cancel", id="cancel")
+                yield Button("Connect", id="connect", variant="primary")
+
+    async def on_button_pressed(self, event):
+        if event.button.id == "cancel":
+            self.dismiss(None)
+            return
+        user = self.query_one("#reconnect-user", Input).value.strip()
+        secret = self.query_one("#reconnect-secret", Input).value
+        if event.button.id == "saved" or not secret:
+            saved = await asyncio.to_thread(docker_credentials, urlsplit(self.app.harbor.url).netloc)
+            if not saved or (user and saved[0] != user):
+                self.notify("No matching Docker credentials. Run docker login or enter a CLI secret.", severity="error")
+                return
+            self.query_one("#reconnect-secret", Input).value = ""
+            self.dismiss(saved)
+        elif user and secret:
+            self.query_one("#reconnect-secret", Input).value = ""
+            self.dismiss((user, secret))
+        else:
+            self.notify("Username and secret required", severity="error")
+
+
 class Browser(App):
     TITLE = "Harbor TUI"
-    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("q", "quit", "Quit")]
+    BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit")]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }
     Header { background: #171d25; color: #5eead4; }
     Footer { background: #171d25; color: #aab4c2; }
     #toolbar { height: auto; padding: 1 2; background: #171d25; }
+    #connection { height: auto; padding: 0 1; }
     #breadcrumb { height: auto; color: #5eead4; text-style: bold; padding: 0 0 1 0; }
     Input { background: #10151c; color: #e5e7eb; border: round #475569; }
     Input:focus { border: round #5eead4; }
@@ -181,6 +226,7 @@ class Browser(App):
     DirectoryPicker { align: center middle; background: #10151c 75%; }
     #directory-panel { width: 90%; max-width: 90; height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
     #folders { height: 1fr; margin: 1 0; }
+    ReconnectDialog { align: center middle; background: #10151c 75%; }
     PullDialog { align: center middle; background: #10151c 75%; }
     #pull-panel { width: 90%; max-width: 90; height: auto; max-height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
     .field { height: auto; min-height: 2; }
@@ -209,10 +255,14 @@ class Browser(App):
         with Vertical(id="toolbar"):
             yield Static("Projects", id="breadcrumb", markup=False)
             yield Input(placeholder="Search or filter current view", id="filter")
-            yield Button("Platform operations (m)", id="manage")
+            yield Static("○ Connecting", id="connection")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("⚙ Platform operations (m)", id="manage")
+                yield Button("◇ Registry tree (t)", id="tree")
+                yield Button("↻ Reconnect (a)", id="reconnect")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
-            yield Static("Artifact details", classes="panel-title")
+            yield Static("◇ Artifact details", classes="panel-title")
             yield Static("", id="metadata", markup=False)
         yield Footer()
 
@@ -223,6 +273,7 @@ class Browser(App):
         self.generation += 1
         generation = self.generation
         self.selected = None
+        self.query_one("#connection", Static).update(Text("↻ Connecting / retrying if needed", style="yellow"))
         self.query_one("#metadata", Static).update("Loading...")
         try:
             if self.level == 0:
@@ -233,15 +284,22 @@ class Browser(App):
                 rows = await self.harbor.artifacts(self.project, self.repo)
             if generation != self.generation:
                 return
+            self.query_one("#connection", Static).update(Text("● Connected", style="green"))
             self.rows = rows
             self.render_rows()
-            self.query_one("#metadata", Static).update("Select a row to inspect metadata.")
+            if self.level == 0 and not rows:
+                self.query_one("#connection", Static).update(Text("⚠ Online / authentication unverified", style="yellow"))
+                self.query_one("#metadata", Static).update(Text(empty_projects(), style="yellow"))
+            else:
+                self.query_one("#metadata", Static).update("Select a row to inspect metadata.")
         except Exception as exc:
+            if generation != self.generation:
+                return
             self.rows = []
             self.render_rows()
             status = getattr(getattr(exc, "response", None), "status_code", None)
-            log.warning("Registry operation failed: %s HTTP %s", type(exc).__name__, status)
-            self.query_one("#metadata", Static).update(f"Registry request failed: HTTP {status}" if status else "Registry request failed: " + type(exc).__name__)
+            self.query_one("#connection", Static).update(Text("✗ Authentication required — press a" if status == 401 else "✗ Access denied" if status == 403 else "✗ Registry unavailable — press r", style="red"))
+            self.query_one("#metadata", Static).update(Text(report_error(exc), style="red"))
 
     def render_rows(self):
         table = self.query_one(DataTable)
@@ -260,7 +318,7 @@ class Browser(App):
             elif self.level == 1:
                 cells = (row["name"], str(row.get("artifact_count", "")))
             else:
-                cells = (", ".join(t["name"] for t in row.get("tags") or []) or "(untagged)", artifact_kind(row), row.get("digest", ""), row.get("push_time", ""))
+                cells = (", ".join(t["name"] for t in row.get("tags") or []) or "(untagged)", Text(artifact_kind(row), style={"Image":"cyan","Helm":"magenta","CWL":"green","OCI":"yellow"}.get(artifact_kind(row), "white")), row.get("digest", ""), row.get("push_time", ""))
             table.add_row(*cells, key=str(i))
 
     def on_input_changed(self, event):
@@ -269,10 +327,13 @@ class Browser(App):
     def on_data_table_row_highlighted(self, event):
         if event.row_key.value is not None and int(event.row_key.value) < len(self.rows):
             self.selected = self.rows[int(event.row_key.value)]
-            self.query_one("#metadata", Static).update(json.dumps(self.selected, indent=2))
+            self.query_one("#metadata", Static).update(Syntax(json.dumps(self.selected, indent=2), "json", theme="monokai", word_wrap=True))
 
     async def on_data_table_row_selected(self, event):
-        row = self.rows[int(event.row_key.value)]
+        index = int(event.row_key.value) if event.row_key.value is not None else -1
+        if not 0 <= index < len(self.rows):
+            return
+        row = self.rows[index]
         if self.level == 0:
             self.project = row["name"]
         elif self.level == 1:
@@ -297,6 +358,39 @@ class Browser(App):
     def on_button_pressed(self, event):
         if event.button.id == "manage":
             self.action_manage()
+        elif event.button.id == "tree":
+            self.action_tree()
+        elif event.button.id == "reconnect":
+            self.action_reauth()
+
+    def action_reauth(self):
+        if self.credentials is None:
+            return
+        def confirmed(credentials):
+            if credentials is not None:
+                self.run_worker(self.reconnect(credentials), group="reconnect", exclusive=True, exit_on_error=False)
+        self.push_screen(ReconnectDialog(self.credentials[0]), confirmed)
+
+    async def reconnect(self, credentials):
+        candidate = Harbor(self.harbor.url, *credentials)
+        try:
+            projects = await candidate.projects()
+            if not projects:
+                await candidate.client.aclose()
+                self.notify(empty_projects() + " Existing session retained.", severity="warning", timeout=15)
+                return
+        except Exception as exc:
+            await candidate.client.aclose()
+            self.notify(report_error(exc) + " Existing session retained.", severity="error", timeout=15)
+            return
+        old = self.harbor
+        self.harbor, self.credentials = candidate, credentials
+        await old.client.aclose()
+        self.notify("Registry session refreshed", severity="information")
+        await self.load()
+
+    def action_tree(self):
+        self.push_screen(RegistryExplorer(self.harbor))
 
     def action_manage(self):
         if self.credentials is None:
@@ -310,7 +404,7 @@ class Browser(App):
         }
         def closed(changed):
             if changed:
-                self.run_worker(self.load())
+                self.run_worker(self.load(), exit_on_error=False)
         self.push_screen(Management(self.harbor.url, self.credentials, self.engine, self.destination, defaults), closed)
 
     async def action_clients(self):
@@ -341,9 +435,8 @@ class Browser(App):
                     self.run_pull(resolved)
                 else:
                     self.run_pull(command)
-            except (OSError, ValueError) as exc:
-                log.warning("Pull preparation failed: %s", type(exc).__name__)
-                self.notify("Could not prepare download destination or client", severity="error")
+            except Exception as exc:
+                self.notify(report_error(exc), severity="error", timeout=15)
         self.push_screen(PullDialog(command, self.destination if kind != "Image" else None, ref + "@" + item["digest"], kind), confirmed)
 
     def run_pull(self, command):

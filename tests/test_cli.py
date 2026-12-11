@@ -60,15 +60,20 @@ def test_project_create_http_payload(monkeypatch):
     real_client = httpx.Client
     def handler(request):
         captured.append(request)
+        if request.url.path.endswith("/users/current/permissions"):
+            assert request.method == "GET"
+            return httpx.Response(200, json=[{"resource": "project", "action": "create"}])
         return httpx.Response(201, json={"project_id": 8})
     monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
     monkeypatch.setattr(cli, "resolve_auth", lambda *_: ("robot", "not-a-real-secret"))
     _, args = cli.parse(["--registry", "registry.example.org", "--yes", "project", "create", "engineering"])
     response = cli.run(args, "https://registry.example.org")
     assert response["project_id"] == 8
-    assert captured[0].method == "POST"
-    assert captured[0].url.path == "/api/v2.0/projects"
-    assert json.loads(captured[0].content)["metadata"]["public"] == "false"
+    assert len(captured) == 2
+    assert captured[0].method == "GET"
+    assert captured[1].method == "POST"
+    assert captured[1].url.path == "/api/v2.0/projects"
+    assert json.loads(captured[1].content)["metadata"]["public"] == "false"
 
 
 def test_tag_list_uses_api(monkeypatch):
@@ -117,10 +122,25 @@ def test_helm_push_uses_chart_namespace(tmp_path, monkeypatch):
         "--registry", "registry.example.org", "--yes", "chart", "push",
         "platform", str(archive), "--namespace", "charts"
     ])
+    real_client = httpx.Client
+    requests = []
+    def handler(request):
+        requests.append(request)
+        if request.url.path.endswith("/projects/platform"):
+            return httpx.Response(200, json={"project_id": 8})
+        assert request.url.path.endswith("/users/current/permissions")
+        assert request.url.params["scope"] == "/project/8"
+        return httpx.Response(200, json=[
+            {"resource": "repository", "action": "push"},
+            {"resource": "repository", "action": "pull"},
+        ])
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    monkeypatch.setattr(cli, "resolve_auth", lambda *_: ("robot", "fixture-secret"))
     monkeypatch.setattr(cli, "require_client", lambda kind: "/usr/bin/helm")
     commands = []
     monkeypatch.setattr(cli, "execute_client", lambda command: commands.append(command) or {"ok": True})
     assert cli.run(args, "https://registry.example.org") == {"ok": True}
+    assert len(requests) == 2
     assert commands == [[
         "/usr/bin/helm", "push", str(archive), "oci://registry.example.org/platform/charts"
     ]]
@@ -139,3 +159,33 @@ def test_artifact_delete_is_different_from_tag_delete(capsys):
         plan = json.loads(capsys.readouterr().out)["plan"]
         assert plan["method"] == "DELETE"
         assert plan["path"].endswith("/tags/stable") == (group == "tag")
+
+
+@pytest.mark.parametrize("permission_response", [[], {"unexpected": True}])
+def test_project_create_denied_without_verified_grant(monkeypatch, permission_response):
+    real_client = httpx.Client
+    def handler(request):
+        assert request.method == "GET", "Denied operation must never write"
+        assert request.url.path.endswith("/users/current/permissions")
+        return httpx.Response(200, json=permission_response)
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    _, args = cli.parse(["--registry", "registry.example.org", "--yes", "project", "create", "engineering"])
+    with pytest.raises(ValueError, match="Operation disabled|Permission response unavailable"):
+        cli.run(args, "https://registry.example.org", credentials=("robot", "fixture-secret"))
+
+
+def test_chart_push_denied_without_push_grant(tmp_path, monkeypatch):
+    archive = tmp_path / "worker.tgz"
+    archive.write_bytes(b"fixture")
+    real_client = httpx.Client
+    def handler(request):
+        assert request.method == "GET"
+        if request.url.path.endswith("/projects/platform"):
+            return httpx.Response(200, json={"project_id": 8})
+        return httpx.Response(200, json=[{"resource": "repository", "action": "pull"}])
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    monkeypatch.setattr(cli, "require_client", lambda *_: pytest.fail("Denied push must not invoke a client"))
+    monkeypatch.setattr(cli, "execute_client", lambda *_: pytest.fail("Denied push must not execute"))
+    _, args = cli.parse(["--registry", "registry.example.org", "--yes", "chart", "push", "platform", str(archive)])
+    with pytest.raises(ValueError, match="Operation disabled"):
+        cli.run(args, "https://registry.example.org", credentials=("robot", "fixture-secret"))
