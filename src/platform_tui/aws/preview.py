@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import io
 from collections import OrderedDict
+from threading import RLock
 
 from .raster_render import DEFAULT_COLORMAP, DEFAULT_STRETCH, render as render_raster
 
@@ -37,14 +38,25 @@ def preview(cloud, bucket, key, size, width=120, height=80):
         raise ValueError("No preview available for this file type")
     return raster_preview(cloud, bucket, key, width, height)
 
+class RasterCache:
+    """One open raster snapshot; bounded compressed blocks shared across viewports."""
+    def __init__(self):
+        self.lock = RLock()
+        self.blocks = OrderedDict()
+        self.meta = None
+        # Reserve 512 MiB of the 2 GiB target for decoding and rendering.
+        self.max_blocks = (MEMORY_BUDGET - 512 * 1024**2) // (256 * 1024)
+
+
 class RangeReader(io.RawIOBase):
     """Seekable, bounded S3 reader. Never falls back to a full GET."""
     block = 256 * 1024
-    def __init__(self, cloud, bucket, key, size, etag):
+    def __init__(self, cloud, bucket, key, size, etag, cache=None):
         super().__init__()
         self.cloud, self.bucket, self.key = cloud, bucket, key
         self.size, self.etag, self.pos = size, etag, 0
-        self.cache = OrderedDict()
+        self.shared = cache or RasterCache()
+        self.cache = self.shared.blocks
         self.received = 0
 
     def readable(self): return True
@@ -87,7 +99,7 @@ class RangeReader(io.RawIOBase):
                     body.close()
                 self.received += length
                 self.cache[start] = data
-                if len(self.cache) > 256:
+                if len(self.cache) > self.shared.max_blocks:
                     self.cache.popitem(last=False)
             self.cache.move_to_end(start)
             offset = self.pos-start
@@ -120,7 +132,7 @@ def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews
 
 def raster_preview(cloud, bucket, key, width=120, height=80, *,
                    band=1, zoom=1.0, center=(0.5, 0.5),
-                   colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH, native=False):
+                   colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH, native=False, cache=None):
     """Render a sampled remote Rasterio window; never issue a full-object GET."""
     try:
         import rasterio
@@ -128,7 +140,18 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
         from rasterio.enums import Resampling
     except ImportError:
         raise ValueError("Install optional raster support: pip install 'harbor-tui[raster]'") from None
-    meta = cloud.request("head_object", Bucket=bucket, Key=key)
+    cache = cache or RasterCache()
+    with cache.lock:
+        return _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache)
+
+
+def _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache):
+    import rasterio
+    import numpy as np
+    from rasterio.enums import Resampling
+    if cache.meta is None:
+        cache.meta = cloud.request("head_object", Bucket=bucket, Key=key)
+    meta = cache.meta
     size, etag = meta["ContentLength"], meta.get("ETag")
     if not size or not etag:
         raise ValueError("Raster size and ETag required for consistent range reads")
@@ -137,7 +160,7 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
     def opener(path, mode="rb"):
         if path != "preview.tif":
             raise FileNotFoundError(path)
-        reader = RangeReader(cloud, bucket, key, size, etag)
+        reader = RangeReader(cloud, bucket, key, size, etag, cache)
         readers.append(reader)
         return reader
 

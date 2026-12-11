@@ -27,7 +27,7 @@ from ..harbor.support import native_copy, redact, save_report, clipboard_status,
 
 from .service import Cloud, check_endpoint, printable, profiles
 from . import history
-from .preview import preview, raster_preview
+from .preview import preview, raster_preview, RasterCache
 from .preview import histogram_text
 from .aoi import export_aoi, polygon_overlay, to_wkt, from_wkt
 from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
@@ -912,7 +912,7 @@ class AwsBrowser(App):
 
     async def map_drag(self, widget, dx, dy):
         ctx = self.raster_context
-        if not ctx or not self.raster_result:
+        if not ctx or not self.raster_result or ctx.get("drawing"):
             return
         info = self.raster_result["raster_info"]
         w,h = widget.content_size
@@ -977,7 +977,7 @@ class AwsBrowser(App):
                 max(16, min(100, (self.size.height - 25)*2)),
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
                 colormap=ctx["colormap"], stretch=ctx["stretch"],
-                native=ctx.get("renderer", "classic") != "classic")
+                native=ctx.get("renderer", "classic") != "classic", cache=ctx["cache"])
         except Exception as exc:
             if generation == self.raster_generation:
                 self.query_one("#raster-status", Static).update(
@@ -1047,6 +1047,8 @@ class AwsBrowser(App):
             ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
             await self._load_inline_raster()
             return
+        if ctx.get("drawing") and (control.startswith(("raster-zoom", "raster-pan", "raster-band")) or control == "raster-fit"):
+            return
         info = self.raster_result["raster_info"]
         if control == "raster-zoom-in":
             ctx["zoom"] = min(64.0, ctx["zoom"]*2)
@@ -1099,7 +1101,7 @@ class AwsBrowser(App):
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
             self.raster_context = dict(
                 bucket=bucket, key=key, band=1, zoom=1.0,
-                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend())
+                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache())
             self.query_one("#raster-inspector", Vertical).display = True
             self.query_one("#metadata", Static).display = False
             self.query_one("#details-title", Static).update("Raster inspector")
