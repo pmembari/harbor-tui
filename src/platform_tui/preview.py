@@ -120,7 +120,7 @@ def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews
 
 def raster_preview(cloud, bucket, key, width=120, height=80, *,
                    band=1, zoom=1.0, center=(0.5, 0.5),
-                   colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH):
+                   colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH, native=False):
     """Render a sampled remote Rasterio window; never issue a full-object GET."""
     try:
         import rasterio
@@ -158,14 +158,16 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
                 # maximum available columns and rows.
                 width = max(8, min(240, int(width)))
                 height = max(8, min(160, int(height)))
+                if native:
+                    width, height = min(1600, width * 10), min(1600, height * 10)
                 aspect = window.width / max(1, window.height)
                 width = min(width, max(8, round(height * aspect)))
                 height = min(height, max(8, round(width / aspect)))
                 height += height % 2
                 arr = src.read(band, window=window, out_shape=(height, width),
-                               masked=True, resampling=Resampling.average)
+                               masked=True, resampling=Resampling.nearest if native else Resampling.average)
                 arr = np.ma.masked_invalid(arr.astype("float64"))
-                rendered, legend, stats = render_raster(arr, colormap, stretch)
+                rendered, legend, stats = render_raster(arr, colormap, stretch, native=native)
                 valid = np.asarray(arr.compressed(), dtype="float64")
                 valid = valid[np.isfinite(valid)]
                 if valid.size:

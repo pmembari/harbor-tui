@@ -28,7 +28,23 @@ from harbor_tui.support import native_copy, redact, save_report, clipboard_statu
 from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
 from .preview import preview, raster_preview
-from .raster_render import PALETTE_NAMES, render as render_raster
+from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
+
+try:
+    from textual_image.widget import TGPImage, SixelImage
+    from textual_image.renderable import Image as AutoRenderable
+    from textual_image.renderable.tgp import Image as KittyRenderable
+    from textual_image.renderable.sixel import Image as SixelRenderable
+except ImportError:
+    TGPImage = SixelImage = None
+    AutoRenderable = KittyRenderable = SixelRenderable = None
+
+def native_backend():
+    if TGPImage is not None and AutoRenderable is KittyRenderable:
+        return "kitty"
+    if SixelImage is not None and AutoRenderable is SixelRenderable:
+        return "sixel"
+    return "classic"
 
 
 THEME = """
@@ -460,6 +476,7 @@ class AwsBrowser(App):
     #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
     #raster-status { color: #94a3b8; height: auto; }
+    #native-kitty, #native-sixel { display: none; width: 100%; height: auto; }
     #raster-image { height: auto; width: auto; background: #10151c; padding: 1 0; }
     #raster-legend, #raster-histogram, #raster-stats, #raster-info, #raster-pixel { height: auto; margin: 1 0 0 0; }
     #raster-histogram { color: #5eead4; }
@@ -550,8 +567,13 @@ class AwsBrowser(App):
                     with Horizontal(classes="raster-row"):
                         yield Button("Contrast −", id="raster-stretch-down")
                         yield Button("Contrast +", id="raster-stretch-up")
+                    with Horizontal(classes="raster-row"):
+                        yield Button("Renderer: Classic", id="raster-renderer")
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                     yield RasterCanvas("", id="raster-image", markup=False)
+                    if TGPImage is not None:
+                        yield TGPImage(id="native-kitty")
+                        yield SixelImage(id="native-sixel")
                     yield Static("", id="raster-legend", markup=False)
                     yield Static("", id="raster-pixel", markup=False)
                     yield Static("", id="raster-histogram", markup=False)
@@ -883,6 +905,9 @@ class AwsBrowser(App):
         self.query_one("#file-inspector", Vertical).display = False
         self.raster_context = None
         self.raster_result = None
+        for widget in self.query("#native-kitty, #native-sixel"):
+            widget.image = None
+            widget.display = False
         self.query_one("#raster-inspector", Vertical).display = False
         self.query_one("#metadata", Static).display = True
         self.query_one("#details-title", Static).update("Details")
@@ -896,7 +921,15 @@ class AwsBrowser(App):
             return
         info = result["raster_info"]
         stats = result["raster_stats"]
-        self.query_one("#raster-image", RasterCanvas).update(result["raster"])
+        mode = ctx.get("renderer", "classic")
+        classic = self.query_one("#raster-image", RasterCanvas)
+        classic.display = mode == "classic"
+        classic.update(result["raster"])
+        for widget in self.query("#native-kitty, #native-sixel"):
+            active = widget.id == "native-" + mode
+            widget.display = active
+            widget.image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"]) if active else None
+        self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
         self.query_one("#raster-legend", Static).update(result["legend"])
         self.query_one("#raster-status", Static).update(
             f"{ctx['key'].rsplit('/', 1)[-1]} | Band {info['band']}/{info['bands']} "
@@ -953,7 +986,8 @@ class AwsBrowser(App):
                 max(16, min(160, self.size.width // 2 - 7)),
                 max(16, min(100, (self.size.height - 25)*2)),
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
-                colormap=ctx["colormap"], stretch=ctx["stretch"])
+                colormap=ctx["colormap"], stretch=ctx["stretch"],
+                native=ctx.get("renderer", "classic") != "classic")
         except Exception as exc:
             if generation == self.raster_generation:
                 self.query_one("#raster-status", Static).update(
@@ -973,6 +1007,14 @@ class AwsBrowser(App):
             self.close_raster()
             return
         if not ctx or not self.raster_result:
+            return
+        if control == "raster-renderer":
+            supported = native_backend()
+            if supported == "classic":
+                self.notify("Native graphics unavailable; use a compatible terminal and install .[graphics]")
+                return
+            ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
+            await self._load_inline_raster()
             return
         info = self.raster_result["raster_info"]
         if control == "raster-zoom-in":
@@ -1006,7 +1048,8 @@ class AwsBrowser(App):
         if "palette" in control or "stretch" in control:
             # Recolor cached sampled pixels locally, without another S3 request.
             rendered, legend, stats = render_raster(
-                self.raster_result["pixels"], ctx["colormap"], ctx["stretch"])
+                self.raster_result["pixels"], ctx["colormap"], ctx["stretch"],
+                native=ctx.get("renderer", "classic") != "classic")
             self.raster_result.update(raster=rendered, legend=legend)
             stats.update({key:self.raster_result["raster_stats"][key]
                           for key in ("mean","median","stddev")})
@@ -1025,7 +1068,7 @@ class AwsBrowser(App):
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
             self.raster_context = dict(
                 bucket=bucket, key=key, band=1, zoom=1.0,
-                center=[0.5,0.5], colormap="viridis", stretch=2)
+                center=[0.5,0.5], colormap="viridis", stretch=2, renderer="classic")
             self.query_one("#raster-inspector", Vertical).display = True
             self.query_one("#metadata", Static).display = False
             self.query_one("#details-title", Static).update("Raster inspector")

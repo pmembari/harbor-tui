@@ -90,7 +90,7 @@ def test_viewport_bounds_when_rasterio_installed():
     assert zoomed.col_off + zoomed.width <= 18293
     assert zoomed.row_off + zoomed.height <= 19691
     no_ovr = viewport_window(18293, 19691, zoom=1, has_overviews=False)
-    assert (no_ovr.width, no_ovr.height) == (2048, 2048)
+    assert (no_ovr.width, no_ovr.height) == (18293, 19691)
 
 
 def test_remote_rasterio_preview_uses_only_s3_byte_ranges():

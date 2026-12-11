@@ -49,7 +49,19 @@ def hex_color(value, minimum, maximum, colormap=DEFAULT_COLORMAP):
     return "#%02x%02x%02x" % rgb(value, minimum, maximum, colormap)
 
 
-def render(values, colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH):
+def pixel_image(values, colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH):
+    import numpy as np
+    from PIL import Image
+    data = np.ma.masked_invalid(np.ma.asarray(values, dtype="float64"))
+    (lo, hi), _, _ = display_range(data, stretch)
+    lut = np.array([rgb(i, 0, 255, colormap) for i in range(256)], dtype=np.uint8)
+    indices = np.clip((data.filled(lo)-lo)/(hi-lo)*255, 0, 255).astype(np.uint8)
+    pixels = lut[indices]
+    pixels[np.ma.getmaskarray(data)] = (16, 21, 28)
+    return Image.fromarray(pixels)
+
+
+def render(values, colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH, *, native=False):
     """Build two-row-per-cell terminal color preview from sampled pixels."""
     import numpy as np
     from rich.text import Text
@@ -58,6 +70,10 @@ def render(values, colormap=DEFAULT_COLORMAP, stretch=DEFAULT_STRETCH):
     if data.ndim != 2 or data.shape[0] % 2:
         raise ValueError("Raster preview requires a 2D array with even row count")
     (lo, hi), (minimum, maximum), valid = display_range(data, stretch)
+    if native:
+        coverage = valid / data.size * 100 if data.size else 0
+        legend = Text(f"{colormap.title()} | {stretch:g}% stretch | {lo:g} to {hi:g}")
+        return Text(""), legend, {"min": minimum, "max": maximum, "display_min": lo, "display_max": hi, "valid": valid, "coverage": round(coverage, 1)}
     colors = np.empty(data.shape, dtype=object)
     mask = np.ma.getmaskarray(data)
     colors[mask] = "#10151c"
