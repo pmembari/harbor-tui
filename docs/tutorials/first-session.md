@@ -13,13 +13,12 @@ Python 3.10+, access to a Harbor registry, and at least one compatible pull clie
 ```bash
 git clone https://github.com/pmembari/harbor-tui.git
 cd harbor-tui
-git checkout feature/tui-mvp
 python -m venv .venv
 source .venv/bin/activate
 pip install -e .
 ```
 
-Once the development branch is merged, the checkout step is unnecessary.
+See the [visual UI guide](visual-ui.md) for annotated screens and controls.
 
 ## Connect
 
