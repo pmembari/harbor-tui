@@ -178,10 +178,12 @@ class ReconnectDialog(ModalScreen):
                 yield Static("Registry URL (HTTPS)")
                 yield Input(value=self.registry, id="registry-url")
             yield Static("Username")
-            yield Static(SESSION_HINT, classes="muted")
-            yield Static("Leave the secret blank to use saved Docker credentials. Enter a secret only to override.")
-            yield Input(value=self.username, id="reconnect-user")
-            yield Input(password=True, placeholder="Optional CLI secret (blank = Docker)", id="reconnect-secret")
+            yield Input(value=self.username, placeholder="Harbor username", id="reconnect-user")
+            yield Static("OCI token / Harbor CLI secret (optional)")
+            yield Input(password=True, placeholder="Leave blank to reuse Docker credentials", id="reconnect-secret")
+            yield Static("Use saved Docker credentials or enter your Harbor CLI secret.", classes="muted")
+            if self.registry is None:
+                yield Static(SESSION_HINT, classes="muted")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Reload Docker", id="saved")
                 yield Button("Cancel", id="cancel")
