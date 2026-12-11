@@ -524,11 +524,23 @@ class AwsBrowser(App):
                         with Horizontal(classes="raster-row"):
                             yield Button("Renderer: Classic", id="raster-renderer")
                     with Collapsible(title="AOI export settings / WKT", collapsed=True):
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Copy S3 URI", id="copy-aoi-source")
+                            yield Button("Copy all AOI settings", id="copy-aoi-all")
+                        yield Static("AOI geometry (EPSG:4326)")
                         yield CopyableInput(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                        yield Button("Apply WKT", id="raster-aoi-wkt")
+                        with Horizontal(classes="raster-row"):
+                            yield Button("Apply WKT", id="raster-aoi-wkt")
+                            yield Button("Copy WKT", id="copy-aoi-wkt")
+                        yield Static("Output CRS (blank = preserve source)")
                         yield CopyableInput(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
+                        yield Button("Copy CRS", id="copy-aoi-crs")
+                        yield Static("Resampling")
                         yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                        yield Button("Copy resampling", id="copy-aoi-resampling")
+                        yield Static("Local output path")
                         yield CopyableInput(placeholder="AOI output path (new .tif file)", id="aoi-output")
+                        yield Button("Copy output path", id="copy-aoi-output")
                     with Collapsible(title="Raster information", collapsed=True):
                         yield Static("", id="raster-legend", markup=False)
                         yield Static("", id="raster-pixel", markup=False)
@@ -1393,6 +1405,26 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control and control.startswith("copy-aoi-"):
+            ctx = self.raster_context
+            if not ctx or not self.raster_result:
+                self.notify("Open a raster first.", severity="warning")
+                return
+            source_crs = self.raster_result["raster_info"]["crs"]
+            values = {name: self.query_one("#aoi-" + name, Input).value
+                      for name in ("wkt", "crs", "resampling", "output")}
+            values["crs"] = values["crs"].strip() or str(source_crs)
+            values["source"] = "s3://" + ctx["bucket"] + "/" + ctx["key"]
+            if control == "copy-aoi-all":
+                self._copy(json.dumps({"s3_uri": values["source"], "endpoint": self.cloud.endpoint,
+                    "region": self.cloud.region, "profile": self.cloud.profile,
+                    "aoi_wkt": values["wkt"], "aoi_crs": "EPSG:4326",
+                    "source_crs": str(source_crs), "output_crs": values["crs"],
+                    "resampling": values["resampling"], "output_path": values["output"],
+                    "bands": "all"}, indent=2))
+            else:
+                self._copy(values[control.removeprefix("copy-aoi-")])
+            return
         if control == "preview-close":
             self.close_raster()
             return
