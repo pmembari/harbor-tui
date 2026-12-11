@@ -127,3 +127,26 @@ def save_report(value):
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(value)
     return path
+
+
+class CopyableInput(Input):
+    """Copy selected text (or the entire field) to the system clipboard."""
+    from textual.binding import Binding
+    BINDINGS = [Binding("ctrl+c", "copy_field", "Copy field", show=False),
+                Binding("ctrl+alt+c", "copy_field", "Copy field", show=False)]
+
+    def action_copy_field(self):
+        if self.password:
+            self.app.notify("Credential fields cannot be copied.", severity="warning")
+            return
+        selection = self.selection
+        start, end = sorted((selection.start, selection.end))
+        value = self.value[start:end] if start != end else self.value
+        if not value:
+            return
+        provider = native_copy(value)
+        if provider:
+            self.app.notify("Field copied to clipboard.")
+        else:
+            self.app.copy_to_clipboard(value)
+            self.app.notify("Field sent to terminal clipboard (unverified).")

@@ -32,6 +32,8 @@ from .preview import histogram_text
 from .aoi import export_aoi, polygon_overlay, to_wkt, from_wkt
 from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
 
+from ..harbor.support import CopyableInput
+
 try:
     from textual_image.widget import TGPImage, SixelImage
     from textual_image.renderable import Image as AutoRenderable
@@ -132,19 +134,19 @@ class AwsLogin(SafeDiagnostics, App):
                 yield Button("Previous connection", id="history-next")
                 yield Button("Clear history", id="history-clear")
             yield Static("AWS CLI profile (~/.aws/config and ~/.aws/credentials; blank uses default chain)")
-            yield Input(value=self.profile, id="profile")
+            yield CopyableInput(value=self.profile, id="profile")
             yield Static("Region")
-            yield Input(value=self.region, id="region")
+            yield CopyableInput(value=self.region, id="region")
             yield Static("S3 endpoint (optional)")
-            yield Input(value=self.endpoint, id="endpoint")
+            yield CopyableInput(value=self.endpoint, id="endpoint")
             yield Static("Remembered bucket (optional; used in explorer only)")
-            yield Input(value=self.initial_bucket, id="bucket", placeholder="results-coplac")
+            yield CopyableInput(value=self.initial_bucket, id="bucket", placeholder="results-coplac")
             yield Static("Access key ID (optional)")
-            yield Input(id="access-key", password=True)
+            yield CopyableInput(id="access-key", password=True)
             yield Static("Secret access key (optional)")
-            yield Input(id="secret-key", password=True)
+            yield CopyableInput(id="secret-key", password=True)
             yield Static("Session token (optional)")
-            yield Input(id="session-token", password=True)
+            yield CopyableInput(id="session-token", password=True)
             yield Static("", id="profiles", markup=False)
             with Horizontal(classes="row"):
                 yield Button("Connect", id="connect", variant="primary")
@@ -280,8 +282,8 @@ class TransferDialog(ModalScreen):
             yield Static(self.operation + " | " + self.source, markup=False)
             yield Static("Destination (upload: S3 key; download: existing directory or new filename; copy: s3://bucket/key)", markup=False)
             if self.operation == "Upload":
-                yield Input(placeholder="Local source file", id="local-source")
-            yield Input(value=self.destination, id="destination")
+                yield CopyableInput(placeholder="Local source file", id="local-source")
+            yield CopyableInput(value=self.destination, id="destination")
             yield Static("Existing destinations are not overwritten. Confirm to execute.", markup=False)
             with Horizontal(classes="row"):
                 yield Button("Confirm", id="confirm-transfer", variant="primary")
@@ -357,7 +359,7 @@ class ExplorerActions(ModalScreen):
     def compose(self):
         with Vertical():
             yield Static(self.title_text, classes="action-heading")
-            yield Input(placeholder="Search actions…", id="action-search")
+            yield CopyableInput(placeholder="Search actions…", id="action-search")
             with VerticalScroll():
                 for group, actions in self.groups:
                     yield Static(group, classes="action-heading")
@@ -466,7 +468,7 @@ class AwsBrowser(App):
             yield Static(self._connection_label(), id="status", markup=False)
             yield Static("Buckets", id="path", markup=False)
             with Horizontal(classes="row"):
-                yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Bucket or s3://bucket/prefix", id="open-bucket-name")
+                yield CopyableInput(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Bucket or s3://bucket/prefix", id="open-bucket-name")
                 yield Button("Open", id="open-bucket", variant="primary")
             with Horizontal(classes="command-row"):
                 yield Button("Back", id="back")
@@ -476,7 +478,7 @@ class AwsBrowser(App):
                 yield Button("Transfer ▾", id="actions-transfer")
                 yield Button("View ▾", id="actions-view")
                 yield Button("Session ▾", id="actions-session")
-                yield Input(placeholder="Filter rows", id="filter")
+                yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
             yield DataTable(id="table", cursor_type="row")
             yield PaneDivider("x", id="split-x")
@@ -522,11 +524,11 @@ class AwsBrowser(App):
                         with Horizontal(classes="raster-row"):
                             yield Button("Renderer: Classic", id="raster-renderer")
                     with Collapsible(title="AOI export settings / WKT", collapsed=True):
-                        yield Input(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                        yield CopyableInput(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
                         yield Button("Apply WKT", id="raster-aoi-wkt")
-                        yield Input(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
-                        yield Input(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                        yield Input(placeholder="AOI output path (new .tif file)", id="aoi-output")
+                        yield CopyableInput(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
+                        yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                        yield CopyableInput(placeholder="AOI output path (new .tif file)", id="aoi-output")
                     with Collapsible(title="Raster information", collapsed=True):
                         yield Static("", id="raster-legend", markup=False)
                         yield Static("", id="raster-pixel", markup=False)

@@ -31,6 +31,8 @@ import httpx
 
 log = logging.getLogger('harbor_tui')
 
+from .support import CopyableInput
+
 class DirectoryPicker(ModalScreen):
     BINDINGS = [("escape", "cancel", "Cancel")]
     def __init__(self, initial):
@@ -43,13 +45,13 @@ class DirectoryPicker(ModalScreen):
     def compose(self):
         with Vertical(id="directory-panel"):
             yield Static("Select download directory", classes="panel-title")
-            yield Input(value=str(self.current), id="local-path")
+            yield CopyableInput(value=str(self.current), id="local-path")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Home", id="home")
                 yield Button("Up", id="up")
                 yield Button("Go", id="go")
             yield DataTable(id="folders", cursor_type="row")
-            yield Input(placeholder="New folder name", id="new-folder")
+            yield CopyableInput(placeholder="New folder name", id="new-folder")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Create folder", id="mkdir")
                 yield Button("Cancel", id="cancel")
@@ -144,7 +146,7 @@ class PullDialog(ModalScreen):
             if self.destination is not None:
                 yield Static("Download directory", classes="muted")
                 with Horizontal(id="destination-row"):
-                    yield Input(value=str(self.destination), id="destination")
+                    yield CopyableInput(value=str(self.destination), id="destination")
                     yield Button("Browse…", id="browse")
                 yield Static("Directories are created after confirmation.", classes="muted")
             else:
@@ -181,14 +183,14 @@ class ReconnectDialog(ModalScreen):
             yield Static("＋ Registry connection" if self.registry is not None else "↻ Refresh registry access", classes="panel-title")
             if self.registry is not None:
                 yield Static("Registry URL (HTTPS)")
-                yield Input(value=self.registry, id="registry-url")
+                yield CopyableInput(value=self.registry, id="registry-url")
             yield Static("Username")
-            yield Input(value=self.username, placeholder="Harbor username", id="reconnect-user")
+            yield CopyableInput(value=self.username, placeholder="Harbor username", id="reconnect-user")
             yield Static("OCI token / Harbor CLI secret (optional)")
-            yield Input(password=True, placeholder="Leave blank to reuse Docker credentials", id="reconnect-secret")
+            yield CopyableInput(password=True, placeholder="Leave blank to reuse Docker credentials", id="reconnect-secret")
             yield Static("Docker configuration (directory or config.json)")
             with Horizontal(id="docker-path-row"):
-                yield Input(value=str(docker_config_path()), id="docker-path")
+                yield CopyableInput(value=str(docker_config_path()), id="docker-path")
                 yield Button("Browse", id="browse-docker")
             yield Static("Reload Docker uses this configuration; Connect uses the secret if entered.", classes="muted")
             if self.registry is None:
@@ -342,7 +344,7 @@ class Browser(App):
         yield Header()
         with Vertical(id="toolbar"):
             yield Static("Projects", id="breadcrumb", markup=False)
-            yield Input(placeholder="Search or filter current view", id="filter")
+            yield CopyableInput(placeholder="Search or filter current view", id="filter")
             yield Static("○ Connecting", id="connection")
             yield SupportBar()
             with Horizontal(classes="dialog-actions"):

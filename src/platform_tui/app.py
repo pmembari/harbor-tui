@@ -13,6 +13,8 @@ from textual.widgets import Header, Footer, Static, Input, Button
 from .harbor.support import native_copy, redact, save_report, clipboard_status, plain
 from .aws import check_endpoint
 
+from .harbor.support import CopyableInput
+
 THEME = """
 Screen { background: #10151c; color: #e5e7eb; }
 Header, Footer { background: #171d25; color: #5eead4; }
@@ -93,13 +95,13 @@ class WorkspaceMenu(SafeDiagnostics, App):
             yield Static("Connection settings (no secrets are stored by this screen)", classes="muted")
             with Vertical(id="settings"):
                 yield Static("Harbor registry (HTTPS host or URL)")
-                yield Input(value=self.registry, placeholder="registry.example.org", id="registry")
+                yield CopyableInput(value=self.registry, placeholder="registry.example.org", id="registry")
                 yield Static("AWS profile (blank = default credential chain)")
-                yield Input(value=self.profile, placeholder="default", id="profile")
+                yield CopyableInput(value=self.profile, placeholder="default", id="profile")
                 yield Static("AWS region (optional)")
-                yield Input(value=self.region, placeholder="eu-west-1", id="region")
+                yield CopyableInput(value=self.region, placeholder="eu-west-1", id="region")
                 yield Static("S3-compatible endpoint (optional, HTTPS)")
-                yield Input(value=self.endpoint, placeholder="https://s3.example.org", id="endpoint")
+                yield CopyableInput(value=self.endpoint, placeholder="https://s3.example.org", id="endpoint")
             yield Static("Harbor uses Docker credentials / CLI secret. AWS uses standard AWS profiles or SSO.", classes="muted")
             with Horizontal(classes="row"):
                 yield Button("Copy view", id="diagnostic-copy")
