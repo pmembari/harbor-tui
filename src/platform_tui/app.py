@@ -28,6 +28,7 @@ from harbor_tui.support import native_copy, redact, save_report, clipboard_statu
 from .aws import Cloud, check_endpoint, printable, profiles
 from . import history
 from .preview import preview
+from .raster_render import PALETTE_NAMES, render as render_raster
 
 
 THEME = """
@@ -315,20 +316,42 @@ class PreviewDialog(ModalScreen):
     def __init__(self, key, result):
         super().__init__()
         self.key, self.result = key, result
+        self.colormap = result.get("colormap", "viridis")
+        self.stretch = result.get("stretch", 2)
 
     def compose(self):
         with Vertical():
             yield Static(self.key, markup=False)
+            if "pixels" in self.result:
+                with Horizontal(classes="row"):
+                    yield Button("Previous colormap", id="palette-prev")
+                    yield Static(self.colormap.title(), id="palette-label")
+                    yield Button("Next colormap", id="palette-next")
+                    yield Button("Stretch -", id="stretch-down")
+                    yield Button("Stretch +", id="stretch-up")
             yield Static(self.result["note"], markup=False)
             with VerticalScroll():
                 if "raster" in self.result:
-                    yield Static(self.result["raster"], markup=False)
-                    yield Static(self.result["legend"], markup=False)
+                    yield Static(self.result["raster"], markup=False, id="raster-image")
+                    yield Static(self.result["legend"], markup=False, id="raster-legend")
                 else:
                     yield Static(Syntax(self.result["text"], self.result["lexer"], theme="monokai", word_wrap=True))
             yield Button("Close preview", id="close-preview")
 
     def on_button_pressed(self, event):
+        if event.button.id in ("palette-prev", "palette-next", "stretch-down", "stretch-up") and "pixels" in self.result:
+            if event.button.id.startswith("palette"):
+                delta = 1 if event.button.id == "palette-next" else -1
+                self.colormap = PALETTE_NAMES[(PALETTE_NAMES.index(self.colormap) + delta) % len(PALETTE_NAMES)]
+            else:
+                self.stretch = max(0, min(10, self.stretch + (1 if event.button.id == "stretch-up" else -1)))
+            rendered, legend, stats = render_raster(self.result["pixels"], self.colormap, self.stretch)
+            self.query_one("#raster-image", Static).update(rendered)
+            self.query_one("#raster-legend", Static).update(legend)
+            self.query_one("#palette-label", Static).update(self.colormap.title())
+            self.result["raster_stats"] = stats
+            event.stop()
+            return
         if event.button.id == "close-preview":
             event.stop()
             self.dismiss(None)

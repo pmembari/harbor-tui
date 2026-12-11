@@ -4,6 +4,8 @@ from pathlib import Path
 import io
 from collections import OrderedDict
 
+from .raster_render import DEFAULT_COLORMAP, DEFAULT_STRETCH, render as render_raster
+
 TEXT_LIMIT = 256 * 1024
 RASTER_LIMIT = 512 * 1024 * 1024
 MEMORY_BUDGET = 2 * 1024**3
@@ -141,31 +143,12 @@ def raster_preview(cloud, bucket, key, width=120, height=80):
                 height = max(2, height // 2 * 2)
                 arr = src.read(1, window=window, out_shape=(height,width), masked=True, resampling=Resampling.average)
                 arr = np.ma.masked_invalid(arr.astype("float64"))
-                values = arr.compressed()
-                lo, hi = (float(values.min()), float(values.max())) if values.size else (0,0)
-                positive = values[values > lo]
-                low, high = (float(np.percentile(positive, 2)), float(np.percentile(positive, 98))) if positive.size else (lo,hi)
-                palette = ["#25334b","#245b85","#168e9b","#40b89b","#a3d66b","#f1df63","#f6a348","#e85a42","#b51d45"]
-                def color(v):
-                    if np.ma.is_masked(v):
-                        return "#10151c"
-                    if high <= low:
-                        return palette[4] if float(v) > lo else palette[0]
-                    ratio = max(0., min(1., (float(v)-low)/(high-low))) ** 0.55
-                    return palette[min(8, int(ratio*8))]
-                rendered = Text(no_wrap=True, overflow="crop")
-                for y in range(0,height,2):
-                    for x in range(width):
-                        rendered.append("▀", style=f"{color(arr[y,x])} on {color(arr[y+1,x])}")
-                    rendered.append("\n")
-                legend = Text("NoData  ")
-                legend.append("  ", style="on #10151c")
-                legend.append(f"  Low {low:g}  ")
-                for c in palette:
-                    legend.append("  ", style=f"on {c}")
-                legend.append(f"  High {high:g} (contrast stretch)")
-                note = f"Band 1 | {scope} | {src.width} x {src.height} | {src.crs} | {width} x {height} preview | sampled range {lo:g} to {hi:g}"
-        return {"raster": rendered, "legend": legend, "note": note + f" | {sum(r.received for r in readers):,} bytes fetched"}
+                rendered, legend, stats = render_raster(arr, DEFAULT_COLORMAP, DEFAULT_STRETCH)
+                note = (f"Band 1 | {scope} | {src.width} x {src.height} | {src.crs} | "
+                        f"{width} x {height} preview | data range {stats['min']:g} to {stats['max']:g} | "
+                        f"valid coverage {stats['coverage']:.1f}%")
+
+        return {"raster": rendered, "legend": legend, "note": note + f" | {sum(r.received for r in readers):,} bytes fetched", "pixels": arr, "raster_stats": stats, "colormap": DEFAULT_COLORMAP, "stretch": DEFAULT_STRETCH}
     finally:
         for reader in readers:
             reader.close()
