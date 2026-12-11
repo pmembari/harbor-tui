@@ -96,8 +96,8 @@ def test_viewport_bounds_when_rasterio_installed():
 def test_remote_rasterio_preview_uses_only_s3_byte_ranges():
     """Exercise Rasterio + the custom seekable S3 reader, never a full GET."""
     import io
-    import numpy as np
     import pytest
+    np = pytest.importorskip("numpy")
     rasterio = pytest.importorskip("rasterio")
     from rasterio.io import MemoryFile
     from rasterio.enums import Resampling
