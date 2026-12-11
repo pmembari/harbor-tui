@@ -42,13 +42,48 @@ except ImportError:
     AutoRenderable = KittyRenderable = SixelRenderable = None
 
 if TGPImage is not None:
-    class ClickableKitty(TGPImage):
-        def on_click(self, event):
-            self.app.inspect_native_pixel(self, event.x, event.y)
+    class MapInteraction:
+        _drag_start = None
+        _dragged = False
 
-    class ClickableSixel(SixelImage):
+        def on_mouse_down(self, event):
+            if event.button != 1:
+                return
+            self._drag_start = (event.screen_x, event.screen_y)
+            self._dragged = False
+            self.capture_mouse()
+
+        def on_mouse_up(self, event):
+            if self._drag_start is None:
+                return
+            x,y = self._drag_start
+            self._drag_start = None
+            self.release_mouse()
+            dx,dy = event.screen_x-x,event.screen_y-y
+            self._dragged = abs(dx)+abs(dy)>1
+            if self._dragged:
+                self.app.run_worker(self.app.map_drag(self, dx, dy), group="map-navigation", exclusive=True)
+            event.stop()
+
         def on_click(self, event):
-            self.app.inspect_native_pixel(self, event.x, event.y)
+            if not self._dragged:
+                self.app.inspect_native_pixel(self, event.x, event.y)
+            self._dragged = False
+            event.stop()
+
+        def on_mouse_scroll_up(self, event):
+            event.stop()
+            self.app.run_worker(self.app.raster_action("raster-zoom-in"), group="map-navigation", exclusive=True)
+
+        def on_mouse_scroll_down(self, event):
+            event.stop()
+            self.app.run_worker(self.app.raster_action("raster-zoom-out"), group="map-navigation", exclusive=True)
+
+    class ClickableKitty(MapInteraction, TGPImage):
+        pass
+
+    class ClickableSixel(MapInteraction, SixelImage):
+        pass
 
 
 def native_backend():
@@ -990,7 +1025,20 @@ class AwsBrowser(App):
             f"Compression {info['compression']} | NoData {info['nodata']}\n"
             f"Block {info['block'][1]} × {info['block'][0]} | Overviews {info['overviews']}\n"
             f"Visible bounds: {', '.join(f'{v:.4g}' for v in info['bounds'])}")
-        self.query_one("#raster-pixel", Static).update("Click the image to inspect a sampled pixel.")
+        self.query_one("#raster-pixel", Static).update("Wheel: zoom | Drag: pan | Click: inspect or add AOI vertex")
+
+    async def map_drag(self, widget, dx, dy):
+        ctx = self.raster_context
+        if not ctx or not self.raster_result:
+            return
+        info = self.raster_result["raster_info"]
+        w,h = widget.content_size
+        if not w or not h:
+            return
+        ctx["center"] = [
+            max(0., min(1., ctx["center"][0]-dx/w*info["window"][2]/info["width"])),
+            max(0., min(1., ctx["center"][1]-dy/h*info["window"][3]/info["height"]))]
+        await self._load_inline_raster()
 
     def inspect_native_pixel(self, widget, x, y):
         if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
@@ -1080,6 +1128,7 @@ class AwsBrowser(App):
             elif points:
                 points.pop()
             self._render_inline_raster(self.raster_result)
+            self.query_one("#aoi-wkt", Input).value = to_wkt(points, self.raster_result["raster_info"]["crs"])
             self.query_one("#aoi-status", Static).update(f"{len(points)} vertices selected")
             return
         if control == "raster-aoi-wkt":
@@ -1167,7 +1216,7 @@ class AwsBrowser(App):
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
             self.raster_context = dict(
                 bucket=bucket, key=key, band=1, zoom=1.0,
-                center=[0.5,0.5], colormap="viridis", stretch=2, renderer="classic")
+                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend())
             self.query_one("#raster-inspector", Vertical).display = True
             self.query_one("#metadata", Static).display = False
             self.query_one("#details-title", Static).update("Raster inspector")
