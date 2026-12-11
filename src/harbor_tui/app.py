@@ -1,3 +1,5 @@
+from rich.syntax import Syntax
+from rich.text import Text
 import argparse
 import getpass
 import logging
@@ -32,11 +34,11 @@ class DirectoryPicker(ModalScreen):
 
     def compose(self):
         with Vertical(id="directory-panel"):
-            yield Static("Select download directory", classes="panel-title")
+            yield Static("▸ Select download directory", classes="panel-title")
             yield Input(value=str(self.current), id="local-path")
             with Horizontal(classes="dialog-actions"):
-                yield Button("Home", id="home")
-                yield Button("Up", id="up")
+                yield Button("⌂ Home", id="home")
+                yield Button("↑ Up", id="up")
                 yield Button("Go", id="go")
             yield DataTable(id="folders", cursor_type="row")
             yield Input(placeholder="New folder name", id="new-folder")
@@ -140,7 +142,7 @@ class PullDialog(ModalScreen):
             yield Static("The selected client must already be authenticated.", classes="muted")
             with Horizontal(classes="dialog-actions"):
                 yield Button("Cancel", id="no")
-                yield Button("Pull artifact", id="yes", variant="primary")
+                yield Button("↓ Pull artifact", id="yes", variant="primary")
 
     def on_button_pressed(self, event):
         if event.button.id == "browse":
@@ -209,10 +211,10 @@ class Browser(App):
         with Vertical(id="toolbar"):
             yield Static("Projects", id="breadcrumb", markup=False)
             yield Input(placeholder="Search or filter current view", id="filter")
-            yield Button("Platform operations (m)", id="manage")
+            yield Button("⚙ Platform operations (m)", id="manage")
         yield DataTable(cursor_type="row")
         with VerticalScroll(id="details"):
-            yield Static("Artifact details", classes="panel-title")
+            yield Static("◇ Artifact details", classes="panel-title")
             yield Static("", id="metadata", markup=False)
         yield Footer()
 
@@ -256,11 +258,11 @@ class Browser(App):
             if term not in json.dumps(row).lower():
                 continue
             if self.level == 0:
-                cells = (row["name"], str(row.get("repo_count", "")))
+                cells = (Text("▸ " + row["name"], style="#5eead4"), str(row.get("repo_count", "")))
             elif self.level == 1:
                 cells = (row["name"], str(row.get("artifact_count", "")))
             else:
-                cells = (", ".join(t["name"] for t in row.get("tags") or []) or "(untagged)", artifact_kind(row), row.get("digest", ""), row.get("push_time", ""))
+                cells = (", ".join(t["name"] for t in row.get("tags") or []) or "(untagged)", Text(artifact_kind(row), style={"Image":"#60a5fa","Helm":"#c084fc","CWL":"#fbbf24"}.get(artifact_kind(row),"#5eead4")), row.get("digest", ""), row.get("push_time", ""))
             table.add_row(*cells, key=str(i))
 
     def on_input_changed(self, event):
@@ -269,7 +271,7 @@ class Browser(App):
     def on_data_table_row_highlighted(self, event):
         if event.row_key.value is not None and int(event.row_key.value) < len(self.rows):
             self.selected = self.rows[int(event.row_key.value)]
-            self.query_one("#metadata", Static).update(json.dumps(self.selected, indent=2))
+            self.query_one("#metadata", Static).update(Syntax(json.dumps(self.selected, indent=2), "json", theme="monokai", background_color="default", word_wrap=True))
 
     async def on_data_table_row_selected(self, event):
         row = self.rows[int(event.row_key.value)]
@@ -315,7 +317,11 @@ class Browser(App):
 
     async def action_clients(self):
         clients = await asyncio.to_thread(probe_clients)
-        self.query_one("#metadata", Static).update("Local clients (registry authentication not checked):\n" + "\n".join(f"{name}: {status} {path or ''}" for name, (status, path) in clients.items()))
+        report = Text("Local clients (registry authentication not checked)\n", style="bold cyan")
+        for name, (status, path) in clients.items():
+            report.append(f"\n{'✓' if status == 'ready' else '!'} {name}: {status} ", style="green" if status == "ready" else "yellow")
+            report.append(path or "", style="dim")
+        self.query_one("#metadata", Static).update(report)
 
     async def action_pull(self):
         if self.level != 2 or not self.selected:
@@ -350,7 +356,8 @@ class Browser(App):
         with self.suspend():
             result = subprocess.run(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             log.info("Pull client=%s exit=%s", Path(command[0]).name, result.returncode)
-            print("Exit code:", result.returncode)
+            from rich.console import Console
+            Console().print(Text("✓ Download complete" if result.returncode == 0 else f"✗ Download failed (exit {result.returncode})", style="green" if result.returncode == 0 else "red"))
             input("Press Enter to return...")
     
     async def on_unmount(self):
