@@ -2,6 +2,7 @@
 import argparse
 import getpass
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,25 @@ import httpx
 from .auth import docker_credentials
 from .client import artifact_kind
 from .pull import probe_clients, resolve_pull
+
+logger = logging.getLogger('harbor_tui.cli')
+
+
+def configure_logging(enabled):
+    logger.propagate = False
+    if not logger.handlers:
+        logger.addHandler(logging.NullHandler())
+    if not enabled:
+        return
+    directory = Path.home() / '.local' / 'state' / 'harbor-tui'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory.chmod(0o700)
+    fd = os.open(directory / 'debug.log', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    os.fchmod(fd, 0o600)
+    handler = logging.StreamHandler(os.fdopen(fd, 'a'))
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 
 
 def segment(value):
@@ -108,7 +128,7 @@ def parse(argv=None):
     parser.add_argument("--download-dir", default=os.getenv("HARBOR_DOWNLOAD_DIR", "harbor-downloads"))
     parser.add_argument("--yes", action="store_true", help="Approve write operations")
     parser.add_argument("--dry-run", action="store_true", help="Describe a planned write without contacting Harbor")
-    parser.add_argument("--debug", action="store_true", help="Reserved for safe diagnostics")
+    parser.add_argument("--debug", action="store_true", help="Enable redacted local diagnostic logging")
     commands = parser.add_subparsers(dest="group")
     commands.add_parser("tui", help="Launch the interactive browser")
     commands.add_parser("doctor", help="Check registry and local pull clients")
@@ -290,12 +310,17 @@ def main(argv=None):
             forwarded.append("--debug")
         return tui_main(forwarded)
     try:
+        configure_logging(args.debug)
+        logger.info("Command group=%s action=%s dry_run=%s", args.group, getattr(args, "action", ""), args.dry_run)
         result = run(args, registry)
+        logger.info("Command succeeded group=%s action=%s", args.group, getattr(args, "action", ""))
         display(result, args.output)
         return 0
     except httpx.HTTPStatusError as exc:
+        logger.warning("Harbor API HTTP %d", exc.response.status_code)
         print(f"Harbor API returned HTTP {exc.response.status_code}", file=sys.stderr)
     except (httpx.RequestError, ValueError, RuntimeError, OSError) as exc:
+        logger.warning("Command failure class=%s", type(exc).__name__)
         # Never echo HTTPX exceptions containing userinfo or auth headers.
         if isinstance(exc, httpx.RequestError):
             print("Harbor API connection failed", file=sys.stderr)
