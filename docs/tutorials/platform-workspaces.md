@@ -30,7 +30,7 @@ platform-tui
 Choose **Harbor Registry** to open the existing Harbor application. Harbor credentials
 are only loaded when Harbor is selected. Choose **AWS & S3** to open the new
 read-only AWS workspace. The AWS profile can be blank to use Boto3's standard
-credential chain; `aws sso login --profile development` may be required.
+credential chain. Selecting AWS opens an authentication screen. Choose Connect to verify existing credentials, or SSO login to initiate AWS CLI v2 device authorization from the application. AWS may open a browser for MFA. The CLI must be installed and the SSO profile configured already. Reconnect in the explorer returns to authentication. Custom endpoints are verified using bucket listing rather than STS.
 The S3 endpoint is optional; use it for MinIO/Ceph. HTTPS is required except
 for localhost. Click **Workspaces** or press **q** within AWS to return to the menu;
 quit Harbor to return to the menu.
