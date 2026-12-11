@@ -285,7 +285,7 @@ def run(args, registry):
                 raise ValueError("Artifact has no digest")
             kind = artifact_kind(data)
             full_ref = urlsplit(registry).netloc + "/" + project + "/" + repository.removeprefix(project + "/")
-            command = resolve_pull(kind, full_ref, data, probe_clients(), args.engine, args.download_dir)
+            command = resolve_pull(kind, full_ref, data, probe_clients(), args.engine, args.download_dir, version=reference if kind == "Helm" and not reference.startswith("sha256:") else None)
             if kind != "Image":
                 Path(args.download_dir).expanduser().resolve().mkdir(parents=True, exist_ok=True)
             result = execute_client(command)
