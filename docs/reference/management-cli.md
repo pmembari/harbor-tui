@@ -16,6 +16,7 @@ Pass global options before the command group:
 | `--dry-run` | Plan a write without credentials or network access |
 | `--yes` | Explicitly authorize write actions |
 | `--debug` | Private redacted operational log |
+| `--version` | Print version without contacting Harbor |
 
 ## Available commands
 
