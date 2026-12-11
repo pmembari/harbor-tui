@@ -334,14 +334,14 @@ class Browser(App):
     async def on_unmount(self):
         await self.harbor.client.aclose()
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", required=True)
     parser.add_argument("--username")
     parser.add_argument("--download-dir", default=os.getenv("HARBOR_DOWNLOAD_DIR") or "harbor-downloads", help="Default local artifact download directory")
     parser.add_argument("--debug", action="store_true", help="Enable private diagnostic log")
     parser.add_argument("--engine", choices=["auto", "docker", "podman"], default="auto")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     url = args.registry if "://" in args.registry else "https://" + args.registry
     if urlsplit(url).scheme != "https" or not urlsplit(url).hostname or urlsplit(url).username or urlsplit(url).password:
         parser.error("An HTTPS registry is required")
