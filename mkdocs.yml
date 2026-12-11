@@ -16,15 +16,18 @@ nav:
   - Tutorials:
       - First session: tutorials/first-session.md
       - Artifact workflows: tutorials/artifact-workflows.md
+      - Platform engineering workflows: tutorials/platform-workflows.md
   - How-to guides:
       - Installation and usage: operations/local-execution.md
       - Authentication and security: operations/security.md
       - Troubleshooting: operations/troubleshooting.md
   - Reference:
       - CLI reference: reference/cli.md
+      - Management CLI: reference/management-cli.md
       - Capabilities: reference/capabilities.md
   - Explanation:
       - Design decisions: explanation/design-decisions.md
+      - Dual-mode architecture: explanation/dual-mode.md
       - Architecture: explanation/index.md
       - Container security: container/policy.md
   - Contracts:
