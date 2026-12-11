@@ -83,7 +83,7 @@ class Management(ModalScreen):
     def compose(self):
         with VerticalScroll(id="management-panel"):
             yield Static("⚙ Platform operations | Harbor TUI " + __version__, classes="panel-title")
-            yield Select([(name, name) for name in OPERATIONS], value="project list", allow_blank=False, id="operation")
+            yield Select([("Advanced inspector — inventory queries", "advanced inspector")] + [(name, name) for name in OPERATIONS], value="project list", allow_blank=False, id="operation")
             with VerticalScroll(id="management-fields"):
                 pass
             yield Checkbox("Public project (private by default)", id="public-project")
@@ -103,6 +103,14 @@ class Management(ModalScreen):
         panel = self.query_one("#management-fields")
         await panel.remove_children()
         operation = self.query_one("#operation", Select).value
+        advanced = operation == "advanced inspector"
+        self.query_one("#preview", Button).label = "Open inspector" if advanced else "▷ Preview / Run read"
+        self.query_one("#approve", Button).display = not advanced
+        self.query_one("#public-project").display = False
+        self.query_one("#management-result", Static).update("")
+        if advanced:
+            await panel.mount(Static("Read-only cross-project queries: paths, artifact types, tags and reported scan severity."))
+            return
         if operation not in OPERATIONS:
             return
         for name, label, flag in OPERATIONS[operation][1]:
@@ -139,6 +147,11 @@ class Management(ModalScreen):
             self.action_cancel()
             return
         operation = self.query_one("#operation", Select).value
+        if operation == "advanced inspector":
+            if action == "preview":
+                from .explorer import QueryScreen
+                self.app.push_screen(QueryScreen(self.app.harbor))
+            return
         write, fields = OPERATIONS[operation]
         values = {name: self.query_one("#field-" + name, Input).value for name, _, _ in fields}
         result = self.query_one("#management-result", Static)
