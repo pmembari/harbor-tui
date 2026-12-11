@@ -20,6 +20,98 @@ from .auth import docker_credentials
 
 log = logging.getLogger('harbor_tui')
 
+class DirectoryPicker(ModalScreen):
+    BINDINGS = [("escape", "cancel", "Cancel")]
+    def __init__(self, initial):
+        super().__init__()
+        self.current = Path(initial or ".").expanduser().absolute()
+        while not self.current.is_dir() and self.current != self.current.parent:
+            self.current = self.current.parent
+        self.entries = []
+
+    def compose(self):
+        with Vertical(id="directory-panel"):
+            yield Static("Select download directory", classes="panel-title")
+            yield Input(value=str(self.current), id="local-path")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Home", id="home")
+                yield Button("Up", id="up")
+                yield Button("Go", id="go")
+            yield DataTable(id="folders", cursor_type="row")
+            yield Input(placeholder="New folder name", id="new-folder")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Create folder", id="mkdir")
+                yield Button("Cancel", id="cancel")
+                yield Button("Use folder", id="choose", variant="primary")
+
+    def on_mount(self):
+        self.refresh_folders()
+
+    def refresh_folders(self):
+        try:
+            entries = sorted((p for p in self.current.iterdir() if p.is_dir()), key=lambda p: p.name.casefold())
+        except OSError:
+            self.notify("Cannot read directory", severity="error")
+            return
+        self.entries = entries
+        self.query_one("#local-path", Input).value = str(self.current)
+        table = self.query_one("#folders", DataTable)
+        table.clear(columns=True)
+        table.add_column("Directories")
+        for i, path in enumerate(entries):
+            table.add_row("▸ " + path.name, key=str(i))
+
+    def navigate(self, path):
+        try:
+            path = Path(path).expanduser().resolve()
+            if not path.is_dir():
+                raise ValueError()
+            previous = self.current
+            self.current = path
+            try:
+                list(path.iterdir())
+            except OSError:
+                self.current = previous
+                raise
+            self.refresh_folders()
+        except (OSError, ValueError, RuntimeError):
+            self.notify("Directory is unavailable", severity="error")
+
+    def on_data_table_row_selected(self, event):
+        self.navigate(self.entries[int(event.row_key.value)])
+
+    def on_input_submitted(self, event):
+        if event.input.id == "local-path":
+            self.navigate(event.value)
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+    def on_button_pressed(self, event):
+        action = event.button.id
+        if action == "cancel":
+            self.dismiss(None)
+        elif action == "home":
+            self.navigate(Path.home())
+        elif action == "up":
+            self.navigate(self.current.parent)
+        elif action == "go":
+            self.navigate(self.query_one("#local-path", Input).value)
+        elif action == "choose":
+            self.dismiss(str(self.current))
+        elif action == "mkdir":
+            name = self.query_one("#new-folder", Input).value.strip()
+            if not name or name in (".", "..") or Path(name).name != name:
+                self.notify("Enter a single folder name", severity="error")
+                return
+            try:
+                path = self.current / name
+                path.mkdir()
+                self.navigate(path)
+                self.query_one("#new-folder", Input).value = ""
+            except OSError:
+                self.notify("Could not create folder", severity="error")
+
 class PullDialog(ModalScreen):
     def __init__(self, command, destination=None, artifact='', kind='OCI'):
         super().__init__()
@@ -38,7 +130,9 @@ class PullDialog(ModalScreen):
                     yield Static(value, classes="field-value", markup=False)
             if self.destination is not None:
                 yield Static("Download directory", classes="muted")
-                yield Input(value=str(self.destination), id="destination")
+                with Horizontal(id="destination-row"):
+                    yield Input(value=str(self.destination), id="destination")
+                    yield Button("Browse…", id="browse")
                 yield Static("Directories are created after confirmation.", classes="muted")
             else:
                 yield Static("Destination: local container image store", classes="muted")
@@ -48,6 +142,10 @@ class PullDialog(ModalScreen):
                 yield Button("Pull artifact", id="yes", variant="primary")
 
     def on_button_pressed(self, event):
+        if event.button.id == "browse":
+            field = self.query_one("#destination", Input)
+            self.app.push_screen(DirectoryPicker(field.value), lambda path: setattr(field, "value", path) if path is not None else None)
+            return
         if event.button.id != "yes":
             self.dismiss(None)
         elif self.destination is None:
@@ -76,6 +174,12 @@ class Browser(App):
     #details { height: 1fr; margin: 1 2; padding: 0 1; background: #171d25; border: round #334155; }
     .panel-title { color: #5eead4; text-style: bold; height: auto; padding: 0 0 1 0; }
     .muted { color: #a0aab8; height: auto; margin: 0 0 1 0; }
+    #destination-row { height: auto; }
+    #destination-row Input { width: 1fr; }
+    #destination-row Button { width: 14; }
+    DirectoryPicker { align: center middle; background: #10151c 75%; }
+    #directory-panel { width: 90%; max-width: 90; height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
+    #folders { height: 1fr; margin: 1 0; }
     PullDialog { align: center middle; background: #10151c 75%; }
     #pull-panel { width: 90%; max-width: 90; height: auto; max-height: 90%; padding: 1 2; background: #171d25; border: round #475569; }
     .field { height: auto; min-height: 2; }
