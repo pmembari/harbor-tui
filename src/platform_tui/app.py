@@ -343,7 +343,7 @@ class AwsBrowser(App):
     #toolbar .row { margin: 0; height: 3; }
     #toolbar Button { min-width: 10; }
     #open-bucket-name { width: 1fr; }
-    #open-bucket { width: 18; }
+    #open-bucket, #retry-bucket { width: 18; }
     #explorer-body { height: 1fr; }
     #table { width: 2fr; height: 1fr; margin: 0 1; }
     #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
@@ -355,6 +355,7 @@ class AwsBrowser(App):
     BINDINGS = [
         ("escape", "back", "Back"),
         ("r", "refresh", "Refresh"),
+        ("ctrl+r", "retry_bucket", "Retry bucket"),
         ("b", "buckets", "Buckets"),
         ("i", "identity", "Identity"),
         ("e", "instances", "EC2"),
@@ -387,6 +388,7 @@ class AwsBrowser(App):
             with Horizontal(classes="row"):
                 yield Input(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Enter bucket name or s3://bucket/prefix", id="open-bucket-name")
                 yield Button("Open bucket", id="open-bucket")
+                yield Button("Retry bucket", id="retry-bucket")
             with Horizontal(classes="row"):
                 yield Button("Discover buckets", id="buckets", variant="primary")
                 yield Button("AWS identity (i)", id="identity", disabled=bool(self.cloud.endpoint))
@@ -535,7 +537,7 @@ class AwsBrowser(App):
         self.mode, self.bucket, self.prefix, self.next_token = "buckets", "", "", None
         self.rows = []
         self.selected = None
-        self.query_one("#path", Static).update("Buckets")
+        self.query_one("#path", Static).update("Buckets | Enter a known target to browse")
         await self._load(self.cloud.buckets)
 
     async def show_objects(self, append=False):
@@ -698,6 +700,16 @@ class AwsBrowser(App):
         else:
             await self.show_buckets()
 
+    async def action_retry_bucket(self):
+        await self.retry_bucket()
+
+    async def retry_bucket(self):
+        if self.mode != "objects" or not self.bucket:
+            if not self.use_target():
+                return
+        self.log_event("retry-bucket", "requested", scope=self.bucket + "/" + self.prefix)
+        await self.show_objects()
+
     async def action_refresh(self):
         if self.mode == "objects":
             await self.show_objects()
@@ -757,6 +769,8 @@ class AwsBrowser(App):
         if control == "open-bucket":
             if self.use_target():
                 await self.show_objects()
+        elif control == "retry-bucket":
+            await self.retry_bucket()
         elif control == "reconnect":
             self.exit("reconnect")
         elif control == "menu":
