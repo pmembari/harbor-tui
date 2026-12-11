@@ -1,0 +1,413 @@
+"""Mouse-friendly platform launcher and AWS workspace.
+
+Harbor keeps its existing Textual app; the launcher returns to the workspace
+selector when that application closes. S3 operations are read-only for now.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from rich.syntax import Syntax
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widgets import Button, DataTable, Footer, Header, Input, Static
+
+from harbor_tui.support import native_copy, redact
+
+from .aws import Cloud, check_endpoint, printable
+
+
+THEME = """
+Screen { background: #10151c; color: #e5e7eb; }
+Header, Footer { background: #171d25; color: #5eead4; }
+#toolbar, #home-panel { padding: 1 2; background: #171d25; height: auto; }
+#heading { color: #5eead4; text-style: bold; height: auto; }
+.muted { color: #a0aab8; height: auto; }
+Input { background: #10151c; color: #e5e7eb; border: round #475569; }
+Input:focus { border: round #5eead4; }
+Button { background: #24303c; color: #e5e7eb; border: round #475569; }
+Button.-primary { background: #164e63; color: #f0fdfa; border: round #5eead4; }
+.row { height: auto; margin: 1 0; }
+.row Button { width: 1fr; min-width: 13; }
+#services Button { height: 5; }
+DataTable { height: 2fr; margin: 1 2 0 2; background: #171d25; border: round #334155; }
+DataTable > .datatable--header { background: #24303c; color: #5eead4; text-style: bold; }
+DataTable > .datatable--cursor { background: #244b4b; color: #f1f5f9; }
+#details { height: 1fr; margin: 1 2; padding: 0 1; background: #171d25; border: round #334155; }
+#status, #path { height: auto; color: #a0aab8; }
+#settings { height: auto; }
+#settings Input { width: 1fr; }
+"""
+
+
+class WorkspaceMenu(App):
+    TITLE = "Platform TUI"
+    CSS = THEME
+    BINDINGS = [("q", "quit", "Quit")]
+
+    def __init__(self, registry="", profile="", region="", endpoint=""):
+        super().__init__()
+        self.registry = registry
+        self.profile = profile
+        self.region = region
+        self.endpoint = endpoint
+        self.choice = None
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Vertical(id="home-panel"):
+            yield Static("PLATFORM TUI  |  Choose a workspace", id="heading")
+            yield Static("One terminal, multiple platforms. Choose Harbor or AWS / S3.", classes="muted")
+            with Horizontal(classes="row", id="services"):
+                yield Button("Harbor Registry\nProjects / repositories / artifacts", id="harbor", variant="primary")
+                yield Button("AWS & S3\nBuckets / objects / identity / EC2", id="aws", variant="primary")
+            yield Static("Connection settings (no secrets are stored by this screen)", classes="muted")
+            with Vertical(id="settings"):
+                yield Static("Harbor registry (HTTPS host or URL)")
+                yield Input(value=self.registry, placeholder="registry.example.org", id="registry")
+                yield Static("AWS profile (blank = default credential chain)")
+                yield Input(value=self.profile, placeholder="default", id="profile")
+                yield Static("AWS region (optional)")
+                yield Input(value=self.region, placeholder="eu-west-1", id="region")
+                yield Static("S3-compatible endpoint (optional, HTTPS)")
+                yield Input(value=self.endpoint, placeholder="https://s3.example.org", id="endpoint")
+            yield Static("Harbor uses Docker credentials / CLI secret. AWS uses standard AWS profiles or SSO.", classes="muted")
+        yield Footer()
+
+    def on_button_pressed(self, event):
+        choice = event.button.id
+        if choice not in ("aws", "harbor"):
+            return
+        registry = self.query_one("#registry", Input).value.strip()
+        profile = self.query_one("#profile", Input).value.strip()
+        region = self.query_one("#region", Input).value.strip()
+        endpoint = self.query_one("#endpoint", Input).value.strip()
+        if choice == "harbor" and not registry:
+            self.notify("Enter the Harbor registry host before opening Harbor.", severity="warning")
+            return
+        if choice == "aws":
+            try:
+                check_endpoint(endpoint)
+            except ValueError as exc:
+                self.notify(str(exc), severity="error")
+                return
+        self.registry, self.profile, self.region, self.endpoint = registry, profile, region, endpoint
+        self.choice = choice
+        self.exit()
+
+
+class AwsBrowser(App):
+    TITLE = "Platform TUI | AWS & S3"
+    CSS = THEME
+    BINDINGS = [
+        ("escape", "back", "Back"),
+        ("r", "refresh", "Refresh"),
+        ("b", "buckets", "Buckets"),
+        ("i", "identity", "Identity"),
+        ("e", "instances", "EC2"),
+        ("q", "quit", "Workspace menu"),
+        Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True),
+    ]
+
+    def __init__(self, cloud: Cloud):
+        super().__init__()
+        self.cloud = cloud
+        self.mode = "buckets"
+        self.bucket = ""
+        self.prefix = ""
+        self.next_token = None
+        self.rows = []
+        self.visible = []
+        self.selected = None
+        self.details_data = {}
+        self.generation = 0
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Vertical(id="toolbar"):
+            yield Static("AWS / S3 Explorer", id="heading")
+            yield Static(self._connection_label(), id="status", markup=False)
+            yield Static("Buckets", id="path", markup=False)
+            yield Input(placeholder="Filter displayed rows", id="filter")
+            with Horizontal(classes="row"):
+                yield Button("Buckets (b)", id="buckets", variant="primary")
+                yield Button("AWS identity (i)", id="identity")
+                yield Button("EC2 instances (e)", id="instances")
+                yield Button("Refresh (r)", id="refresh")
+            with Horizontal(classes="row"):
+                yield Button("Back (Esc)", id="back")
+                yield Button("Inspect", id="inspect")
+                yield Button("Versions", id="versions")
+                yield Button("Next page", id="more")
+                yield Button("Copy S3 URI", id="copy-uri")
+            with Horizontal(classes="row"):
+                yield Button("Copy view JSON", id="copy-view")
+                yield Button("Save report", id="save-report")
+                yield Button("Workspaces (q)", id="menu")
+        yield DataTable(id="table", cursor_type="row")
+        with VerticalScroll(id="details"):
+            yield Static("Details", id="details-title", classes="panel-title")
+            yield Static("Select an item; press Enter to open or inspect.", id="metadata")
+        yield Footer()
+
+    def _connection_label(self):
+        return ("AWS profile: " + (self.cloud.profile or "default")
+                + " | Region: " + (self.cloud.region or self.cloud.session.region_name or "default")
+                + (" | S3 endpoint: " + self.cloud.endpoint if self.cloud.endpoint else ""))
+
+    async def on_mount(self):
+        await self.show_buckets()
+
+    def _status(self, message):
+        self.query_one("#status", Static).update(message)
+
+    def _details(self, value):
+        self.details_data = printable(value)
+        self.query_one("#metadata", Static).update(Syntax(
+            json.dumps(self.details_data, ensure_ascii=False, indent=2, default=str),
+            "json", theme="monokai", word_wrap=True))
+
+    def _columns(self):
+        if self.mode == "buckets":
+            return ("Bucket", "Region", "Created")
+        if self.mode == "objects":
+            return ("Name", "Kind", "Size", "Modified")
+        if self.mode == "instances":
+            return ("Instance", "Name", "State", "Type")
+        return ("Service", "Result")
+
+    def render_rows(self):
+        table = self.query_one("#table", DataTable)
+        table.clear(columns=True)
+        table.add_columns(*self._columns())
+        self.visible = []
+        term = self.query_one("#filter", Input).value.lower()
+        for row in self.rows:
+            if term not in json.dumps(row, default=str).lower():
+                continue
+            idx = len(self.visible)
+            self.visible.append(row)
+            if self.mode == "buckets":
+                cells = (row["name"], row.get("region", ""), str(row.get("created") or ""))
+            elif self.mode == "objects":
+                name = row["key"][len(self.prefix):].rstrip("/")
+                cells = (("▸ " if row["kind"] == "folder" else "") + name,
+                         "Folder" if row["kind"] == "folder" else "Object",
+                         str(row.get("size", "")), str(row.get("modified") or ""))
+            elif self.mode == "instances":
+                cells = (row.get("id", ""), row.get("name", ""), row.get("state", ""), row.get("type", ""))
+            else:
+                cells = (row.get("service", ""), row.get("result", ""))
+            table.add_row(*cells, key=str(idx))
+
+    def on_input_changed(self, event):
+        if event.input.id == "filter":
+            self.render_rows()
+
+    def on_data_table_row_highlighted(self, event):
+        key = event.row_key.value
+        if key is not None and str(key).isdigit():
+            index = int(key)
+            if 0 <= index < len(self.visible):
+                self.selected = self.visible[index]
+                return
+        self.selected = None
+
+    async def on_data_table_row_selected(self, event):
+        key = event.row_key.value
+        if key is None or not str(key).isdigit() or int(key) >= len(self.visible):
+            return
+        row = self.visible[int(key)]
+        self.selected = row
+        if self.mode == "buckets":
+            self.bucket, self.prefix = row["name"], ""
+            await self.show_objects()
+        elif self.mode == "objects":
+            if row["kind"] == "folder":
+                self.prefix = row["key"]
+                await self.show_objects()
+            else:
+                await self.inspect_object()
+        else:
+            self._details(row)
+
+    async def show_buckets(self):
+        self.mode, self.bucket, self.prefix, self.next_token = "buckets", "", "", None
+        self.rows = []
+        self.selected = None
+        self.query_one("#path", Static).update("Buckets")
+        await self._load(self.cloud.buckets)
+
+    async def show_objects(self, append=False):
+        if not append:
+            self.rows = []
+            self.selected = None
+            self.next_token = None
+        self.mode = "objects"
+        self.query_one("#path", Static).update("s3://" + self.bucket + "/" + self.prefix)
+        token = self.next_token if append else None
+        await self._load(lambda: self.cloud.objects(self.bucket, self.prefix, token), append=append)
+
+    async def show_instances(self):
+        self.mode, self.next_token, self.rows = "instances", None, []
+        self.selected = None
+        self.query_one("#path", Static).update("AWS / EC2 / instances")
+        await self._load(self.cloud.instances)
+
+    async def show_identity(self):
+        self.mode, self.rows, self.next_token = "identity", [], None
+        self.query_one("#path", Static).update("AWS / STS / identity")
+        await self._load(self.cloud.identity)
+
+    async def _load(self, operation, append=False):
+        self.generation += 1
+        generation = self.generation
+        self._status(self._connection_label() + " | Loading...")
+        try:
+            result = await asyncio.to_thread(operation)
+        except Exception as exc:
+            if generation != self.generation:
+                return
+            self._status("AWS request failed; check credentials, region and permissions")
+            self._details({"error": str(exc) if type(exc).__name__ in ("CloudError", "ValueError") else
+                           "AWS request failed (" + type(exc).__name__ + ")"})
+            self.render_rows()
+            return
+        if generation != self.generation:
+            return
+        if self.mode == "objects":
+            folders = [{"kind": "folder", "key": p} for p in result["folders"]]
+            objects = [{"kind": "object", **obj} for obj in result["objects"]]
+            self.rows = self.rows + folders + objects if append else folders + objects
+            self.next_token = result["next_token"]
+        elif self.mode == "identity":
+            self.rows = [{"service": "STS", "result": "Identity verified"}]
+            self._details(result)
+        else:
+            self.rows = result
+        self.render_rows()
+        if self.mode != "identity":
+            self._details({"items_loaded": len(self.rows),
+                           "more_available": bool(self.next_token),
+                           "hint": "Select a row; Enter opens folders or inspects objects."})
+        self._status(self._connection_label() + " | " + str(len(self.rows)) +
+                     " items" + (" | More available" if self.next_token else ""))
+
+    async def inspect_object(self):
+        if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
+            self.notify("Select an S3 object.", severity="warning")
+            return
+        bucket, key = self.bucket, self.selected["key"]
+        try:
+            value = await asyncio.to_thread(self.cloud.object_details, bucket, key)
+            if self.bucket == bucket and self.selected and self.selected.get("key") == key:
+                self._details(value)
+        except Exception as exc:
+            self.notify(str(exc) if type(exc).__name__ == "CloudError" else "Object inspection failed", severity="error")
+
+    async def show_versions(self):
+        if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
+            self.notify("Select an S3 object.", severity="warning")
+            return
+        try:
+            value = await asyncio.to_thread(self.cloud.versions, self.bucket, self.selected["key"])
+            self._details({"object": self.selected["key"], "versions": value, "limit": 100})
+        except Exception as exc:
+            self.notify(str(exc) if type(exc).__name__ == "CloudError" else "Version inspection failed", severity="error")
+
+    async def action_back(self):
+        if self.mode == "objects":
+            if not self.prefix:
+                await self.show_buckets()
+            else:
+                self.prefix = self.prefix.rstrip("/").rpartition("/")[0]
+                self.prefix = self.prefix + "/" if self.prefix else ""
+                await self.show_objects()
+        else:
+            await self.show_buckets()
+
+    async def action_refresh(self):
+        if self.mode == "objects":
+            await self.show_objects()
+        elif self.mode == "instances":
+            await self.show_instances()
+        elif self.mode == "identity":
+            await self.show_identity()
+        else:
+            await self.show_buckets()
+
+    async def action_buckets(self):
+        await self.show_buckets()
+
+    async def action_identity(self):
+        await self.show_identity()
+
+    async def action_instances(self):
+        await self.show_instances()
+
+    def _export(self):
+        return json.dumps(printable({
+            "workspace": "AWS/S3", "profile": self.cloud.profile or "default",
+            "region": self.cloud.region or self.cloud.session.region_name,
+            "endpoint": self.cloud.endpoint, "view": self.mode,
+            "bucket": self.bucket, "prefix": self.prefix,
+            "rows": self.visible, "details": self.details_data
+        }), indent=2, ensure_ascii=False, default=str)
+
+    def _copy(self, text):
+        safe = redact(text)
+        if native_copy(safe):
+            self.notify("Copied to system clipboard")
+        else:
+            self.copy_to_clipboard(safe)
+            self.notify("Terminal clipboard requested; paste to verify.", severity="warning")
+
+    def action_copy_view(self):
+        self._copy(self._export())
+
+    def action_copy_uri(self):
+        if self.mode != "objects" or not self.selected:
+            self.notify("Select an S3 folder or object.", severity="warning")
+            return
+        self._copy("s3://" + self.bucket + "/" + self.selected["key"])
+
+    def action_save_report(self):
+        fd, path = tempfile.mkstemp(prefix="platform-support-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(redact(self._export()))
+        self.notify("Report saved: " + path)
+
+    async def on_button_pressed(self, event):
+        control = event.button.id
+        if control == "menu":
+            self.exit()
+        elif control == "buckets":
+            await self.show_buckets()
+        elif control == "identity":
+            await self.show_identity()
+        elif control == "instances":
+            await self.show_instances()
+        elif control == "refresh":
+            await self.action_refresh()
+        elif control == "back":
+            await self.action_back()
+        elif control == "inspect":
+            await self.inspect_object()
+        elif control == "versions":
+            await self.show_versions()
+        elif control == "more":
+            if self.mode == "objects" and self.next_token:
+                await self.show_objects(append=True)
+            else:
+                self.notify("No additional S3 page.", severity="information")
+        elif control == "copy-uri":
+            self.action_copy_uri()
+        elif control == "copy-view":
+            self.action_copy_view()
+        elif control == "save-report":
+            self.action_save_report()

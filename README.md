@@ -44,3 +44,53 @@ See also the [visual UI guide](docs/tutorials/visual-ui.md) for annotated screen
 Python installation detects native clipboard utilities automatically; pip cannot install OS packages. On Debian/Ubuntu run `sudo apt install wl-clipboard xclip`; on Fedora use `sudo dnf install wl-clipboard xclip`; on Rocky Linux use trusted repositories (EPEL may be required); on Arch use `sudo pacman -S wl-clipboard xclip`. Run `harbor-tui --registry registry.example.org doctor` to check installed providers and display environment. The registry check requires credentials.
 
 Use Copy logs, Copy view, Copy both, or Save report in the inline toolbar. Save report creates a private temporary text file containing both view JSON and logs. Review all exports before sharing; redaction is best effort. OSC 52 fallback is unverified. For an optional Rocky runtime build use `docker build --build-arg INSTALL_CLIPBOARD=true -t harbor-tui .`; package availability depends on enabled repositories. Container clipboard access requires a separately configured desktop connection; do not use privileged containers or unrestricted X11 access. Headless builds omit desktop tools by default.
+
+## Platform TUI development preview (develop branch)
+
+The new **`platform-tui`** (alias **`ptui`**) command opens a two-workspace menu:
+**Harbor Registry** and **AWS & S3**. The original `harbor-tui` command and existing
+Harbor CLI remain available. This is an independently developed Textual/Boto3
+implementation inspired by [S3Duck TUI](https://github.com/nexusriot/s3duck-tui);
+its Go code is not incorporated.
+
+```bash
+git switch develop
+pip install -e .
+platform-tui
+# or jump into a workspace:
+platform-tui --registry cr.terradue.com harbor
+platform-tui --profile default --region eu-west-1 aws
+```
+
+The main menu offers a registry URL, AWS profile, region, and optional S3 endpoint.
+Harbor requests credentials only when selected. The AWS workspace starts with
+buckets and offers S3 prefixes/objects, object HEAD metadata, versions, STS
+identity, and a bounded read-only EC2 instance list. Press Enter to open a bucket
+or prefix and inspect an object; use clickable buttons or `b`, `i`, `e`, `r`,
+`Esc`, `q`. Copies and saved reports contain logical JSON, not screenshots;
+review exports before sharing.
+
+```bash
+aws configure --profile development
+# For AWS IAM Identity Center / SSO:
+aws sso login --profile development
+
+platform-tui --profile development aws identity
+platform-tui --profile development aws s3 buckets
+platform-tui --profile development aws s3 ls example-bucket optional/prefix/
+platform-tui --profile development aws s3 inspect example-bucket path/file.tif
+platform-tui --profile development aws s3 versions example-bucket path/file.tif
+platform-tui --profile development --region eu-west-1 aws ec2 instances
+# S3-compatible endpoint (MinIO/Ceph); credentials still follow AWS providers:
+platform-tui --profile minio --endpoint-url https://s3.example.org aws
+```
+
+**Safety and scope:** AWS/S3 integration is **read-only**, requires existing AWS
+credentials and IAM permissions, and has not been live-tested against an AWS account.
+No writes, deletes, uploads, sync or arbitrary `aws` command execution are provided.
+S3 uses Boto3; STS/EC2 use standard AWS endpoints even if an S3-compatible
+endpoint is configured. HTTP S3 endpoints are permitted only on localhost.
+List views and object versions are bounded/paginated as described in the UI.
+The menu currently switches between two full-screen Textual workspaces;
+a shared in-place workspace shell is a future refactor.
+
