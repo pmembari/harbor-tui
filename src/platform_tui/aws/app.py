@@ -524,23 +524,16 @@ class AwsBrowser(App):
                         with Horizontal(classes="raster-row"):
                             yield Button("Renderer: Classic", id="raster-renderer")
                     with Collapsible(title="AOI export settings / WKT", collapsed=True):
-                        with Horizontal(classes="raster-row"):
-                            yield Button("Copy S3 URI", id="copy-aoi-source")
-                            yield Button("Copy all AOI settings", id="copy-aoi-all")
+                        yield Button("Copy all AOI settings", id="copy-aoi-all")
                         yield Static("AOI geometry (EPSG:4326)")
                         yield CopyableInput(placeholder="EPSG:4326 POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                        with Horizontal(classes="raster-row"):
-                            yield Button("Apply WKT", id="raster-aoi-wkt")
-                            yield Button("Copy WKT", id="copy-aoi-wkt")
+                        yield Button("Apply WKT", id="raster-aoi-wkt")
                         yield Static("Output CRS (blank = preserve source)")
                         yield CopyableInput(placeholder="Output CRS (blank = preserve source)", id="aoi-crs")
-                        yield Button("Copy CRS", id="copy-aoi-crs")
                         yield Static("Resampling")
                         yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                        yield Button("Copy resampling", id="copy-aoi-resampling")
                         yield Static("Local output path")
                         yield CopyableInput(placeholder="AOI output path (new .tif file)", id="aoi-output")
-                        yield Button("Copy output path", id="copy-aoi-output")
                     with Collapsible(title="Raster information", collapsed=True):
                         yield Static("", id="raster-legend", markup=False)
                         yield Static("", id="raster-pixel", markup=False)
