@@ -699,6 +699,8 @@ class AwsBrowser(App):
         if key is None or not str(key).isdigit() or int(key) >= len(self.visible_rows):
             return
         row = self.visible_rows[int(key)]
+        if self.raster_context and row.get("key") != self.raster_context["key"]:
+            self.close_raster()
         self.selected = row
         self.log_event("row-selected", "selected", resource=row.get("key", row.get("name", "")))
         if self.mode == "buckets":
@@ -714,6 +716,8 @@ class AwsBrowser(App):
             self._details(row)
 
     async def show_buckets(self):
+        if self.raster_context:
+            self.close_raster()
         self.mode, self.bucket, self.prefix, self.next_token = "buckets", "", "", None
         self.rows = []
         self.selected = None
@@ -721,6 +725,8 @@ class AwsBrowser(App):
         await self._load(self.cloud.buckets)
 
     async def show_objects(self, append=False):
+        if self.raster_context:
+            self.close_raster()
         if not append:
             self.rows = []
             self.selected = None
@@ -906,20 +912,173 @@ class AwsBrowser(App):
                 await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
         self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ("./" if action == "Download" else "")), confirmed)
 
+    def close_raster(self):
+        """Return to the normal metadata pane and invalidate pending preview."""
+        self.raster_generation += 1
+        self.raster_context = None
+        self.raster_result = None
+        self.query_one("#raster-inspector", Vertical).display = False
+        self.query_one("#metadata", Static).display = True
+        self.query_one("#details-title", Static).update("Details")
+        self.query_one("#table", DataTable).styles.width = "2fr"
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+
+    def _render_inline_raster(self, result):
+        self.raster_result = result
+        ctx = self.raster_context
+        if not ctx:
+            return
+        info = result["raster_info"]
+        stats = result["raster_stats"]
+        self.query_one("#raster-image", RasterCanvas).update(result["raster"])
+        self.query_one("#raster-legend", Static).update(result["legend"])
+        self.query_one("#raster-status", Static).update(
+            f"{ctx['key'].rsplit('/', 1)[-1]} | Band {info['band']}/{info['bands']} "
+            f"| {ctx['zoom']:g}× | {ctx['colormap']} | {ctx['stretch']}% stretch"
+            f" | {result['bytes_fetched']:,} bytes retrieved")
+        self.query_one("#raster-histogram", Static).update(
+            "HISTOGRAM (sampled values, 32 bins)\n" + result["histogram"])
+        def fmt(value):
+            return "n/a" if value is None else f"{value:.5g}"
+        self.query_one("#raster-stats", Static).update(
+            "SAMPLED PIXEL STATISTICS\n"
+            f"Min {fmt(stats['min'])}  Max {fmt(stats['max'])}  "
+            f"Mean {fmt(stats['mean'])}  Median {fmt(stats['median'])}\n"
+            f"Std dev {fmt(stats['stddev'])} | Valid {stats['valid']:,} "
+            f"({stats['coverage']:.1f}%) | Display {fmt(stats['display_min'])}–{fmt(stats['display_max'])}")
+        self.query_one("#raster-info", Static).update(
+            "BAND / DATASET INFO\n"
+            f"{info['width']:,} × {info['height']:,} px | {info['crs']} | {info['dtype']}\n"
+            f"Compression {info['compression']} | NoData {info['nodata']}\n"
+            f"Block {info['block'][1]} × {info['block'][0]} | Overviews {info['overviews']}\n"
+            f"Visible bounds: {', '.join(f'{v:.4g}' for v in info['bounds'])}")
+        self.query_one("#raster-pixel", Static).update("Click the image to inspect a sampled pixel.")
+
+    def inspect_raster_pixel(self, x, y):
+        """GeoKit-style sampled value/coordinate inspection, no remote request."""
+        result = self.raster_result
+        if not result:
+            return
+        pixels = result["pixels"]
+        row, col = int(y)*2, int(x)
+        if not (0 <= row < pixels.shape[0] and 0 <= col < pixels.shape[1]):
+            return
+        value = pixels[row, col]
+        bounds = result["raster_info"]["bounds"]
+        geo_x = bounds[0] + (col+.5) / pixels.shape[1] * (bounds[2]-bounds[0])
+        geo_y = bounds[3] - (row+.5) / pixels.shape[0] * (bounds[3]-bounds[1])
+        import numpy as np
+        sampled = "NoData" if np.ma.is_masked(value) else f"{float(value):.7g}"
+        self.query_one("#raster-pixel", Static).update(
+            f"Pixel ({col}, {row}): {sampled} | {geo_x:.6g}, {geo_y:.6g} ({result['raster_info']['crs']})")
+
+    async def _load_inline_raster(self):
+        ctx = self.raster_context
+        if not ctx:
+            return
+        self.raster_generation += 1
+        generation = self.raster_generation
+        self.query_one("#raster-status", Static).update("Reading requested raster blocks from S3…")
+        self.log_event("RasterPreview", "started", scope=ctx["bucket"] + "/" + ctx["key"],
+                       band=ctx["band"], zoom=ctx["zoom"])
+        try:
+            result = await asyncio.to_thread(
+                raster_preview, self.cloud, ctx["bucket"], ctx["key"],
+                max(16, min(160, self.size.width // 2 - 7)),
+                max(16, min(100, (self.size.height - 25)*2)),
+                band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
+                colormap=ctx["colormap"], stretch=ctx["stretch"])
+        except Exception as exc:
+            if generation == self.raster_generation:
+                self.query_one("#raster-status", Static).update(
+                    str(exc) if isinstance(exc, ValueError) else "Raster preview failed; inspect activity log.")
+                self.log_event("RasterPreview", "failed", error_type=type(exc).__name__,
+                               error_code=getattr(exc, "code", ""))
+            return
+        if generation != self.raster_generation or ctx is not self.raster_context:
+            return
+        self._render_inline_raster(result)
+        self.log_event("RasterPreview", "succeeded", scope=ctx["bucket"] + "/" + ctx["key"],
+                       band=ctx["band"], zoom=ctx["zoom"], bytes_fetched=result["bytes_fetched"])
+
+    async def raster_action(self, control):
+        ctx = self.raster_context
+        if control == "raster-close":
+            self.close_raster()
+            return
+        if not ctx or not self.raster_result:
+            return
+        info = self.raster_result["raster_info"]
+        if control == "raster-zoom-in":
+            ctx["zoom"] = min(64.0, ctx["zoom"]*2)
+        elif control == "raster-zoom-out":
+            ctx["zoom"] = max(1.0, ctx["zoom"]/2)
+        elif control == "raster-fit":
+            ctx["zoom"], ctx["center"] = 1.0, [0.5, 0.5]
+        elif control.startswith("raster-pan-"):
+            amount_x = .25 * info["window"][2] / info["width"]
+            amount_y = .25 * info["window"][3] / info["height"]
+            dx, dy = {"raster-pan-left": (-amount_x,0),
+                      "raster-pan-right": (amount_x,0),
+                      "raster-pan-up": (0,-amount_y),
+                      "raster-pan-down": (0,amount_y)}[control]
+            ctx["center"] = [max(0.,min(1.,ctx["center"][0]+dx)),
+                             max(0.,min(1.,ctx["center"][1]+dy))]
+        elif control == "raster-band-prev":
+            ctx["band"] = max(1, ctx["band"]-1)
+        elif control == "raster-band-next":
+            ctx["band"] = min(info["bands"], ctx["band"]+1)
+        elif control in ("raster-palette-prev", "raster-palette-next"):
+            idx = PALETTE_NAMES.index(ctx["colormap"])
+            direction = 1 if control == "raster-palette-next" else -1
+            ctx["colormap"] = PALETTE_NAMES[(idx+direction) % len(PALETTE_NAMES)]
+        elif control in ("raster-stretch-down", "raster-stretch-up"):
+            change = 1 if control == "raster-stretch-up" else -1
+            ctx["stretch"] = max(0, min(10, ctx["stretch"]+change))
+        else:
+            return
+        if "palette" in control or "stretch" in control:
+            # Recolor cached sampled pixels locally, without another S3 request.
+            rendered, legend, stats = render_raster(
+                self.raster_result["pixels"], ctx["colormap"], ctx["stretch"])
+            self.raster_result.update(raster=rendered, legend=legend)
+            stats.update({key:self.raster_result["raster_stats"][key]
+                          for key in ("mean","median","stddev")})
+            self.raster_result["raster_stats"] = stats
+            self._render_inline_raster(self.raster_result)
+        else:
+            await self._load_inline_raster()
+
     async def preview_file(self):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
             return
         bucket, key = self.bucket, self.selected["key"]
+        if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
+            self.raster_context = dict(
+                bucket=bucket, key=key, band=1, zoom=1.0,
+                center=[0.5,0.5], colormap="viridis", stretch=2)
+            self.query_one("#raster-inspector", Vertical).display = True
+            self.query_one("#metadata", Static).display = False
+            self.query_one("#details-title", Static).update("Raster inspector")
+            self.query_one("#table", DataTable).styles.width = "1fr"
+            self.query_one("#details", VerticalScroll).styles.width = "1fr"
+            self.raster_result = None
+            await self._load_inline_raster()
+            return
         self.log_event("Preview", "started", scope=bucket + "/" + key)
         try:
-            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"), max(16, int(self.size.width * .90)-4), max(16, int(self.size.height * .75)*2-8))
+            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"),
+                max(16, int(self.size.width*.90)-4), max(16, int(self.size.height*.75)*2-8))
         except Exception as exc:
-            self.log_event("Preview", "failed", error_type=type(exc).__name__, error_code=getattr(exc, "code", ""))
-            self.notify(str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log", severity="warning")
+            self.log_event("Preview", "failed", error_type=type(exc).__name__,
+                           error_code=getattr(exc, "code", ""))
+            self.notify(str(exc) if isinstance(exc, ValueError) else "Preview failed; see activity log",
+                        severity="warning")
             return
         self.log_event("Preview", "succeeded", scope=bucket + "/" + key)
         self.push_screen(PreviewDialog(key, result))
+
 
     async def inspect_object(self):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
@@ -1070,6 +1229,9 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control and control.startswith("raster-"):
+            await self.raster_action(control)
+            return
         if control == "open-bucket":
             if self.use_target():
                 await self.show_objects()
