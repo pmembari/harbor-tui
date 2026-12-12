@@ -57,10 +57,10 @@ def ensure_runtime():
         if not present:
             install("playwright", "install", "chromium")
 
-def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None):
-    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport).result()
+def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None, vectors=None):
+    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors).result()
 
-def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport):
+def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors):
     if not _session:
         ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -119,6 +119,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             }""", {"camera":camera,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
             _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            _sync_vectors(page, vectors)
             return _capture(page)
         except Exception:
             _close()
@@ -196,3 +197,26 @@ def _capture(page):
     except TimeoutError:
         pass
     return Image.open(io.BytesIO(page.screenshot(timeout=10000))).convert("RGB")
+
+
+def _sync_vectors(page, vectors):
+    vectors = vectors or {}
+    digest = hashlib.sha256(repr(vectors).encode()).hexdigest()
+    if _session.get("vector_digest") == digest:
+        return
+    page.evaluate("""items => {
+        for (const id of (window.vectorIds || [])) {
+            for (const suffix of ['fill','line','point']) if(map.getLayer(id+suffix)) map.removeLayer(id+suffix);
+            if(map.getSource(id)) map.removeSource(id);
+        }
+        window.vectorIds = [];
+        Object.values(items).forEach((data,i) => {
+            const id = 'vector-'+i;
+            map.addSource(id,{type:'geojson',data});
+            map.addLayer({id:id+'fill',source:id,type:'fill',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.28}});
+            map.addLayer({id:id+'line',source:id,type:'line',filter:['in','$type','LineString','Polygon'],paint:{'line-color':'#00d9ff','line-width':2}});
+            map.addLayer({id:id+'point',source:id,type:'circle',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':4,'circle-stroke-color':'#17202a','circle-stroke-width':1}});
+            window.vectorIds.push(id);
+        });
+    }""", vectors)
+    _session["vector_digest"] = digest
