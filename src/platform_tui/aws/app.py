@@ -637,10 +637,16 @@ class AwsBrowser(App):
                         yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                         with Collapsible(title="Layers / XYZ basemap", collapsed=True):
                             with Horizontal(classes="raster-row"):
-                                yield Button("OSM on/off", id="raster-osm-toggle")
+                                yield Button("Enable basemap", id="raster-osm-toggle")
                                 yield Button("Raster on/off", id="raster-layer-toggle")
                                 yield Button("Opacity −", id="raster-opacity-down")
                                 yield Button("Opacity +", id="raster-opacity-up")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("OSM", id="raster-provider-osm")
+                                yield Button("Blue Marble", id="raster-provider-blue-marble")
+                                yield Button("MODIS", id="raster-provider-modis")
+                                yield Button("VIIRS", id="raster-provider-viirs")
+                            yield Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
                             yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
@@ -1171,19 +1177,22 @@ class AwsBrowser(App):
             self.query_one("#editor-" + name).set_class(name == tab, "active")
 
     async def load_xyz_layer(self, ctx, result):
-        from .xyz import render_osm
-        self.log_event("XYZ", "started", scope="OpenStreetMap")
+        from .xyz import render_osm, PROVIDERS
+        provider = ctx.get("xyz_provider", "osm")
+        date = ctx.get("xyz_date", "")
+        selection = (provider, date)
+        self.log_event("XYZ", "started", scope=PROVIDERS[provider][0])
         try:
-            image = await asyncio.to_thread(render_osm, result["raster_info"], result["pixels"].shape)
+            image = await asyncio.to_thread(render_osm, result["raster_info"], result["pixels"].shape, provider, date)
         except Exception as exc:
             self.log_event("XYZ", "failed", error_type=type(exc).__name__, error_code=str(exc)[:180])
-            if self.raster_context is ctx and self.raster_result is result and ctx.get("osm"):
-                self.query_one("#layer-status", Static).update("OSM failed: " + str(exc)[:180])
+            if self.raster_context is ctx and self.raster_result is result and ctx.get("osm") and (ctx.get("xyz_provider", "osm"), ctx.get("xyz_date", "")) == selection:
+                self.query_one("#layer-status", Static).update("Basemap failed: " + str(exc)[:180])
             return
-        if self.raster_context is ctx and self.raster_result is result and ctx.get("osm"):
+        if self.raster_context is ctx and self.raster_result is result and ctx.get("osm") and (ctx.get("xyz_provider", "osm"), ctx.get("xyz_date", "")) == selection:
             ctx["_osm_result"], ctx["_osm_image"] = result, image
-            self.log_event("XYZ", "succeeded", scope="OpenStreetMap")
-            self.query_one("#layer-status", Static).update("© OpenStreetMap contributors | Raster opacity " + str(ctx.get("opacity",100)) + "%")
+            self.log_event("XYZ", "succeeded", scope=PROVIDERS[provider][0])
+            self.query_one("#layer-status", Static).update(PROVIDERS[provider][3] + (" | " + date if date else "") + " | Raster opacity " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(result, pointer_only=True)
 
     def close_raster(self):
@@ -1575,20 +1584,46 @@ class AwsBrowser(App):
             return
         if not ctx or not self.raster_result:
             return
+        if control.startswith("raster-provider-"):
+            from .xyz import PROVIDERS
+            from datetime import date, timedelta, timezone, datetime
+            provider = control.removeprefix("raster-provider-")
+            if provider not in PROVIDERS:
+                return
+            if ctx.get("renderer", "classic") == "classic":
+                self.notify("Basemaps require native Kitty or Sixel graphics.")
+                return
+            imagery_date = ""
+            if provider in ("modis", "viirs"):
+                raw = self.query_one("#xyz-date", Input).value.strip()
+                try:
+                    imagery_date = date.fromisoformat(raw).isoformat() if raw else (datetime.now(timezone.utc).date()-timedelta(days=2)).isoformat()
+                except ValueError:
+                    self.notify("Use YYYY-MM-DD for imagery date.", severity="warning")
+                    return
+            ctx["xyz_provider"], ctx["xyz_date"] = provider, imagery_date
+            ctx["osm"] = True
+            ctx.pop("_osm_result", None)
+            ctx.setdefault("opacity", 65)
+            self.query_one("#raster-osm-toggle", Button).label = "Disable basemap"
+            self.query_one("#layer-status", Static).update("Loading " + PROVIDERS[provider][0] + "…")
+            self._render_inline_raster(self.raster_result)
+            return
         if control in ("raster-osm-toggle", "raster-layer-toggle", "raster-opacity-down", "raster-opacity-up"):
+            from .xyz import PROVIDERS
             if ctx.get("renderer", "classic") == "classic":
                 self.notify("XYZ layers require native Kitty or Sixel graphics.")
                 return
             if control == "raster-osm-toggle":
                 ctx["osm"] = not ctx.get("osm", False)
-                self.query_one("#raster-osm-toggle", Button).label = "Disable OSM" if ctx["osm"] else "Enable OSM"
+                self.query_one("#raster-osm-toggle", Button).label = "Disable basemap" if ctx["osm"] else "Enable basemap"
                 if ctx["osm"] and "opacity" not in ctx:
                     ctx["opacity"] = 65
             elif control == "raster-layer-toggle":
                 ctx["layer_visible"] = not ctx.get("layer_visible", True)
             else:
                 ctx["opacity"] = max(0,min(100,ctx.get("opacity",100)+(10 if control.endswith("up") else -10)))
-            self.query_one("#layer-status", Static).update(("© OpenStreetMap contributors" if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading OSM…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
+            self.query_one("#layer-status", Static).update((PROVIDERS[ctx.get("xyz_provider","osm")][3] if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading basemap…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(self.raster_result)
             return
         if control == "raster-download-original":
