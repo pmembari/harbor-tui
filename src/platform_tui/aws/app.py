@@ -454,7 +454,7 @@ class PaneDivider(Static):
         app = self.app
         if self.axis == "x":
             body = app.query_one("#explorer-body")
-            table = app.query_one("#table")
+            table = app.query_one("#unified-sidebar")
             available = body.content_size.width
             if available >= 36:
                 width = max(18, min(available - 18, event.screen_x - body.region.x - 1))
@@ -638,8 +638,10 @@ class AwsBrowser(App):
     #split-y { height: 1; background: #334155; color: #5eead4; content-align: center middle; }
     PaneDivider:hover { background: #164e63; }
     #split-y.hidden-pane { display: none; }
-    #table { width: 1fr; height: 1fr; margin: 0; border: none; }
-    #details { width: 2fr; height: 1fr; margin: 0; border: none; }
+    #unified-sidebar { width: 38; min-width: 18; height: 1fr; overflow-y: auto; }
+    #s3-explorer-section { height: auto; }
+    #table { width: 100%; height: 12; margin: 0; border: none; }
+    #details { width: 1fr; height: 1fr; margin: 0; border: none; overflow: hidden hidden; }
     #editor-tabs { height: 3; background: #171d25; }
     #editor-tabs Button { width: 1fr; min-width: 5; border: none; }
     #editor-tabs Button.active { background: #164e63; color: #5eead4; }
@@ -649,12 +651,13 @@ class AwsBrowser(App):
     #file-inspector { display: none; height: auto; padding: 0 1; }
     #file-preview-note, #file-preview-content { height: auto; }
     #raster-inspector { display: none; height: 100%; padding: 0 1; }
-    #raster-inspector .raster-row { height: 3; margin: 0; }
-    #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
+    #gis-sidebar .raster-row { height: 3; margin: 0; }
+    #gis-sidebar .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
     #layer-order { height: 2; background: #202a34; color: #5eead4; }
     #gis-workspace { height: 1fr; }
-    #gis-sidebar { width: 38; height: 1fr; overflow-y: auto; }
+    #gis-sidebar { width: 100%; height: auto; display: none; }
+    #unified-sidebar Collapsible { padding: 0; border: none; }
     #gis-sidebar .raster-row Button { min-width: 3; }
     #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
@@ -736,7 +739,192 @@ class AwsBrowser(App):
                 yield Button("■ Stop", id="stop-operations", variant="error", disabled=True)
                 yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
-            yield ObjectTable(id="table", cursor_type="row")
+            with VerticalScroll(id="unified-sidebar"):
+                with Collapsible(title="S3 Explorer", collapsed=False, id="s3-explorer-section"):
+                    yield ObjectTable(id="table", cursor_type="row")
+                with Collapsible(title="GeoKit · Raster operations", collapsed=False, id="gis-sidebar"):
+                    with Horizontal(classes="raster-row"):
+                        control = Button("−", id="raster-zoom-out")
+                        control.tooltip = "Zoom out. Ctrl + mouse wheel down also works."
+                        yield control
+                        control = Button("+", id="raster-zoom-in", variant="primary")
+                        control.tooltip = "Zoom in. Ctrl + mouse wheel up also works."
+                        yield control
+                        control = Button("Fit", id="raster-fit")
+                        control.tooltip = "Fit the raster extent to the map viewport."
+                        yield control
+                        control = Button("Close", id="raster-close")
+                        control.tooltip = "Close the raster editor and return to the file explorer."
+                        yield control
+                    yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                    with Horizontal(classes="raster-row"):
+                        control = Button("←", id="raster-pan-left")
+                        control.tooltip = "Move the map view west / left."
+                        yield control
+                        control = Button("↑", id="raster-pan-up")
+                        control.tooltip = "Move the map view north / up."
+                        yield control
+                        control = Button("↓", id="raster-pan-down")
+                        control.tooltip = "Move the map view south / down."
+                        yield control
+                        control = Button("→", id="raster-pan-right")
+                        control.tooltip = "Move the map view east / right."
+                        yield control
+                    yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
+                    with Vertical(id="raster-aoi-pane"):
+                        with Collapsible(title="AOI workspace", collapsed=False):
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Draw AOI", id="raster-aoi-draw", variant="primary")
+                                control.tooltip = "Start or finish drawing an area of interest on the map."
+                                yield control
+                                control = Button("Undo", id="raster-aoi-undo")
+                                control.tooltip = "Remove the last AOI vertex."
+                                yield control
+                                control = Button("Clear", id="raster-aoi-clear")
+                                control.tooltip = "Clear the current AOI geometry."
+                                yield control
+                            yield Static("", id="aoi-status", markup=False)
+                            yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Export AOI", id="raster-aoi-export", variant="primary")
+                                control.tooltip = "Export the selected area of interest."
+                                yield control
+                                control = Button("Copy all settings", id="copy-aoi-all")
+                                control.tooltip = "Copy all AOI settings to the clipboard."
+                                yield control
+                            with Collapsible(title="Geometry / advanced export settings", collapsed=True):
+                                yield Static("AOI geometry (EPSG:4326)")
+                                yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                                control = Button("Apply WKT", id="raster-aoi-wkt")
+                                control.tooltip = "Apply the entered WKT geometry."
+                                yield control
+                                yield Static("Output CRS (blank = preserve source)")
+                                yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
+                                yield Static("Resampling (only for reprojection)")
+                                yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                    with Vertical(id="raster-properties-pane"):
+                        with Collapsible(title="Layers / XYZ basemap", collapsed=True):
+                            with Horizontal(classes="raster-row"):
+                                control = Checkbox("Basemap", value=False, id="raster-osm-toggle")
+                                control.tooltip = "Enable or disable the selected XYZ basemap."
+                                yield control
+                                control = Checkbox("Raster", value=True, id="raster-layer-toggle")
+                                control.tooltip = "Show or hide the scientific raster overlay."
+                                yield control
+                            control = PercentSlider(100, 0, "Opacity", id="raster-opacity-slider")
+                            control.tooltip = "Drag to adjust scientific raster opacity; release to apply."
+                            yield control
+                            with Horizontal(classes="raster-row"):
+                                control = Button("OSM", id="raster-provider-osm")
+                                control.tooltip = "Select OpenStreetMap streets and geographic features."
+                                yield control
+                                control = Button("Blue Marble", id="raster-provider-blue-marble")
+                                control.tooltip = "Select NASA Blue Marble global imagery."
+                                yield control
+                                control = Button("MODIS", id="raster-provider-modis")
+                                control.tooltip = "Select NASA MODIS true-color imagery for the chosen date."
+                                yield control
+                                control = Button("VIIRS", id="raster-provider-viirs")
+                                control.tooltip = "Select VIIRS true-color imagery for the chosen date."
+                                yield control
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Railway network", id="raster-provider-railway")
+                                control.tooltip = "Select OpenRailwayMap railway infrastructure overlay."
+                                yield control
+                                control = Button("Google Satellite", id="raster-provider-google")
+                                control.tooltip = "Select Google satellite imagery (requires configured API key)."
+                                yield control
+                            yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
+                            control = Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
+                            control.tooltip = "Date for time-dependent satellite imagery, YYYY-MM-DD."
+                            yield control
+                            yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
+                        with Collapsible(title="Raster filtering", collapsed=True):
+                            with Horizontal(classes="raster-row"):
+                                control = Input(placeholder="Show values greater than…", id="raster-threshold-value")
+                                control.tooltip = "Enter a numeric threshold; only values strictly above it are displayed."
+                                yield control
+                                control = Button("Apply", id="raster-threshold-apply")
+                                control.tooltip = "Apply the numeric raster visibility threshold."
+                                yield control
+                                control = Button("Reset", id="raster-threshold-reset")
+                                control.tooltip = "Remove the threshold filter."
+                                yield control
+                                control = Button("Raster: background", id="raster-stack-toggle")
+                                control.tooltip = "Switch the raster between foreground and background."
+                                yield control
+                            yield Static("Threshold disabled", id="threshold-status", markup=False)
+                        with Collapsible(title="Terrain / DEM", collapsed=True):
+                            control = Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
+                            control.tooltip = "Choose an elevation data provider or local DEM."
+                            yield control
+                            control = Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
+                            control.tooltip = "Choose adaptive, coarse or detailed elevation sampling."
+                            yield control
+                            control = Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
+                            control.tooltip = "Optional local elevation GeoTIFF or configured S3 URI."
+                            yield control
+                            control = Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
+                            control.tooltip = "Earth mode uses the map reference scale; Raster mode uses the raster reference scale."
+                            yield control
+                            control = PercentSlider(100, 1, "Zoom", id="terrain-zoom-percent")
+                            control.tooltip = "Drag to select zoom from 1 to 100 percent; release to apply."
+                            yield control
+                            control = Button("Apply zoom %", id="raster-zoom-percent")
+                            control.tooltip = "Open or update the 3D map at the entered zoom percentage."
+                            yield control
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Load DEM", id="raster-terrain-load")
+                                control.tooltip = "Load elevation data for the current view."
+                                yield control
+                                control = Button("Surface", id="raster-terrain-surface")
+                                control.tooltip = "Cycle terrain visualization surfaces."
+                                yield control
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Rotate", id="raster-terrain-rotate")
+                                control.tooltip = "Change the camera bearing around the terrain."
+                                yield control
+                                control = Button("Pitch", id="raster-terrain-pitch")
+                                control.tooltip = "Change the camera viewing angle."
+                                yield control
+                                control = Button("Height ×", id="raster-terrain-height")
+                                control.tooltip = "Change vertical exaggeration where supported by the terrain renderer."
+                                yield control
+                                control = Button("Earth home", id="raster-terrain-home")
+                                control.tooltip = "Reset the Earth camera to its home view."
+                                yield control
+                            yield Static("No DEM loaded", id="terrain-status", markup=False)
+                        with Collapsible(title="Display settings", collapsed=True):
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Band −", id="raster-band-prev")
+                                control.tooltip = "Display the previous raster band."
+                                yield control
+                                control = Button("Band +", id="raster-band-next")
+                                control.tooltip = "Display the next raster band."
+                                yield control
+                                control = Button("Palette ◀", id="raster-palette-prev")
+                                control.tooltip = "Select the previous raster color palette."
+                                yield control
+                                control = Button("Palette ▶", id="raster-palette-next")
+                                control.tooltip = "Select the next raster color palette."
+                                yield control
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Contrast −", id="raster-stretch-down")
+                                control.tooltip = "Decrease percentile contrast stretch."
+                                yield control
+                                control = Button("Contrast +", id="raster-stretch-up")
+                                control.tooltip = "Increase percentile contrast stretch."
+                                yield control
+                            with Horizontal(classes="raster-row"):
+                                control = Button("Renderer: Classic", id="raster-renderer")
+                                control.tooltip = "Cycle available terminal graphics renderers."
+                                yield control
+                        with Collapsible(title="Raster information", collapsed=True):
+                            yield Static("", id="raster-legend", markup=False)
+                            yield Static("", id="raster-pixel", markup=False)
+                            yield Static("", id="raster-histogram", markup=False)
+                            yield Static("", id="raster-stats", markup=False)
+                            yield Static("", id="raster-info", markup=False)
             yield PaneDivider("x", id="split-x")
             with VerticalScroll(id="details"):
                 yield Static("Details", id="details-title", classes="panel-title")
@@ -758,189 +946,6 @@ class AwsBrowser(App):
                         control.tooltip = "Inspect dataset metadata and spatial properties."
                         yield control
                     with Horizontal(id="gis-workspace"):
-                        with VerticalScroll(id="gis-sidebar"):
-                            with Horizontal(classes="raster-row"):
-                                control = Button("−", id="raster-zoom-out")
-                                control.tooltip = "Zoom out. Ctrl + mouse wheel down also works."
-                                yield control
-                                control = Button("+", id="raster-zoom-in", variant="primary")
-                                control.tooltip = "Zoom in. Ctrl + mouse wheel up also works."
-                                yield control
-                                control = Button("Fit", id="raster-fit")
-                                control.tooltip = "Fit the raster extent to the map viewport."
-                                yield control
-                                control = Button("Close", id="raster-close")
-                                control.tooltip = "Close the raster editor and return to the file explorer."
-                                yield control
-                            yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
-                            with Horizontal(classes="raster-row"):
-                                control = Button("←", id="raster-pan-left")
-                                control.tooltip = "Move the map view west / left."
-                                yield control
-                                control = Button("↑", id="raster-pan-up")
-                                control.tooltip = "Move the map view north / up."
-                                yield control
-                                control = Button("↓", id="raster-pan-down")
-                                control.tooltip = "Move the map view south / down."
-                                yield control
-                                control = Button("→", id="raster-pan-right")
-                                control.tooltip = "Move the map view east / right."
-                                yield control
-                            yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
-                            with Vertical(id="raster-aoi-pane"):
-                                with Collapsible(title="AOI workspace", collapsed=False):
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Draw AOI", id="raster-aoi-draw", variant="primary")
-                                        control.tooltip = "Start or finish drawing an area of interest on the map."
-                                        yield control
-                                        control = Button("Undo", id="raster-aoi-undo")
-                                        control.tooltip = "Remove the last AOI vertex."
-                                        yield control
-                                        control = Button("Clear", id="raster-aoi-clear")
-                                        control.tooltip = "Clear the current AOI geometry."
-                                        yield control
-                                    yield Static("", id="aoi-status", markup=False)
-                                    yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Export AOI", id="raster-aoi-export", variant="primary")
-                                        control.tooltip = "Export the selected area of interest."
-                                        yield control
-                                        control = Button("Copy all settings", id="copy-aoi-all")
-                                        control.tooltip = "Copy all AOI settings to the clipboard."
-                                        yield control
-                                    with Collapsible(title="Geometry / advanced export settings", collapsed=True):
-                                        yield Static("AOI geometry (EPSG:4326)")
-                                        yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                                        control = Button("Apply WKT", id="raster-aoi-wkt")
-                                        control.tooltip = "Apply the entered WKT geometry."
-                                        yield control
-                                        yield Static("Output CRS (blank = preserve source)")
-                                        yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
-                                        yield Static("Resampling (only for reprojection)")
-                                        yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                            with Vertical(id="raster-properties-pane"):
-                                with Collapsible(title="Layers / XYZ basemap", collapsed=True):
-                                    with Horizontal(classes="raster-row"):
-                                        control = Checkbox("Basemap", value=False, id="raster-osm-toggle")
-                                        control.tooltip = "Enable or disable the selected XYZ basemap."
-                                        yield control
-                                        control = Checkbox("Raster", value=True, id="raster-layer-toggle")
-                                        control.tooltip = "Show or hide the scientific raster overlay."
-                                        yield control
-                                    control = PercentSlider(100, 0, "Opacity", id="raster-opacity-slider")
-                                    control.tooltip = "Drag to adjust scientific raster opacity; release to apply."
-                                    yield control
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("OSM", id="raster-provider-osm")
-                                        control.tooltip = "Select OpenStreetMap streets and geographic features."
-                                        yield control
-                                        control = Button("Blue Marble", id="raster-provider-blue-marble")
-                                        control.tooltip = "Select NASA Blue Marble global imagery."
-                                        yield control
-                                        control = Button("MODIS", id="raster-provider-modis")
-                                        control.tooltip = "Select NASA MODIS true-color imagery for the chosen date."
-                                        yield control
-                                        control = Button("VIIRS", id="raster-provider-viirs")
-                                        control.tooltip = "Select VIIRS true-color imagery for the chosen date."
-                                        yield control
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Railway network", id="raster-provider-railway")
-                                        control.tooltip = "Select OpenRailwayMap railway infrastructure overlay."
-                                        yield control
-                                        control = Button("Google Satellite", id="raster-provider-google")
-                                        control.tooltip = "Select Google satellite imagery (requires configured API key)."
-                                        yield control
-                                    yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
-                                    control = Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
-                                    control.tooltip = "Date for time-dependent satellite imagery, YYYY-MM-DD."
-                                    yield control
-                                    yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
-                                with Collapsible(title="Raster filtering", collapsed=True):
-                                    with Horizontal(classes="raster-row"):
-                                        control = Input(placeholder="Show values greater than…", id="raster-threshold-value")
-                                        control.tooltip = "Enter a numeric threshold; only values strictly above it are displayed."
-                                        yield control
-                                        control = Button("Apply", id="raster-threshold-apply")
-                                        control.tooltip = "Apply the numeric raster visibility threshold."
-                                        yield control
-                                        control = Button("Reset", id="raster-threshold-reset")
-                                        control.tooltip = "Remove the threshold filter."
-                                        yield control
-                                        control = Button("Raster: background", id="raster-stack-toggle")
-                                        control.tooltip = "Switch the raster between foreground and background."
-                                        yield control
-                                    yield Static("Threshold disabled", id="threshold-status", markup=False)
-                                with Collapsible(title="Terrain / DEM", collapsed=True):
-                                    control = Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
-                                    control.tooltip = "Choose an elevation data provider or local DEM."
-                                    yield control
-                                    control = Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
-                                    control.tooltip = "Choose adaptive, coarse or detailed elevation sampling."
-                                    yield control
-                                    control = Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
-                                    control.tooltip = "Optional local elevation GeoTIFF or configured S3 URI."
-                                    yield control
-                                    control = Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
-                                    control.tooltip = "Earth mode uses the map reference scale; Raster mode uses the raster reference scale."
-                                    yield control
-                                    control = PercentSlider(100, 1, "Zoom", id="terrain-zoom-percent")
-                                    control.tooltip = "Drag to select zoom from 1 to 100 percent; release to apply."
-                                    yield control
-                                    control = Button("Apply zoom %", id="raster-zoom-percent")
-                                    control.tooltip = "Open or update the 3D map at the entered zoom percentage."
-                                    yield control
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Load DEM", id="raster-terrain-load")
-                                        control.tooltip = "Load elevation data for the current view."
-                                        yield control
-                                        control = Button("Surface", id="raster-terrain-surface")
-                                        control.tooltip = "Cycle terrain visualization surfaces."
-                                        yield control
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Rotate", id="raster-terrain-rotate")
-                                        control.tooltip = "Change the camera bearing around the terrain."
-                                        yield control
-                                        control = Button("Pitch", id="raster-terrain-pitch")
-                                        control.tooltip = "Change the camera viewing angle."
-                                        yield control
-                                        control = Button("Height ×", id="raster-terrain-height")
-                                        control.tooltip = "Change vertical exaggeration where supported by the terrain renderer."
-                                        yield control
-                                        control = Button("Earth home", id="raster-terrain-home")
-                                        control.tooltip = "Reset the Earth camera to its home view."
-                                        yield control
-                                    yield Static("No DEM loaded", id="terrain-status", markup=False)
-                                with Collapsible(title="Display settings", collapsed=True):
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Band −", id="raster-band-prev")
-                                        control.tooltip = "Display the previous raster band."
-                                        yield control
-                                        control = Button("Band +", id="raster-band-next")
-                                        control.tooltip = "Display the next raster band."
-                                        yield control
-                                        control = Button("Palette ◀", id="raster-palette-prev")
-                                        control.tooltip = "Select the previous raster color palette."
-                                        yield control
-                                        control = Button("Palette ▶", id="raster-palette-next")
-                                        control.tooltip = "Select the next raster color palette."
-                                        yield control
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Contrast −", id="raster-stretch-down")
-                                        control.tooltip = "Decrease percentile contrast stretch."
-                                        yield control
-                                        control = Button("Contrast +", id="raster-stretch-up")
-                                        control.tooltip = "Increase percentile contrast stretch."
-                                        yield control
-                                    with Horizontal(classes="raster-row"):
-                                        control = Button("Renderer: Classic", id="raster-renderer")
-                                        control.tooltip = "Cycle available terminal graphics renderers."
-                                        yield control
-                                with Collapsible(title="Raster information", collapsed=True):
-                                    yield Static("", id="raster-legend", markup=False)
-                                    yield Static("", id="raster-pixel", markup=False)
-                                    yield Static("", id="raster-histogram", markup=False)
-                                    yield Static("", id="raster-stats", markup=False)
-                                    yield Static("", id="raster-info", markup=False)
                         with Vertical(id="raster-map-pane"):
                             yield Static("", id="map-pointer", markup=False)
                             yield RasterCanvas("", id="raster-image", markup=False)
@@ -1463,10 +1468,12 @@ class AwsBrowser(App):
             widget.image = None
             widget.display = False
         self.query_one("#raster-inspector", Vertical).display = False
+        self.query_one("#gis-sidebar").display = False
+        self.query_one("#details").styles.overflow_y = "auto"
         self.query_one("#metadata", Static).display = True
         self.query_one("#details-title", Static).update("Details")
-        self.query_one("#table", DataTable).styles.width = "1fr"
-        self.query_one("#details", VerticalScroll).styles.width = "2fr"
+        self.query_one("#unified-sidebar").styles.width = 38
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
 
     def update_layer_order(self):
         ctx = self.raster_context or {}
@@ -2377,19 +2384,21 @@ class AwsBrowser(App):
                 bucket=bucket, key=key, band=1, zoom=1.0,
                 center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache(), full=full)
             self.query_one("#raster-inspector", Vertical).display = True
+            self.query_one("#gis-sidebar").display = True
+            self.query_one("#details").styles.overflow_y = "hidden"
             self.select_editor("raster")
             self.query_one("#metadata", Static).display = False
             self.query_one("#details-title", Static).update("Raster inspector")
-            self.query_one("#table", DataTable).styles.width = "1fr"
-            self.query_one("#details", VerticalScroll).styles.width = "3fr"
+            self.query_one("#unified-sidebar").styles.width = 38
+            self.query_one("#details", VerticalScroll).styles.width = "1fr"
             self.raster_result = None
             await self._load_inline_raster()
             return
         self.query_one("#file-inspector", Vertical).display = True
         self.query_one("#metadata", Static).display = False
         self.query_one("#details-title", Static).update("File preview")
-        self.query_one("#table", DataTable).styles.width = "1fr"
-        self.query_one("#details", VerticalScroll).styles.width = "3fr"
+        self.query_one("#unified-sidebar").styles.width = 38
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
         note = self.query_one("#file-preview-note", Static)
         content = self.query_one("#file-preview-content", Static)
         note.update(key + "\nLoading preview…")
@@ -2715,7 +2724,7 @@ class AwsBrowser(App):
             else:
                 self.select_bottom_tab(False)
         elif control == "reset-layout":
-            self.query_one("#table").styles.width = "1fr"
+            self.query_one("#unified-sidebar").styles.width = 38
             self._panel_height = 16
             self.select_bottom_tab(False)
             self.expand_bottom_panel(False)
