@@ -9,6 +9,7 @@ from .cancellation import checkpoint
 from .raster_render import DEFAULT_COLORMAP, DEFAULT_STRETCH, render as render_raster
 
 TEXT_LIMIT = 256 * 1024
+RANGE_BLOCK = 1024 * 1024
 RASTER_LIMIT = 512 * 1024 * 1024
 MEMORY_BUDGET = 2 * 1024**3
 LEXERS = {".json": "json", ".yaml": "yaml", ".yml": "yaml", ".cwl": "yaml",
@@ -52,12 +53,12 @@ class RasterCache:
         self.level_bytes = 0
         self.level_budget = 256 * 1024**2
         # Reserve 512 MiB of the 2 GiB target for decoding and rendering.
-        self.max_blocks = (MEMORY_BUDGET - 768 * 1024**2) // (256 * 1024)
+        self.max_blocks = (MEMORY_BUDGET - 768 * 1024**2) // RANGE_BLOCK
 
 
 class RangeReader(io.RawIOBase):
     """Seekable, bounded S3 reader. Never falls back to a full GET."""
-    block = 256 * 1024
+    block = RANGE_BLOCK
     def __init__(self, cloud, bucket, key, size, etag, cache=None):
         super().__init__()
         self.cloud, self.bucket, self.key = cloud, bucket, key
