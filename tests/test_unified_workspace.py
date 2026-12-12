@@ -73,3 +73,22 @@ def test_embedded_harbor_browser_reuses_project_navigation():
             assert pane.query_one("#harbor-table", DataTable).row_count == 1
             assert app.query_one("#bottom-panel").display
     asyncio.run(scenario())
+
+
+def test_native_platform_icons_decode_even_with_corrupt_assets():
+    from unittest.mock import patch
+    from platform_tui.workspace import platform_icon
+    with patch("PIL.Image.open", side_effect=OSError("invalid JPEG")):
+        for name in ("harbor", "aws"):
+            image = platform_icon(name)
+            image.load()
+            assert image.size == (96, 96)
+            assert image.mode == "RGB"
+
+
+def test_packaged_or_recovered_icons_are_decodable():
+    from platform_tui.workspace import platform_icon
+    for name in ("harbor", "aws"):
+        image = platform_icon(name)
+        image.load()
+        assert image.width > 0 and image.height > 0

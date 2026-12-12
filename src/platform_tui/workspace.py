@@ -37,6 +37,34 @@ from .harbor.client import Harbor
 from .harbor.support import CopyableInput, SupportBar, redact
 
 
+def platform_icon(name):
+    """Decode packaged artwork, or draw a native raster icon if it is damaged."""
+    from PIL import Image, ImageDraw
+    path = Path(__file__).parent / "assets" / (name + ".jpg")
+    try:
+        with Image.open(path) as source:
+            source.load()
+            return source.convert("RGB")
+    except (OSError, ValueError):
+        image = Image.new("RGB", (96, 96), "#171d25")
+        draw = ImageDraw.Draw(image)
+        cyan = "#5eead4"
+        if name == "harbor":
+            draw.polygon([(34, 79), (40, 35), (56, 35), (62, 79)], fill="#e2e8f0")
+            draw.rectangle((35, 48, 61, 58), fill="#ef4444")
+            draw.rectangle((34, 23, 62, 35), fill=cyan)
+            draw.polygon([(30, 23), (48, 10), (66, 23)], fill="#ef4444")
+            draw.line([(10, 82), (86, 82)], fill=cyan, width=5)
+            draw.line([(12, 31), (28, 29)], fill="#fbbf24", width=4)
+            draw.line([(68, 29), (84, 31)], fill="#fbbf24", width=4)
+        else:
+            draw.polygon([(17, 29), (26, 76), (70, 76), (79, 29)], fill="#164e63", outline=cyan, width=4)
+            draw.ellipse((17, 17, 79, 40), fill="#0e7490", outline=cyan, width=4)
+            draw.arc((26, 61, 70, 82), 0, 180, fill=cyan, width=4)
+            draw.rectangle((36, 45, 60, 59), fill=cyan)
+        return image
+
+
 class HarborPane(Vertical):
     """Reuse Harbor's existing navigation, management, pull and reconnection actions.
 
@@ -236,11 +264,10 @@ class PlatformWorkspace(AwsBrowser):
         yield Header()
         with Horizontal(id="platform-bar"):
             for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage")):
-                icon_path = Path(__file__).parent / "assets" / (name + ".jpg")
                 backend = native_backend()
                 image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
-                if image_type is not None and icon_path.is_file():
-                    yield image_type(str(icon_path), id="platform-icon-" + name)
+                if image_type is not None:
+                    yield image_type(platform_icon(name), id="platform-icon-" + name)
                 yield Button(("⚓ " if name == "harbor" else "▣ ") + title, id="platform-" + name)
             yield Static("Data Workspace", id="platform-title")
             yield Static("● Not connected", id="connection-badge", markup=False)
