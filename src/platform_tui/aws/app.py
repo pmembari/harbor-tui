@@ -658,6 +658,17 @@ class AwsBrowser(App):
                                 yield Button("Reset", id="raster-threshold-reset")
                                 yield Button("Raster: background", id="raster-stack-toggle")
                             yield Static("Threshold disabled", id="threshold-status", markup=False)
+                        with Collapsible(title="Terrain / DEM", collapsed=True):
+                            yield Input(placeholder="Local elevation GeoTIFF path (metres)", id="terrain-path")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Load DEM", id="raster-terrain-load")
+                                yield Button("2D / 3D", id="raster-terrain-mode")
+                                yield Button("Surface", id="raster-terrain-surface")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Rotate", id="raster-terrain-rotate")
+                                yield Button("Pitch", id="raster-terrain-pitch")
+                                yield Button("Height ×", id="raster-terrain-height")
+                            yield Static("No DEM loaded", id="terrain-status", markup=False)
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
                         if TGPImage is not None:
@@ -1296,11 +1307,17 @@ class AwsBrowser(App):
                     draw.line(line, fill="#00d9ff", width=3)
                 for x,y in vertices:
                     draw.ellipse((x-4,y-4,x+4,y+4), fill="#ffffff", outline="#00a0c0", width=2)
+                if ctx.get("_terrain_result") is result:
+                    terrain_image = ctx.get("_terrain_image")
+                    if terrain_image is not None:
+                        image = terrain_image
                 widget.image = image
             else:
                 widget.image = None
         if pointer_only:
             return
+        if ctx.get("dem_path") and ctx.get("_terrain_result") is not result and mode != "classic":
+            self.run_worker(self.refresh_terrain(ctx, result), group="terrain", exclusive=True)
         if ctx.get("osm") and ctx.get("_osm_result") is not result and mode != "classic":
             self.run_worker(self.load_xyz_layer(ctx, result), group="xyz-layer", exclusive=True)
         self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
@@ -1373,6 +1390,8 @@ class AwsBrowser(App):
     def aoi_point_at(self, widget, x, y):
         if not self.raster_result or not self.raster_context:
             return None
+        if self.raster_context.get("dem_path") and self.raster_context.get("terrain_mode") == "3D":
+            return None  # Perspective coordinates require mesh picking.
         w,h = widget.content_size
         if not w or not h or not (0 <= x < w and 0 <= y < h):
             return None
@@ -1610,12 +1629,79 @@ class AwsBrowser(App):
         self._render_inline_raster(self.raster_result)
         return True
 
+    async def refresh_terrain(self, ctx, result):
+        from .terrain import load_dem, terrain_metrics, perspective
+        import numpy as np
+        from PIL import Image
+        path = ctx["dem_path"]
+        settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",1)))
+        def build():
+            dem = load_dem(path, result["raster_info"], result["pixels"].shape)
+            if not np.isfinite(dem).any():
+                raise ValueError("No DEM coverage in this viewport")
+            slope, aspect, shade, dx, dy = terrain_metrics(dem, result["raster_info"])
+            mode, surface, pitch, azimuth, height = settings
+            if surface == "Raster":
+                image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"]).convert("RGB")
+            else:
+                data = {"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface]
+                image = pixel_image(np.ma.masked_invalid(data), "viridis", 0).convert("RGB")
+            if mode == "3D":
+                image = perspective(dem,image,pitch,azimuth,height,(dx,dy))
+            return image, float(np.nanmin(dem)), float(np.nanmax(dem))
+        try:
+            image, lo, hi = await asyncio.to_thread(build)
+        except Exception as exc:
+            if self.raster_context is ctx:
+                self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
+            return
+        if self.raster_context is ctx and self.raster_result is result:
+            ctx["_terrain_result"],ctx["_terrain_image"] = result,image
+            self.query_one("#terrain-status", Static).update(f"{settings[0]} | {settings[1]} | DEM {lo:.1f}–{hi:.1f} m | pitch {settings[2]}° | rotation {settings[3]}° | height {settings[4]}×")
+            self._render_inline_raster(result, pointer_only=True)
+
     async def raster_action(self, control):
         ctx = self.raster_context
         if control == "raster-close":
             self.close_raster()
             return
         if not ctx or not self.raster_result:
+            return
+        if control.startswith("raster-terrain-"):
+            if ctx.get("renderer", "classic") == "classic":
+                self.notify("Terrain requires native graphics.")
+                return
+            action = control.removeprefix("raster-terrain-")
+            if action == "load":
+                path = Path(self.query_one("#terrain-path", Input).value).expanduser()
+                if not path.is_file():
+                    self.notify("Select an existing local DEM GeoTIFF.", severity="warning")
+                    return
+                ctx["dem_path"] = str(path)
+            elif not ctx.get("dem_path"):
+                self.notify("Load a DEM first.")
+                return
+            elif action == "mode":
+                ctx["terrain_mode"] = "3D" if ctx.get("terrain_mode","2D") == "2D" else "2D"
+            elif action == "surface":
+                surfaces = ["Elevation","Slope","Aspect","Hillshade","Raster","Off"]
+                ctx["terrain_surface"] = surfaces[(surfaces.index(ctx.get("terrain_surface","Elevation"))+1)%len(surfaces)]
+            elif action == "rotate":
+                ctx["terrain_azimuth"] = (ctx.get("terrain_azimuth",30)+30)%360
+            elif action == "pitch":
+                ctx["terrain_pitch"] = {45:60,60:75,75:30,30:45}.get(ctx.get("terrain_pitch",45),45)
+            elif action == "height":
+                ctx["terrain_height"] = {1:2,2:4,4:1}.get(ctx.get("terrain_height",1),1)
+            ctx.pop("_terrain_result",None)
+            if ctx.get("terrain_surface") == "Off":
+                ctx.pop("dem_path",None)
+                ctx.pop("terrain_surface",None)
+                ctx.pop("terrain_mode",None)
+                self.query_one("#terrain-status", Static).update("Terrain off")
+                self._render_inline_raster(self.raster_result,pointer_only=True)
+                return
+            self.query_one("#terrain-status", Static).update("Rendering terrain…")
+            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         if control in ("raster-threshold-apply", "raster-threshold-reset", "raster-stack-toggle"):
             import math
