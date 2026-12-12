@@ -148,6 +148,9 @@ class HarborPane(Vertical):
             self.run_worker(self.action_back(), group="harbor-navigation")
         elif choice == "harbor-refresh":
             self.run_worker(self.action_refresh(), group="harbor-navigation")
+        elif choice in ("reconnect", "new-connection"):
+            self.app.query_one("#auth-panel").display = True
+            self.app._render_platform()
         else:
             HarborBrowser.on_button_pressed(self, event)
 
@@ -575,17 +578,43 @@ class PlatformWorkspace(AwsBrowser):
             self.run_worker(self.harbor_pane.action_pull(), group="harbor-pull")
 
     def action_harbor_reconnect(self):
-        if self.active_platform == "harbor" and self.harbor_pane and self.harbor_pane.harbor:
-            self.harbor_pane.action_reauth()
-        elif self.active_platform == "harbor":
-            self.action_toggle_auth()
+        if self.active_platform == "harbor":
+            self.query_one("#auth-panel").display = True
+            self._render_platform()
 
     def action_stop_operations(self):
         if self.active_platform == "harbor" and self.harbor_pane:
             self.harbor_pane.stop_loading()
         super().action_stop_operations()
 
+    def _export(self):
+        if self.active_platform == "harbor":
+            pane = self.harbor_pane
+            data = {
+                "workspace": "Harbor",
+                "registry": pane.harbor.url if pane and pane.harbor else self.registry,
+                "connected": bool(pane and pane.harbor),
+                "level": pane.level if pane else 0,
+                "project": pane.project if pane else "",
+                "repository": pane.repo if pane else "",
+                "rows": pane.rows if pane else [],
+                "selected": pane.selected if pane else None,
+                "activity_log": self.activity,
+                "harbor_logs": list(pane.support_entries) if pane else [],
+                "credentials": "[EXCLUDED]",
+            }
+            text = json.dumps(data, ensure_ascii=False, indent=2, default=str)
+            return redact(text, pane.credentials[1] if pane and pane.credentials else None)
+        return super()._export()
+
     async def dispatch_control(self, control):
+        if control == "reconnect":
+            self.query_one("#auth-panel").display = True
+            self._render_platform()
+            return
+        if control == "menu":
+            self.switch_platform("harbor" if self.active_platform == "aws" else "aws")
+            return
         if self.active_platform == "harbor" and control in ("back", "refresh"):
             await (self.action_back() if control == "back" else self.action_refresh())
             return
