@@ -135,33 +135,25 @@ def main(argv=None):
                 return status
         if args.workspace == "aws":
             if not remainder:
-                open_aws(args.profile, args.region, args.endpoint_url)
+                from .workspace import PlatformWorkspace
+                PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url, "aws").run()
                 return 0
             cloud = Cloud(args.profile, args.region, args.endpoint_url)
             result = aws_command(cloud, remainder)
         elif args.workspace == "harbor":
+            if not remainder:
+                from .workspace import PlatformWorkspace
+                PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url, "harbor").run()
+                return 0
             if not args.registry:
-                parser.error("--registry is required for Harbor workspace")
+                parser.error("--registry is required for Harbor CLI commands")
             from .harbor.cli import main as harbor_main
             # Harbor handles its own scriptable flags/arguments and credentials.
             return harbor_main(["--registry", args.registry, *remainder]) or 0
         else:
-            from .app import WorkspaceMenu
-            # Each selected workspace is a full-screen Textual app. Returning from
-            # either app opens the menu again without retaining credentials.
-            while True:
-                menu = WorkspaceMenu(args.registry, args.profile, args.region, args.endpoint_url)
-                menu.run()
-                if not menu.choice:
-                    return 0
-                args.registry, args.profile = menu.registry, menu.profile
-                args.region, args.endpoint_url = menu.region, menu.endpoint
-                if menu.choice == "harbor":
-                    from .harbor.cli import main as harbor_main
-                    harbor_main(["--registry", args.registry])
-                else:
-                    open_aws(args.profile, args.region, args.endpoint_url)
-            # unreachable
+            from .workspace import PlatformWorkspace
+            PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url).run()
+            return 0
         if isinstance(result, int):
             return result
         if args.output == "json":
