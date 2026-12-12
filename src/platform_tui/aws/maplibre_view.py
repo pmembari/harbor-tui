@@ -69,17 +69,22 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     from rasterio.warp import reproject, Resampling
     left,bottom,right,top = transform_bounds(info["crs"], "EPSG:4326", *info["bounds"])
     h,w = pixels.shape
-    # Image source uses a geographic quadrilateral; warp to geographic grid first.
-    from affine import Affine
-    source = Affine(*info["transform"]) * Affine.scale(info["window"][2]/w,info["window"][3]/h)
-    rgba = np.asarray(colors.convert("RGBA")).copy()
-    rgba[:,:,3] = np.where(np.ma.getmaskarray(pixels) | ~np.isfinite(np.ma.getdata(pixels)),0,255)
-    dest = np.zeros_like(rgba)
-    for i in range(4):
-        reproject(rgba[:,:,i],dest[:,:,i],src_transform=source,src_crs=info["crs"],dst_transform=from_bounds(left,bottom,right,top,w,h),dst_crs="EPSG:4326",resampling=Resampling.nearest)
-    buf=io.BytesIO()
-    Image.fromarray(dest).save(buf,format="PNG")
-    uri="data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()
+    key = (id(pixels), repr(info["transform"]), repr(info["window"]), colors.size, hashlib.blake2b(colors.tobytes(),digest_size=16).digest())
+    if _session.get("source_key") == key and _session.get("pixels") is pixels:
+        uri, texture_digest = _session["source_data"]
+    else:
+        # Image source uses a geographic quadrilateral; warp to geographic grid first.
+        from affine import Affine
+        source = Affine(*info["transform"]) * Affine.scale(info["window"][2]/w,info["window"][3]/h)
+        rgba = np.asarray(colors.convert("RGBA")).copy()
+        rgba[:,:,3] = np.where(np.ma.getmaskarray(pixels) | ~np.isfinite(np.ma.getdata(pixels)),0,255)
+        dest = np.zeros_like(rgba)
+        for i in range(4):
+            reproject(rgba[:,:,i],dest[:,:,i],src_transform=source,src_crs=info["crs"],dst_transform=from_bounds(left,bottom,right,top,w,h),dst_crs="EPSG:4326",resampling=Resampling.nearest)
+        buf=io.BytesIO()
+        Image.fromarray(dest).save(buf,format="PNG")
+        uri="data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()
+        texture_digest = hashlib.sha256(buf.getvalue()).hexdigest()
     lat=(bottom+top)/2
     lon=(left+right)/2
     zoom=12
@@ -95,7 +100,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     size = {"width":max(320,min(1600,w)),"height":max(240,min(1200,h))}
     camera = {"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing}
     corners = [[left,top],[right,top],[right,bottom],[left,bottom]]
-    texture = hashlib.sha256(buf.getvalue()).hexdigest(), tuple(map(tuple,corners))
+    texture = texture_digest, tuple(map(tuple,corners))
     if _session:
         try:
             page = _session["page"]
@@ -106,7 +111,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                 map.setPaintProperty('science','raster-opacity',a.opacity);
                 if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
             }""", {"camera":camera,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
-            _session["texture"] = texture
+            _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             return Image.open(io.BytesIO(page.screenshot(timeout=10000))).convert("RGB")
         except Exception:
@@ -115,7 +120,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     try:
         browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
         page = browser.new_page(viewport=size)
-        _session.update(playwright=p,browser=browser,page=page,texture=texture)
+        _session.update(playwright=p,browser=browser,page=page,texture=texture,source_key=key,pixels=pixels,source_data=(uri,texture_digest))
         if True:
             # Deterministic decorative starfield behind the transparent globe canvas.
             import random
