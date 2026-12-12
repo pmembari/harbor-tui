@@ -175,7 +175,7 @@ class PlatformWorkspace(AwsBrowser):
     #platform-bar { height: 4; background: #171d25; padding: 0 1; }
     #platform-bar Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
     #platform-bar Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
-    #platform-title { width: 1fr; color: #94a3b8; content-align: center left; }
+    #platform-title { width: 1fr; color: #94a3b8; content-align: left middle; }
     #auth-toggle { min-width: 21; }
     #connection-badge { width: 16; content-align: center middle; color: #fbbf24; }
     #workspace-main { height: 1fr; }
@@ -183,7 +183,7 @@ class PlatformWorkspace(AwsBrowser):
                   background: #202b36; border: round #5eead4; padding: 0 2 1 2; }
     #auth-title { color: #5eead4; height: 1; text-style: bold; }
     #auth-panel .auth-row { height: 3; margin: 0; }
-    #auth-panel .auth-label { width: 20; height: 3; content-align: center left; }
+    #auth-panel .auth-label { width: 20; height: 3; content-align: left middle; }
     #auth-panel .auth-row Input { width: 1fr; }
     #auth-panel .auth-row Select { width: 1fr; }
     #auth-panel .auth-actions { height: 3; margin: 0; }
@@ -372,7 +372,7 @@ class PlatformWorkspace(AwsBrowser):
     def _auth_status(self, message):
         self.query_one("#auth-feedback", Static).update(message)
 
-    def on_button_pressed(self, event):
+    async def on_button_pressed(self, event):
         name = event.button.id
         if name == "platform-harbor":
             self.switch_platform("harbor")
@@ -402,7 +402,7 @@ class PlatformWorkspace(AwsBrowser):
         elif name in ("auth-configure", "auth-sso"):
             self.run_worker(self._external_auth(name), group="platform-auth", exclusive=True)
         else:
-            super().on_button_pressed(event)
+            await super().on_button_pressed(event)
 
     async def _external_auth(self, name):
         executable = shutil.which("aws")
