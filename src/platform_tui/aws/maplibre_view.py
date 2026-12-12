@@ -5,7 +5,37 @@ import math
 import numpy as np
 from PIL import Image
 
+import sys
+import subprocess
+import importlib
+from threading import Lock
+
+_install_lock = Lock()
+
+def ensure_runtime():
+    """Install optional 3D dependencies only when requested."""
+    with _install_lock:
+        def install(*args):
+            try:
+                subprocess.run([sys.executable, "-m", *args], check=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=600)
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError("3D setup failed: " + (exc.stdout or "")[-1500:]) from exc
+        try:
+            from playwright.sync_api import sync_playwright
+        except ModuleNotFoundError:
+            install("pip", "install", "playwright")
+            importlib.invalidate_caches()
+            from playwright.sync_api import sync_playwright
+        from pathlib import Path
+        with sync_playwright() as p:
+            present = Path(p.chromium.executable_path).is_file()
+        if not present:
+            install("playwright", "install", "chromium")
+
 def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65):
+    ensure_runtime()
     from playwright.sync_api import sync_playwright
     from rasterio.warp import transform_bounds
     from rasterio.transform import from_bounds
