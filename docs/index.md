@@ -1,8 +1,11 @@
-# Harbor TUI
+# Platform TUI
 
-A dual-mode tool for Harbor OCI registries: an interactive terminal browser for human exploration and a scriptable command-line interface for platform engineering operations.
+A unified terminal workspace for Harbor OCI registries, AWS/S3 storage and GeoKit mapping, with a scriptable platform engineering CLI.
 
 ## Start here
+
+- [Unified workspace](tutorials/unified-workspace.md): authentication and platform switching.
+- [GeoKit mapping](tutorials/geokit.md): raster, vector and 3D Earth workflows.
 
 - [First session](tutorials/first-session.md): connect, browse and pull.
 - [Artifact workflows](tutorials/artifact-workflows.md): image, CWL and Helm examples.
