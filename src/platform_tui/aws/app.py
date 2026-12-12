@@ -527,19 +527,19 @@ class AwsBrowser(App):
     #editor-tabs Button { width: 1fr; min-width: 5; border: none; }
     #editor-tabs Button.active { background: #164e63; color: #5eead4; }
     #raster-map-pane, #raster-aoi-pane, #raster-properties-pane { height: auto; }
-    #raster-properties-pane, #raster-aoi-pane { display: none; }
+    #raster-properties-pane, #raster-aoi-pane { display: none; height: 1fr; overflow-y: auto; }
     #workbench-status { height: 1; background: #164e63; color: #e5e7eb; }
     #file-inspector { display: none; height: auto; padding: 0 1; }
     #file-preview-note, #file-preview-content { height: auto; }
-    #raster-inspector { display: none; height: auto; padding: 0 1; }
+    #raster-inspector { display: none; height: 100%; padding: 0 1; }
     #raster-inspector .raster-row { height: 3; margin: 0; }
     #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
-    #raster-map-pane { layers: base inspector; }
+    #raster-map-pane { height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
     #raster-status { color: #94a3b8; height: auto; }
-    #native-kitty, #native-sixel { display: none; width: 100%; height: auto; }
-    #raster-image { height: auto; width: auto; background: #10151c; padding: 1 0; }
+    #native-kitty, #native-sixel { display: none; width: 100%; height: 1fr; min-height: 0; }
+    #raster-image { height: 1fr; min-height: 0; width: 100%; background: #10151c; padding: 1 0; }
     #raster-legend, #raster-histogram, #raster-stats, #raster-info, #raster-pixel { height: auto; margin: 1 0 0 0; }
     #raster-histogram { color: #5eead4; }
     #raster-pixel { color: #eab308; }
@@ -637,6 +637,37 @@ class AwsBrowser(App):
                             yield Button("Fit", id="raster-fit")
                             yield Button("Close", id="raster-close")
                         yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                        with Horizontal(classes="raster-row"):
+                            yield Button("←", id="raster-pan-left")
+                            yield Button("↑", id="raster-pan-up")
+                            yield Button("↓", id="raster-pan-down")
+                            yield Button("→", id="raster-pan-right")
+                        yield Static("", id="map-pointer", markup=False)
+                        yield RasterCanvas("", id="raster-image", markup=False)
+                        if TGPImage is not None:
+                            yield ClickableKitty(id="native-kitty")
+                            yield ClickableSixel(id="native-sixel")
+                        yield Static("", id="pixel-inspector", markup=False)
+                    with Vertical(id="raster-aoi-pane"):
+                        with Collapsible(title="AOI workspace", collapsed=False):
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
+                                yield Button("Undo", id="raster-aoi-undo")
+                                yield Button("Clear", id="raster-aoi-clear")
+                            yield Static("", id="aoi-status", markup=False)
+                            yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Export AOI", id="raster-aoi-export", variant="primary")
+                                yield Button("Copy all settings", id="copy-aoi-all")
+                            with Collapsible(title="Geometry / advanced export settings", collapsed=True):
+                                yield Static("AOI geometry (EPSG:4326)")
+                                yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                                yield Button("Apply WKT", id="raster-aoi-wkt")
+                                yield Static("Output CRS (blank = preserve source)")
+                                yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
+                                yield Static("Resampling (only for reprojection)")
+                                yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                    with Vertical(id="raster-properties-pane"):
                         with Collapsible(title="Layers / XYZ basemap", collapsed=True):
                             with Horizontal(classes="raster-row"):
                                 yield Button("Enable basemap", id="raster-osm-toggle")
@@ -675,43 +706,7 @@ class AwsBrowser(App):
                                 yield Button("Height ×", id="raster-terrain-height")
                                 yield Button("Earth home", id="raster-terrain-home")
                             yield Static("No DEM loaded", id="terrain-status", markup=False)
-                        with Horizontal(classes="raster-row"):
-                            yield Button("←", id="raster-pan-left")
-                            yield Button("↑", id="raster-pan-up")
-                            yield Button("↓", id="raster-pan-down")
-                            yield Button("→", id="raster-pan-right")
-                        yield Static("", id="map-pointer", markup=False)
-                        yield RasterCanvas("", id="raster-image", markup=False)
-                        if TGPImage is not None:
-                            yield ClickableKitty(id="native-kitty")
-                            yield ClickableSixel(id="native-sixel")
-                        yield Static("", id="pixel-inspector", markup=False)
-                    with Vertical(id="raster-aoi-pane"):
-                        with Collapsible(title="AOI workspace", collapsed=False):
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
-                                yield Button("Undo", id="raster-aoi-undo")
-                                yield Button("Clear", id="raster-aoi-clear")
-                            yield Static("", id="aoi-status", markup=False)
-                            yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Export AOI", id="raster-aoi-export", variant="primary")
-                                yield Button("Copy all settings", id="copy-aoi-all")
-                            with Collapsible(title="Geometry / advanced export settings", collapsed=True):
-                                yield Static("AOI geometry (EPSG:4326)")
-                                yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                                yield Button("Apply WKT", id="raster-aoi-wkt")
-                                yield Static("Output CRS (blank = preserve source)")
-                                yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
-                                yield Static("Resampling (only for reprojection)")
-                                yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                    with Vertical(id="raster-properties-pane"):
                         with Collapsible(title="Display settings", collapsed=True):
-                            with Horizontal(classes="raster-row"):
-                                yield Button("←", id="raster-pan-left")
-                                yield Button("↑", id="raster-pan-up")
-                                yield Button("↓", id="raster-pan-down")
-                                yield Button("→", id="raster-pan-right")
                             with Horizontal(classes="raster-row"):
                                 yield Button("Band −", id="raster-band-prev")
                                 yield Button("Band +", id="raster-band-next")
