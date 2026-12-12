@@ -2150,6 +2150,14 @@ class AwsBrowser(App):
             self.schedule_control(control)
 
     def schedule_control(self, control):
+        # Deduplicate at the shared dispatch boundary, including alternate click paths.
+        if control and control != "stop-operations":
+            now = time.monotonic()
+            presses = getattr(self, "_control_press_times", {})
+            if now - presses.get(control, -100.0) < .35:
+                return
+            presses[control] = now
+            self._control_press_times = presses
         if control == "stop-operations":
             self.action_stop_operations()
         elif control == "preview-file" or (control and control.startswith("raster-")):
@@ -2163,13 +2171,6 @@ class AwsBrowser(App):
         if control and control.startswith("actions-"):
             self.open_actions(control[8:])
             return
-        if control in ("raster-osm-toggle", "raster-layer-toggle", "raster-opacity-down", "raster-opacity-up"):
-            import time
-            now = time.monotonic()
-            previous = getattr(self, "_last_layer_press", ("", 0))
-            if previous[0] == control and now - previous[1] < .25:
-                return
-            self._last_layer_press = (control, now)
         self.schedule_control(control)
 
     async def dispatch_control(self, control):
