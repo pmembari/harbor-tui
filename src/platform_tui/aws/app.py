@@ -593,6 +593,29 @@ class TerminalInput(CopyableInput):
 class ObjectTable(DataTable):
     """Show listing metadata without opening the object or changing selection."""
 
+    def on_click(self, event: events.Click):
+        """Open an image on a second click on the same object."""
+        index = event.style.meta.get("row")
+        app = self.app
+        if event.button != 1 or app.mode != "objects" or not isinstance(index, int) or not 0 <= index < len(app.visible_rows):
+            self._last_image_click = None
+            return
+        row = app.visible_rows[index]
+        key = row.get("key", "")
+        if row.get("kind") != "object" or Path(key).suffix.lower() not in (".tif", ".tiff", ".geotiff", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
+            self._last_image_click = None
+            return
+        target = (app.bucket, key)
+        now = time.monotonic()
+        previous = getattr(self, "_last_image_click", None)
+        self._last_image_click = (target, now)
+        if previous and previous[0] == target and now - previous[1] <= 0.5:
+            self._last_image_click = None
+            event.stop()
+            app.selected = row
+            if app.preview_target != target:
+                app.schedule_control("preview-file")
+
     def on_mouse_move(self, event: events.MouseMove):
         row_index = event.style.meta.get("row")
         rows = self.app.visible_rows
@@ -1219,7 +1242,7 @@ class AwsBrowser(App):
             if row["kind"] == "folder":
                 self.prefix = row["key"]
                 await self.show_objects()
-            else:
+            elif self.preview_target != (self.bucket, row.get("key")):
                 await self.inspect_object()
         else:
             self._details(row)
