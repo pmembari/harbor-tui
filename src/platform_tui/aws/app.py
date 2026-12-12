@@ -18,7 +18,7 @@ import subprocess
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll, Container
 from textual.screen import ModalScreen
 from textual import events
 from textual.widgets import Collapsible, Button, DataTable, Footer, Header, Input, Static, RichLog
@@ -344,10 +344,10 @@ class PaneDivider(Static):
 class ExplorerActions(ModalScreen):
     """Compact, searchable action sheet; returns an existing action identifier."""
     CSS = """
-    ExplorerActions { align: center middle; }
+    ExplorerActions { align: center top; padding-top: 2; }
     ExplorerActions > Vertical { width: 76; max-width: 95%; height: auto; max-height: 85%; background: #171d25; border: round #475569; padding: 1 2; }
     ExplorerActions VerticalScroll { height: auto; max-height: 24; }
-    ExplorerActions Button { width: 1fr; height: 3; text-align: left; }
+    ExplorerActions Button { width: 1fr; height: 1; min-height: 1; border: none; text-align: left; }
     ExplorerActions .action-heading { color: #5eead4; height: 1; text-style: bold; }
     """
     BINDINGS = [("escape", "cancel", "Close")]
@@ -375,6 +375,12 @@ class ExplorerActions(ModalScreen):
         for button in self.query("VerticalScroll Button"):
             button.display = term in str(button.label).casefold()
 
+    def on_input_submitted(self, event):
+        for button in self.query("VerticalScroll Button"):
+            if button.display and not button.disabled:
+                self.dismiss(button.id[5:])
+                return
+
     def on_button_pressed(self, event):
         event.stop()
         control = event.button.id
@@ -397,7 +403,7 @@ class AwsBrowser(App):
     #toolbar { padding: 0 1; }
     #toolbar .row { margin: 0; height: 3; }
     #toolbar .command-row { height: 3; }
-    #toolbar .command-row Button { width: auto; min-width: 12; margin-right: 1; }
+    #toolbar .command-row Button { width: auto; min-width: 8; margin-right: 0; border: none; }
     #toolbar #filter { width: 1fr; }
     #toolbar #path { color: #5eead4; }
     #toolbar #heading { height: 1; }
@@ -409,8 +415,14 @@ class AwsBrowser(App):
     #split-y { height: 1; background: #334155; color: #5eead4; content-align: center middle; }
     PaneDivider:hover { background: #164e63; }
     #split-y.hidden-pane { display: none; }
-    #table { width: 2fr; height: 1fr; margin: 0 1; }
-    #details { width: 1fr; height: 1fr; margin: 0 1 0 0; }
+    #table { width: 1fr; height: 1fr; margin: 0; border: none; }
+    #details { width: 2fr; height: 1fr; margin: 0; border: none; }
+    #editor-tabs { height: 3; background: #171d25; }
+    #editor-tabs Button { width: 1fr; min-width: 5; border: none; }
+    #editor-tabs Button.active { background: #164e63; color: #5eead4; }
+    #raster-map-pane, #raster-aoi-pane, #raster-properties-pane { height: auto; }
+    #raster-properties-pane, #raster-aoi-pane { display: none; }
+    #workbench-status { height: 1; background: #164e63; color: #e5e7eb; }
     #file-inspector { display: none; height: auto; padding: 0 1; }
     #file-preview-note, #file-preview-content { height: auto; }
     #raster-inspector { display: none; height: auto; padding: 0 1; }
@@ -474,10 +486,8 @@ class AwsBrowser(App):
                 yield Button("Back", id="back")
                 yield Button("Refresh", id="refresh")
                 yield Button("Preview", id="preview-file", variant="primary")
-                yield Button("Browse ▾", id="actions-browse")
-                yield Button("Transfer ▾", id="actions-transfer")
-                yield Button("View ▾", id="actions-view")
-                yield Button("Session ▾", id="actions-session")
+                yield Button("Commands ^K", id="commands")
+                yield Button("Logs", id="hide-logs")
                 yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
             yield DataTable(id="table", cursor_type="row")
@@ -490,57 +500,64 @@ class AwsBrowser(App):
                     yield Static("", id="file-preview-note", markup=False)
                     yield Static("", id="file-preview-content", markup=False)
                 with Vertical(id="raster-inspector"):
-                    yield Static("RASTER INSPECTOR  |  GeoKit", id="raster-header")
-                    with Horizontal(classes="raster-row"):
-                        yield Button("−", id="raster-zoom-out")
-                        yield Button("+", id="raster-zoom-in", variant="primary")
-                        yield Button("Fit", id="raster-fit")
-                        yield Button("Close", id="raster-close")
-                    yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
-                    yield RasterCanvas("", id="raster-image", markup=False)
-                    if TGPImage is not None:
-                        yield ClickableKitty(id="native-kitty")
-                        yield ClickableSixel(id="native-sixel")
-                    with Collapsible(title="AOI workspace", collapsed=False):
+                    yield Static("RASTER EDITOR  |  GeoKit", id="raster-header")
+                    with Horizontal(id="editor-tabs"):
+                        yield Button("Raster", id="editor-raster", classes="active")
+                        yield Button("AOI", id="editor-aoi")
+                        yield Button("Properties", id="editor-properties")
+                    with Vertical(id="raster-map-pane"):
                         with Horizontal(classes="raster-row"):
-                            yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
-                            yield Button("Undo", id="raster-aoi-undo")
-                            yield Button("Clear", id="raster-aoi-clear")
-                        yield Static("", id="aoi-status", markup=False)
-                        yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
-                        with Horizontal(classes="raster-row"):
-                            yield Button("Export AOI", id="raster-aoi-export", variant="primary")
-                            yield Button("Copy all settings", id="copy-aoi-all")
-                        with Collapsible(title="Geometry / advanced export settings", collapsed=True):
-                            yield Static("AOI geometry (EPSG:4326)")
-                            yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                            yield Button("Apply WKT", id="raster-aoi-wkt")
-                            yield Static("Output CRS (blank = preserve source)")
-                            yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
-                            yield Static("Resampling (only for reprojection)")
-                            yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                    with Collapsible(title="Display settings", collapsed=True):
-                        with Horizontal(classes="raster-row"):
-                            yield Button("←", id="raster-pan-left")
-                            yield Button("↑", id="raster-pan-up")
-                            yield Button("↓", id="raster-pan-down")
-                            yield Button("→", id="raster-pan-right")
-                        with Horizontal(classes="raster-row"):
-                            yield Button("Band −", id="raster-band-prev")
-                            yield Button("Band +", id="raster-band-next")
-                            yield Button("Palette ◀", id="raster-palette-prev")
-                            yield Button("Palette ▶", id="raster-palette-next")
-                        with Horizontal(classes="raster-row"):
-                            yield Button("Contrast −", id="raster-stretch-down")
-                            yield Button("Contrast +", id="raster-stretch-up")
-                        with Horizontal(classes="raster-row"):
-                            yield Button("Renderer: Classic", id="raster-renderer")
-                    with Collapsible(title="Raster information", collapsed=True):
-                        yield Static("", id="raster-legend", markup=False)
-                        yield Static("", id="raster-pixel", markup=False)
-                        yield Static("", id="raster-histogram", markup=False)
-                        yield Static("", id="raster-stats", markup=False)
-                        yield Static("", id="raster-info", markup=False)
+                            yield Button("−", id="raster-zoom-out")
+                            yield Button("+", id="raster-zoom-in", variant="primary")
+                            yield Button("Fit", id="raster-fit")
+                            yield Button("Close", id="raster-close")
+                        yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                        yield RasterCanvas("", id="raster-image", markup=False)
+                        if TGPImage is not None:
+                            yield ClickableKitty(id="native-kitty")
+                            yield ClickableSixel(id="native-sixel")
+                    with Vertical(id="raster-aoi-pane"):
+                        with Collapsible(title="AOI workspace", collapsed=False):
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
+                                yield Button("Undo", id="raster-aoi-undo")
+                                yield Button("Clear", id="raster-aoi-clear")
+                            yield Static("", id="aoi-status", markup=False)
+                            yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Export AOI", id="raster-aoi-export", variant="primary")
+                                yield Button("Copy all settings", id="copy-aoi-all")
+                            with Collapsible(title="Geometry / advanced export settings", collapsed=True):
+                                yield Static("AOI geometry (EPSG:4326)")
+                                yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                                yield Button("Apply WKT", id="raster-aoi-wkt")
+                                yield Static("Output CRS (blank = preserve source)")
+                                yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
+                                yield Static("Resampling (only for reprojection)")
+                                yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                    with Vertical(id="raster-properties-pane"):
+                        with Collapsible(title="Display settings", collapsed=True):
+                            with Horizontal(classes="raster-row"):
+                                yield Button("←", id="raster-pan-left")
+                                yield Button("↑", id="raster-pan-up")
+                                yield Button("↓", id="raster-pan-down")
+                                yield Button("→", id="raster-pan-right")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Band −", id="raster-band-prev")
+                                yield Button("Band +", id="raster-band-next")
+                                yield Button("Palette ◀", id="raster-palette-prev")
+                                yield Button("Palette ▶", id="raster-palette-next")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Contrast −", id="raster-stretch-down")
+                                yield Button("Contrast +", id="raster-stretch-up")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Renderer: Classic", id="raster-renderer")
+                        with Collapsible(title="Raster information", collapsed=True):
+                            yield Static("", id="raster-legend", markup=False)
+                            yield Static("", id="raster-pixel", markup=False)
+                            yield Static("", id="raster-histogram", markup=False)
+                            yield Static("", id="raster-stats", markup=False)
+                            yield Static("", id="raster-info", markup=False)
         yield PaneDivider("y", id="split-y")
         yield Static("Activity log (session)", id="activity-title", classes="panel-title")
         yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
@@ -860,6 +877,14 @@ class AwsBrowser(App):
                 await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
         self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ("./" if action == "Download" else "")), confirmed)
 
+    def select_editor(self, tab):
+        # AOI editing keeps the map visible; properties are a separate panel.
+        self.query_one("#raster-map-pane").display = tab != "properties"
+        self.query_one("#raster-aoi-pane").display = tab == "aoi"
+        self.query_one("#raster-properties-pane").display = tab == "properties"
+        for name in ("raster", "aoi", "properties"):
+            self.query_one("#editor-" + name).set_class(name == tab, "active")
+
     def close_raster(self):
         """Return to the normal metadata pane and invalidate pending preview."""
         self.raster_generation += 1
@@ -873,8 +898,8 @@ class AwsBrowser(App):
         self.query_one("#raster-inspector", Vertical).display = False
         self.query_one("#metadata", Static).display = True
         self.query_one("#details-title", Static).update("Details")
-        self.query_one("#table", DataTable).styles.width = "2fr"
-        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+        self.query_one("#table", DataTable).styles.width = "1fr"
+        self.query_one("#details", VerticalScroll).styles.width = "2fr"
 
     def _render_inline_raster(self, result):
         self.raster_result = result
@@ -1052,7 +1077,7 @@ class AwsBrowser(App):
         try:
             result = await asyncio.to_thread(
                 raster_preview, self.cloud, ctx["bucket"], ctx["key"],
-                max(16, min(160, self.size.width // 2 - 7)),
+                max(16, min(160, int(self.size.width * .72) - 7)),
                 max(16, min(100, (self.size.height - 25)*2)),
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
                 colormap=ctx["colormap"], stretch=ctx["stretch"],
@@ -1215,10 +1240,11 @@ class AwsBrowser(App):
                 bucket=bucket, key=key, band=1, zoom=1.0,
                 center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache())
             self.query_one("#raster-inspector", Vertical).display = True
+            self.select_editor("raster")
             self.query_one("#metadata", Static).display = False
             self.query_one("#details-title", Static).update("Raster inspector")
             self.query_one("#table", DataTable).styles.width = "1fr"
-            self.query_one("#details", VerticalScroll).styles.width = "1fr"
+            self.query_one("#details", VerticalScroll).styles.width = "3fr"
             self.raster_result = None
             await self._load_inline_raster()
             return
@@ -1226,7 +1252,7 @@ class AwsBrowser(App):
         self.query_one("#metadata", Static).display = False
         self.query_one("#details-title", Static).update("File preview")
         self.query_one("#table", DataTable).styles.width = "1fr"
-        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+        self.query_one("#details", VerticalScroll).styles.width = "3fr"
         note = self.query_one("#file-preview-note", Static)
         content = self.query_one("#file-preview-content", Static)
         note.update(key + "\nLoading preview…")
@@ -1399,6 +1425,12 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control == "commands":
+            self.open_actions()
+            return
+        if control in ("editor-raster", "editor-aoi", "editor-properties"):
+            self.select_editor(control.removeprefix("editor-"))
+            return
         if control and control.startswith("copy-aoi-"):
             ctx = self.raster_context
             if not ctx or not self.raster_result:
@@ -1485,7 +1517,7 @@ class AwsBrowser(App):
             self.query_one("#activity-title").set_class(hidden, "hidden-pane")
             self.query_one("#explorer-body").remove_class("hidden-pane")
         elif control == "reset-layout":
-            self.query_one("#table").styles.width = "2fr"
+            self.query_one("#table").styles.width = "1fr"
             log = self.query_one("#activity-log")
             log.styles.height = 8
             log.remove_class("expanded", "hidden-pane")
