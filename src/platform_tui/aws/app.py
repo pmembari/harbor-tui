@@ -1944,7 +1944,7 @@ class AwsBrowser(App):
         path = ctx["dem_path"]
         provider = ctx.get("dem_provider","Local GeoTIFF")
         resolution = ctx.get("dem_resolution","Adaptive")
-        settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",1)))
+        settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",2)))
         reference = ctx.get("terrain_reference", "earth")
         pane = self.query_one("#raster-map-pane").content_size
         viewport = (max(64,pane.width*8),max(64,(pane.height-2)*16))
@@ -1952,7 +1952,7 @@ class AwsBrowser(App):
             if settings[0] == "3D":
                 from .maplibre_view import render
                 colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
-                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"), viewport, ctx.get("vector_layers"))
+                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"), viewport, ctx.get("vector_layers"), exaggeration=settings[4])
                 return image, float("nan"), float("nan"), f"MapLibre | {reference} | {max(1,100+10*ctx.get('maplibre_zoom_offset',0)):.4g}% zoom | {ctx['colormap']} | Raster {ctx.get('opacity',65) if ctx.get('layer_visible',True) else 0}%"
             info = result["raster_info"]
             shape = result["pixels"].shape
@@ -2127,7 +2127,7 @@ class AwsBrowser(App):
                 ctx["terrain_azimuth"] = 30
                 ctx["terrain_pitch"] = 45
             elif action == "height":
-                ctx["terrain_height"] = {1:2,2:4,4:1}.get(ctx.get("terrain_height",1),1)
+                ctx["terrain_height"] = {1:2,2:4,4:1}.get(ctx.get("terrain_height",2),1)
             ctx.pop("_terrain_result",None)
             if ctx.get("terrain_surface") == "Off":
                 ctx.pop("dem_path",None)
