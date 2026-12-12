@@ -5,10 +5,45 @@ import sys
 import json
 import pickle
 import tempfile
+import os
+import hashlib
+import shutil
 from pathlib import Path
 
 from .cancellation import OperationStopped
 
+
+def _copy_to(path, stream):
+    with open(path, "rb") as source:
+        shutil.copyfileobj(source, stream)
+
+def _atomic_cache(path, writer):
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            name = stream.name
+            writer(stream)
+        os.replace(name, path)
+    except OSError:
+        pass  # Cache failure must not prevent displaying the raster.
+    finally:
+        if name and os.path.exists(name):
+            os.unlink(name)
+
+def _prune_cache(root, current):
+    try:
+        files = [(p.stat().st_mtime, p.stat().st_size, p) for p in root.iterdir()
+                 if p.suffix in (".npz", ".tif") and p.is_file()]
+        total = sum(size for _, size, _ in files)
+        for _, size, path in sorted(files):
+            if total <= 4*1024**3:
+                break
+            if path != current:
+                path.unlink(missing_ok=True)
+                total -= size
+        current.touch(exist_ok=True) if current.exists() else None
+    except OSError:
+        pass
 
 def _child(connection, bucket, key, destination, local_path=None):
     try:
@@ -20,11 +55,48 @@ def _child(connection, bucket, key, destination, local_path=None):
                                 aws_secret_access_key=secret,
                                 aws_session_token=token, region_name=region)
         cloud = Cloud(region=region, endpoint=endpoint, session=session)
+        # Validate remote identity with HEAD, but avoid GET on a cache hit.
+        meta = cloud.request("head_object", Bucket=bucket, Key=key)
+        identity = [region, endpoint, access, bucket, key, meta.get("ETag"),
+                    meta.get("VersionId"), meta["ContentLength"]]
+        digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        root = Path(os.environ.get("PLATFORM_TUI_RASTER_CACHE",
+                    str(Path(os.environ.get("XDG_CACHE_HOME", str(Path.home()/".cache")))/"platform-tui"/"rasters")))
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cached = root / (digest + (".tif" if local_path else ".npz"))
         if local_path:
-            cloud.download(bucket, key, local_path)
-            scene, fetched = ("local", local_path), Path(local_path).stat().st_size
+            if cached.is_file() and cached.stat().st_size == meta["ContentLength"]:
+                shutil.copyfile(cached, local_path)
+                fetched = 0
+            else:
+                cloud.download(bucket, key, local_path)
+                fetched = Path(local_path).stat().st_size
+                if fetched == meta["ContentLength"]:
+                    _atomic_cache(cached, lambda f: _copy_to(local_path, f))
+            scene = ("local", local_path)
         else:
-            scene, fetched = _load_scene(cloud, bucket, key, RasterCache())
+            import numpy as np
+            from affine import Affine
+            scene = None
+            if cached.is_file():
+                try:
+                    with np.load(cached, allow_pickle=False) as data:
+                        infos = json.loads(str(data["infos"].item()))
+                        arrays = [np.ma.array(data[f"band{i}"], mask=data[f"mask{i}"])
+                                  for i in range(len(infos))]
+                        scene = (arrays, infos, Affine(*data["affine"].tolist()))
+                    fetched = 0
+                except (OSError, ValueError, KeyError, TypeError):
+                    scene = None
+            if scene is None:
+                scene, fetched = _load_scene(cloud, bucket, key, RasterCache())
+                arrays, infos, affine = scene
+                payload = {"infos": np.asarray(json.dumps(infos)), "affine": np.asarray(tuple(affine)[:6])}
+                for i, arr in enumerate(arrays):
+                    payload[f"band{i}"] = np.asarray(arr.data)
+                    payload[f"mask{i}"] = np.ma.getmaskarray(arr)
+                _atomic_cache(cached, lambda f: np.savez(f, **payload))
+        _prune_cache(root, cached)
         with open(destination, "wb") as stream:
             pickle.dump((True, scene, fetched), stream, protocol=5)
     except Exception as exc:
