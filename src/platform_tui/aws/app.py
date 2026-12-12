@@ -56,11 +56,12 @@ if TGPImage is not None:
             self.app.clear_aoi_pointer()
 
         def on_mouse_down(self, event):
-            if event.button != 1:
+            if event.button not in (1, 2):
                 return
+            self._pan_button = event.button == 2
             self._drag_start = (event.screen_x, event.screen_y)
             self._dragged = False
-            self._vertex = self.app.aoi_vertex_at(self, event.x, event.y)
+            self._vertex = None if self._pan_button else self.app.aoi_vertex_at(self, event.x, event.y)
             self.capture_mouse()
 
         def on_mouse_up(self, event):
@@ -78,10 +79,16 @@ if TGPImage is not None:
             event.stop()
 
         def on_click(self, event):
-            if not self._dragged:
+            if not self._dragged and event.button == 1:
                 self.app.inspect_native_pixel(self, event.x, event.y)
             self._dragged = False
             event.stop()
+
+        def on_double_click(self, event):
+            ctx = self.app.raster_context
+            if ctx and ctx.get("drawing"):
+                self.app.finish_aoi()
+                event.stop()
 
         def on_mouse_scroll_up(self, event):
             event.stop()
@@ -972,7 +979,7 @@ class AwsBrowser(App):
 
     def queue_wheel_zoom(self, widget, x, y, steps):
         ctx = self.raster_context
-        if not ctx or not self.raster_result or ctx.get("drawing"):
+        if not ctx or not self.raster_result:
             return
         info = self.raster_result["raster_info"]
         w, h = widget.content_size
@@ -997,12 +1004,12 @@ class AwsBrowser(App):
         self._wheel_timer = self.set_timer(.20, lambda: self.flush_wheel_zoom(ctx))
 
     def flush_wheel_zoom(self, ctx):
-        if self.raster_context is ctx and not ctx.get("drawing"):
+        if self.raster_context is ctx:
             self.run_worker(self._load_inline_raster(), group="map-navigation", exclusive=True)
 
     async def map_drag(self, widget, dx, dy):
         ctx = self.raster_context
-        if not ctx or not self.raster_result or ctx.get("drawing"):
+        if not ctx or not self.raster_result:
             return
         info = self.raster_result["raster_info"]
         w,h = widget.content_size
@@ -1162,7 +1169,7 @@ class AwsBrowser(App):
             ctx["drawing"] = True
             self.query_one("#raster-aoi-draw", Button).label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
             self._render_inline_raster(self.raster_result)
-            self.query_one("#aoi-status", Static).update("Click vertices; click the first vertex or Finish AOI to close." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
+            self.query_one("#aoi-status", Static).update("Click vertices; wheel to zoom, drag to pan; click first vertex or Finish AOI to close." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
             return
         if control in ("raster-aoi-undo", "raster-aoi-clear"):
             points = ctx.setdefault("aoi", [])
@@ -1218,7 +1225,7 @@ class AwsBrowser(App):
             ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
             await self._load_inline_raster()
             return
-        if ctx.get("drawing") and (control.startswith(("raster-zoom", "raster-pan", "raster-band")) or control == "raster-fit"):
+        if ctx.get("drawing") and control.startswith("raster-band"):
             return
         info = self.raster_result["raster_info"]
         if control == "raster-zoom-in":
