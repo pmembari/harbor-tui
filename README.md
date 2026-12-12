@@ -47,9 +47,12 @@ Use Copy logs, Copy view, Copy both, or Save report in the inline toolbar. Save 
 
 ## Platform TUI development preview (develop branch)
 
-The new **`platform-tui`** (alias **`ptui`**) command opens a two-workspace menu:
-**Harbor Registry** and **AWS & S3**. The original `harbor-tui` command and existing
-Harbor CLI remain available. This is an independently developed Textual/Boto3
+The **`platform-tui`** command (alias **`ptui`**) opens one permanent
+explorer instead of a workspace-selection or full-screen authentication page.
+Use the small Harbor and S3 icons in the top toolbar to switch in place;
+the **Authentication** dropdown lets you select credential sources, profiles,
+regions, custom endpoints, and known buckets. The Terminal/Logs panel is shared.
+The original `harbor-tui` command and existing Harbor CLI remain available. This is an independently developed Textual/Boto3
 implementation inspired by [S3Duck TUI](https://github.com/nexusriot/s3duck-tui);
 its Go code is not incorporated.
 
@@ -62,13 +65,15 @@ platform-tui --registry cr.terradue.com harbor
 platform-tui --profile default --region eu-west-1 aws
 ```
 
-The main menu offers a registry URL, AWS profile, region, and optional S3 endpoint.
-Harbor requests credentials only when selected. The AWS workspace starts with
-buckets and offers S3 prefixes/objects, object HEAD metadata, versions, STS
-identity, and a bounded read-only EC2 instance list. Press Enter to open a bucket
-or prefix and inspect an object; use clickable buttons or `b`, `i`, `e`, `r`,
-`Esc`, `q`. Copies and saved reports contain logical JSON, not screenshots;
-review exports before sharing.
+Startup is offline and does not automatically request cloud credentials.
+For Harbor, choose Docker credentials, environment variables, or username and
+CLI secret. For S3, choose the AWS default chain, named profile, environment,
+existing SSO profile, or direct session-only access keys. Known S3 buckets can be
+opened directly even if listing all buckets is denied. Press Enter to browse
+objects, and preview rasters with the inline AOI workspace. Shortcuts include
+`Ctrl+1` Harbor, `Ctrl+2` S3, `Ctrl+A` Authentication, `Ctrl+J` Terminal,
+`Ctrl+G` Stop and `Ctrl+K` Commands. Copies and reports contain redacted
+structured data, not screenshots; review exports before sharing.
 
 ```bash
 aws configure --profile development
@@ -85,12 +90,14 @@ platform-tui --profile development --region eu-west-1 aws ec2 instances
 platform-tui --profile minio --endpoint-url https://s3.example.org aws
 ```
 
-**Safety and scope:** AWS/S3 integration is **read-only**, requires existing AWS
-credentials and IAM permissions, and has not been live-tested against an AWS account.
-No writes, deletes, uploads, sync or arbitrary `aws` command execution are provided.
-S3 uses Boto3; STS/EC2 use standard AWS endpoints even if an S3-compatible
-endpoint is configured. HTTP S3 endpoints are permitted only on localhost.
-List views and object versions are bounded/paginated as described in the UI.
-The menu currently switches between two full-screen Textual workspaces;
-a shared in-place workspace shell is a future refactor.
+**Safety and scope:** Cloud operations use the selected credential source and
+are constrained by actual IAM or Harbor permissions. S3 supports listing,
+metadata inspection, version inspection, downloads, explicitly confirmed uploads
+and non-overwriting copies; recursive sync and deletion are not implemented.
+Inline GeoTIFF preview and AOI export require the optional raster dependencies.
+The terminal accepts explicit, local commands without a shell or injected cloud
+secrets, so install and run only tools you trust. S3 uses Boto3, while STS and EC2
+operations are unavailable for custom S3 endpoints to avoid credential leakage.
+HTTP S3 endpoints are permitted only on localhost. Live cloud access and
+terminal-specific graphics still require validation in your environment.
 
