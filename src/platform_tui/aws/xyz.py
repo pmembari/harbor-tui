@@ -35,9 +35,11 @@ def tile(z, x, y, provider="osm", date=""):
                 raise ValueError("Oversized XYZ tile")
             control = response.headers.get("Cache-Control", "")
         image = Image.open(io.BytesIO(data))
-        if image.size != (256,256):
-            raise ValueError("Unexpected XYZ tile dimensions")
+        if image.width != image.height or image.width not in (256, 512, 1024):
+            raise ValueError(f"Unexpected {provider} tile dimensions: {image.size}")
         image = image.convert("RGBA" if provider == "railway" else "RGB")
+        if image.size != (256, 256):
+            image = image.resize((256, 256), Image.Resampling.LANCZOS)
         if "no-store" not in control and "no-cache" not in control:
             age = next((p.strip()[8:] for p in control.split(",") if p.strip().startswith("max-age=")), "604800")
             CACHE[key] = (time.monotonic()+max(0,int(age)), image)
