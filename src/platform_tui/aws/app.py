@@ -635,6 +635,13 @@ class AwsBrowser(App):
                             yield Button("Fit", id="raster-fit")
                             yield Button("Close", id="raster-close")
                         yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                        with Collapsible(title="Layers / XYZ basemap", collapsed=True):
+                            with Horizontal(classes="raster-row"):
+                                yield Button("OSM on/off", id="raster-osm-toggle")
+                                yield Button("Raster on/off", id="raster-layer-toggle")
+                                yield Button("Opacity −", id="raster-opacity-down")
+                                yield Button("Opacity +", id="raster-opacity-up")
+                            yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
                         if TGPImage is not None:
@@ -1163,6 +1170,19 @@ class AwsBrowser(App):
         for name in ("raster", "aoi", "properties"):
             self.query_one("#editor-" + name).set_class(name == tab, "active")
 
+    async def load_xyz_layer(self, ctx, result):
+        from .xyz import render_osm
+        try:
+            image = await asyncio.to_thread(render_osm, result["raster_info"], result["pixels"].shape)
+        except Exception:
+            if self.raster_context is ctx and self.raster_result is result and ctx.get("osm"):
+                self.query_one("#layer-status", Static).update("OSM unavailable; raster retained")
+            return
+        if self.raster_context is ctx and self.raster_result is result and ctx.get("osm"):
+            ctx["_osm_result"], ctx["_osm_image"] = result, image
+            self.query_one("#layer-status", Static).update("© OpenStreetMap contributors | Raster opacity " + str(ctx.get("opacity",100)) + "%")
+            self._render_inline_raster(result, pointer_only=True)
+
     def close_raster(self):
         """Return to the normal metadata pane and invalidate pending preview."""
         if self.raster_load_token is not None:
@@ -1203,6 +1223,16 @@ class AwsBrowser(App):
                     ctx["_pointer_base"] = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
                     ctx["_pointer_base_key"] = base_key
                 image = ctx["_pointer_base"].copy()
+                if ctx.get("osm") and ctx.get("_osm_result") is result:
+                    from PIL import Image
+                    import numpy as np
+                    base = ctx["_osm_image"].convert("RGB")
+                    opacity = ctx.get("opacity", 100) if ctx.get("layer_visible", True) else 0
+                    alpha = np.where(np.ma.getmaskarray(result["pixels"]), 0, round(255*opacity/100)).astype("uint8")
+                    image = Image.composite(image.convert("RGB"), base, Image.fromarray(alpha))
+                elif not ctx.get("layer_visible", True):
+                    from PIL import Image
+                    image = Image.new("RGB", image.size, "#10151c")
                 from PIL import ImageDraw
                 from affine import Affine
                 inverse = ~Affine(*info["transform"])
@@ -1226,6 +1256,8 @@ class AwsBrowser(App):
                 widget.image = None
         if pointer_only:
             return
+        if ctx.get("osm") and ctx.get("_osm_result") is not result and mode != "classic":
+            self.run_worker(self.load_xyz_layer(ctx, result), group="xyz-layer", exclusive=True)
         self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
         self.query_one("#raster-legend", Static).update(result["legend"])
         self.query_one("#raster-status", Static).update(
@@ -1539,6 +1571,21 @@ class AwsBrowser(App):
             self.close_raster()
             return
         if not ctx or not self.raster_result:
+            return
+        if control in ("raster-osm-toggle", "raster-layer-toggle", "raster-opacity-down", "raster-opacity-up"):
+            if ctx.get("renderer", "classic") == "classic":
+                self.notify("XYZ layers require native Kitty or Sixel graphics.")
+                return
+            if control == "raster-osm-toggle":
+                ctx["osm"] = not ctx.get("osm", False)
+                if ctx["osm"] and "opacity" not in ctx:
+                    ctx["opacity"] = 65
+            elif control == "raster-layer-toggle":
+                ctx["layer_visible"] = not ctx.get("layer_visible", True)
+            else:
+                ctx["opacity"] = max(0,min(100,ctx.get("opacity",100)+(10 if control.endswith("up") else -10)))
+            self.query_one("#layer-status", Static).update(("© OpenStreetMap contributors" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
+            self._render_inline_raster(self.raster_result)
             return
         if control == "raster-download-original":
             bucket, key = ctx["bucket"], ctx["key"]
