@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from pathlib import Path
+from textual import events
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -73,7 +75,15 @@ class SafeDiagnostics:
 
 class WorkspaceMenu(SafeDiagnostics, App):
     TITLE = "Platform TUI"
-    CSS = THEME
+    CSS = THEME + """
+    #home-panel { height: 1fr; align: center middle; }
+    #services { width: 100%; height: auto; align: center middle; }
+    .workspace-card { width: 36; height: auto; margin: 0 2; border: round #334155; align: center middle; }
+    .workspace-card:hover { border: round #5eead4; }
+    .workspace-icon { width: 30; height: 15; }
+    #services Button { width: 100%; height: 3; }
+    #harbor-connection { width: 70%; height: auto; }
+    """
     BINDINGS = [("q", "quit", "Quit"), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
 
     def __init__(self, registry="", profile="", region="", endpoint=""):
@@ -85,54 +95,56 @@ class WorkspaceMenu(SafeDiagnostics, App):
         self.choice = None
 
     def compose(self) -> ComposeResult:
+        from .aws.app import native_backend, TGPImage, SixelImage
+        backend = native_backend()
+        image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         yield Header()
         with Vertical(id="home-panel"):
-            yield Static("PLATFORM TUI  |  Choose a workspace", id="heading")
-            yield Static("One terminal, multiple platforms. Choose Harbor or AWS / S3.", classes="muted")
-            with Horizontal(classes="row", id="services"):
-                yield Button("Harbor Registry\nProjects / repositories / artifacts", id="harbor", variant="primary")
-                yield Button("AWS & S3\nBuckets / objects / identity / EC2", id="aws", variant="primary")
-            yield Static("Connection settings (no secrets are stored by this screen)", classes="muted")
-            with Vertical(id="settings"):
+            yield Static("Choose a workspace", id="heading")
+            with Horizontal(id="services"):
+                for choice, label in (("harbor", "Harbor"), ("aws", "S3 Object Storage")):
+                    with Vertical(classes="workspace-card"):
+                        path = Path(__file__).parent / "assets" / (choice + ".jpg")
+                        if image_type is not None and path.is_file():
+                            yield image_type(str(path), id=choice + "-icon", classes="workspace-icon")
+                        yield Button(label, id=choice, variant="primary")
+            with Vertical(id="harbor-connection"):
                 yield Static("Harbor registry (HTTPS host or URL)")
                 yield CopyableInput(value=self.registry, placeholder="registry.example.org", id="registry")
-                yield Static("AWS profile (blank = default credential chain)")
-                yield CopyableInput(value=self.profile, placeholder="default", id="profile")
-                yield Static("AWS region (optional)")
-                yield CopyableInput(value=self.region, placeholder="eu-west-1", id="region")
-                yield Static("S3-compatible endpoint (optional, HTTPS)")
-                yield CopyableInput(value=self.endpoint, placeholder="https://s3.example.org", id="endpoint")
-            yield Static("Harbor uses Docker credentials / CLI secret. AWS uses standard AWS profiles or SSO.", classes="muted")
-            with Horizontal(classes="row"):
-                yield Button("Copy view", id="diagnostic-copy")
-                yield Button("Save report", id="diagnostic-save")
+                with Horizontal(classes="row"):
+                    yield Button("Back", id="workspace-back")
+                    yield Button("Continue", id="harbor-connect", variant="primary")
         yield Footer()
+
+    def on_mount(self):
+        self.query_one("#harbor-connection").display = False
+
+    def on_click(self, event: events.Click):
+        widget = event.widget
+        if widget is not None and widget.id in ("harbor-icon", "aws-icon"):
+            self.choose_workspace(widget.id.removesuffix("-icon"))
+
+    def choose_workspace(self, choice):
+        if choice == "harbor":
+            self.query_one("#services").display = False
+            self.query_one("#harbor-connection").display = True
+            self.query_one("#registry").focus()
+        elif choice == "aws":
+            self.choice = "aws"
+            self.exit()
 
     def on_button_pressed(self, event):
         choice = event.button.id
-        if choice == "diagnostic-copy":
-            self.action_copy_view()
-            return
-        if choice == "diagnostic-save":
-            self.action_save_report()
-            return
-        if choice not in ("aws", "harbor"):
-            return
-        registry = self.query_one("#registry", Input).value.strip()
-        profile = self.query_one("#profile", Input).value.strip()
-        region = self.query_one("#region", Input).value.strip()
-        endpoint = self.query_one("#endpoint", Input).value.strip()
-        if choice == "harbor" and not registry:
-            self.notify("Enter the Harbor registry host before opening Harbor.", severity="warning")
-            return
-        if choice == "aws":
-            try:
-                check_endpoint(endpoint)
-            except ValueError as exc:
-                self.notify(str(exc), severity="error")
+        if choice in ("harbor", "aws"):
+            self.choose_workspace(choice)
+        elif choice == "workspace-back":
+            self.query_one("#harbor-connection").display = False
+            self.query_one("#services").display = True
+        elif choice == "harbor-connect":
+            registry = self.query_one("#registry", Input).value.strip()
+            if not registry:
+                self.notify("Enter the Harbor registry host.", severity="warning")
                 return
-        self.registry, self.profile, self.region, self.endpoint = registry, profile, region, endpoint
-        self.choice = choice
-        self.exit()
-
-
+            self.registry = registry
+            self.choice = "harbor"
+            self.exit()
