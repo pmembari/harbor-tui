@@ -57,10 +57,10 @@ def ensure_runtime():
         if not present:
             install("playwright", "install", "chromium")
 
-def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None):
-    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center).result()
+def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None):
+    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport).result()
 
-def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center):
+def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport):
     if not _session:
         ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -98,6 +98,11 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     zoom = max(0, min(22, zoom)) * fraction
     pitch = pitch * min(1, fraction*3)
     size = {"width":max(320,min(1600,w)),"height":max(240,min(1200,h))}
+    if viewport:
+        size = {"width":max(64,min(1920,int(viewport[0]))),"height":max(64,min(1200,int(viewport[1])))}
+    if percent <= 10:
+        zoom = min(zoom, math.log2(min(size.values())/512))
+        pitch = 0
     camera = {"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing}
     corners = [[left,top],[right,top],[right,bottom],[left,bottom]]
     texture = texture_digest, tuple(map(tuple,corners))
@@ -108,12 +113,13 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                 page.set_viewport_size(size)
             page.evaluate("""a => {
                 map.jumpTo(a.camera);
+                map.setTerrain(a.camera.zoom >= 5 ? {source:'dem',exaggeration:1} : null);
                 map.setPaintProperty('science','raster-opacity',a.opacity);
                 if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
             }""", {"camera":camera,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
             _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-            return Image.open(io.BytesIO(page.screenshot(timeout=10000))).convert("RGB")
+            return _capture(page)
         except Exception:
             _close()
     p = sync_playwright().start()
@@ -151,14 +157,14 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+sky_uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
-              window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,pitch:a.pitch,bearing:a.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
+              window.map = new maplibregl.Map({container:'map',minZoom:-2,center:a.center,zoom:a.zoom,pitch:a.pitch,bearing:a.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
                 satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
                 dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
                 science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}}]}});
-              map.on('style.load',()=>{map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});map.setTerrain({source:'dem',exaggeration:1});});
+              map.on('style.load',()=>{map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.zoom >= 5) map.setTerrain({source:'dem',exaggeration:1});});
             }""",{"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
             page.wait_for_function("window.map && map.isStyleLoaded()",timeout=45000)
-            return Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+            return _capture(page)
     except Exception:
         if _session:
             _close()
@@ -181,3 +187,12 @@ def _pick_location(x, y):
         const ll = map.unproject(point);
         return Number.isFinite(ll.lng) && Number.isFinite(ll.lat) && Math.abs(ll.lat)<=90 ? [ll.lng,ll.lat] : null;
     }""", [x,y])
+
+
+def _capture(page):
+    from playwright.sync_api import TimeoutError
+    try:
+        page.wait_for_function("map.areTilesLoaded() && !map.isMoving()", timeout=1800)
+    except TimeoutError:
+        pass
+    return Image.open(io.BytesIO(page.screenshot(timeout=10000))).convert("RGB")
