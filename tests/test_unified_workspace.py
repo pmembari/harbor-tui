@@ -1,0 +1,94 @@
+"""Offline smoke tests for the unified single-app workspace."""
+import asyncio
+
+from textual.widgets import Button, Select
+from platform_tui.workspace import PlatformWorkspace, HarborPane
+
+
+def test_starts_in_explorer_without_onboarding():
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.query_one("#platform-aws", Button)
+            assert app.query_one("#platform-harbor", Button)
+            assert app.query_one("#auth-panel").display is False
+            assert app.query_one("#explorer-body").display is True
+            assert app.query_one("#bottom-panel").display is True
+            assert not app.query("#home-panel")
+            assert not app.query("#services")
+    asyncio.run(scenario())
+
+
+def test_platform_switch_keeps_explorer_and_terminal():
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test() as pilot:
+            await pilot.click("#platform-harbor")
+            await pilot.pause()
+            assert app.active_platform == "harbor"
+            assert app.query_one("#harbor-holder").display
+            assert not app.query_one("#explorer-body").display
+            assert app.query_one("#bottom-panel").display
+            await pilot.click("#auth-toggle")
+            await pilot.pause()
+            assert app.query_one("#auth-panel").display
+            assert app.query_one("#auth-source", Select).value == "docker"
+            await pilot.click("#platform-aws")
+            await pilot.pause()
+            assert app.active_platform == "aws"
+            assert app.query_one("#explorer-body").display
+            assert app.query_one("#auth-panel").display is False
+    asyncio.run(scenario())
+
+
+def test_embedded_harbor_browser_reuses_project_navigation():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from textual.widgets import DataTable
+
+    class FakeHarbor:
+        url = "https://registry.example.org"
+        client = SimpleNamespace(aclose=AsyncMock())
+
+        async def projects(self):
+            return [{"name": "example", "repo_count": 1}]
+
+        async def repositories(self, project):
+            assert project == "example"
+            return [{"name": "example/repository", "artifact_count": 2}]
+
+    async def scenario():
+        app = PlatformWorkspace(initial_platform="harbor")
+        async with app.run_test() as pilot:
+            old = app.harbor_pane
+            await old.remove()
+            pane = HarborPane(FakeHarbor(), credentials=("tester", "fixture"))
+            await app.query_one("#harbor-holder").mount(pane)
+            app.harbor_pane = pane
+            await pilot.pause()
+            assert pane.query_one("#harbor-table", DataTable).row_count == 1
+            assert pane.level == 0
+            await pane.action_refresh()
+            assert pane.query_one("#harbor-table", DataTable).row_count == 1
+            assert app.query_one("#bottom-panel").display
+    asyncio.run(scenario())
+
+
+def test_native_platform_icons_decode_even_with_corrupt_assets():
+    from unittest.mock import patch
+    from platform_tui.workspace import platform_icon
+    with patch("PIL.Image.open", side_effect=OSError("invalid JPEG")):
+        for name in ("harbor", "aws"):
+            image = platform_icon(name)
+            image.load()
+            assert image.size == (96, 96)
+            assert image.mode == "RGB"
+
+
+def test_packaged_or_recovered_icons_are_decodable():
+    from platform_tui.workspace import platform_icon
+    for name in ("harbor", "aws"):
+        image = platform_icon(name)
+        image.load()
+        assert image.width > 0 and image.height > 0

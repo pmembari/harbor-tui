@@ -1,4 +1,4 @@
-# Harbor TUI
+# Platform TUI (Harbor TUI)
 
 Dual-mode Harbor OCI registry explorer and platform engineering CLI: mouse-friendly terminal UI plus scriptable project, repository, artifact and tag management.
 
@@ -44,3 +44,64 @@ See also the [visual UI guide](docs/tutorials/visual-ui.md) for annotated screen
 Python installation detects native clipboard utilities automatically; pip cannot install OS packages. On Debian/Ubuntu run `sudo apt install wl-clipboard xclip`; on Fedora use `sudo dnf install wl-clipboard xclip`; on Rocky Linux use trusted repositories (EPEL may be required); on Arch use `sudo pacman -S wl-clipboard xclip`. Run `harbor-tui --registry registry.example.org doctor` to check installed providers and display environment. The registry check requires credentials.
 
 Use Copy logs, Copy view, Copy both, or Save report in the inline toolbar. Save report creates a private temporary text file containing both view JSON and logs. Review all exports before sharing; redaction is best effort. OSC 52 fallback is unverified. For an optional Rocky runtime build use `docker build --build-arg INSTALL_CLIPBOARD=true -t harbor-tui .`; package availability depends on enabled repositories. Container clipboard access requires a separately configured desktop connection; do not use privileged containers or unrestricted X11 access. Headless builds omit desktop tools by default.
+
+## Platform TUI v0.2.0 (release candidate)
+
+The **`platform-tui`** command (alias **`ptui`**) opens one permanent
+explorer instead of a workspace-selection or full-screen authentication page.
+Use the small Harbor and S3 icons in the top toolbar to switch in place;
+the **Authentication** dropdown lets you select credential sources, profiles,
+regions, custom endpoints, and known buckets. The Terminal/Logs panel is shared.
+The original `harbor-tui` command and existing Harbor CLI remain available. This is an independently developed Textual/Boto3
+implementation inspired by [S3Duck TUI](https://github.com/nexusriot/s3duck-tui);
+its Go code is not incorporated.
+
+```bash
+git switch develop
+pip install -e .
+platform-tui
+# or jump into a workspace:
+platform-tui --registry cr.terradue.com harbor
+platform-tui --profile default --region eu-west-1 aws
+```
+
+Startup is offline and does not automatically request cloud credentials.
+For Harbor, choose Docker credentials, environment variables, or username and
+CLI secret. For S3, choose the AWS default chain, named profile, environment,
+existing SSO profile, or direct session-only access keys. Known S3 buckets can be
+opened directly even if listing all buckets is denied. Press Enter to browse
+objects, and preview rasters with the inline AOI workspace. Shortcuts include
+`Ctrl+1` Harbor, `Ctrl+2` S3, `Ctrl+A` Authentication, `Ctrl+J` Terminal,
+`Ctrl+G` Stop and `Ctrl+K` Commands. Copies and reports contain redacted
+structured data, not screenshots; review exports before sharing.
+
+```bash
+aws configure --profile development
+# For AWS IAM Identity Center / SSO:
+aws sso login --profile development
+
+platform-tui --profile development aws identity
+platform-tui --profile development aws s3 buckets
+platform-tui --profile development aws s3 ls example-bucket optional/prefix/
+platform-tui --profile development aws s3 inspect example-bucket path/file.tif
+platform-tui --profile development aws s3 versions example-bucket path/file.tif
+platform-tui --profile development --region eu-west-1 aws ec2 instances
+# S3-compatible endpoint (MinIO/Ceph); credentials still follow AWS providers:
+platform-tui --profile minio --endpoint-url https://s3.example.org aws
+```
+
+**Safety and scope:** Cloud operations use the selected credential source and
+are constrained by actual IAM or Harbor permissions. S3 supports listing,
+metadata inspection, version inspection, downloads, explicitly confirmed uploads
+and non-overwriting copies; recursive sync and deletion are not implemented.
+Inline GeoTIFF preview and AOI export require the optional raster dependencies.
+The terminal accepts explicit, local commands without a shell or injected cloud
+secrets, so install and run only tools you trust. S3 uses Boto3, while STS and EC2
+operations are unavailable for custom S3 endpoints to avoid credential leakage.
+HTTP S3 endpoints are permitted only on localhost. Live cloud access and
+terminal-specific graphics still require validation in your environment.
+
+
+## GeoKit mapping
+
+Install `python -m pip install -e '.[raster]'` and double-click a GeoTIFF in S3 Storage. See the [GeoKit guide](docs/tutorials/geokit.md) for 2D/3D navigation, layer ordering, opacity, COG caching and geographic vectors. See [release history](CHANGELOG.md).

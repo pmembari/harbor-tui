@@ -5,23 +5,29 @@ build-backend = "hatchling.build"
 [project]
 name = "harbor-tui"
 dynamic = ["version"]
-description = "Dual-mode Harbor terminal explorer and platform engineering CLI"
+description = "Platform TUI: dual Harbor and AWS/S3 interactive terminal explorer"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["textual>=0.89,<9", "httpx>=0.27,<1"]
+dependencies = ["textual>=0.89,<9", "httpx>=0.27,<1", "boto3>=1.35,<2", "textual-image>=0.8,<1"]
+
+[project.optional-dependencies]
+raster = ["rasterio>=1.4,<2"]
+graphics = ["rasterio>=1.4,<2", "textual-image>=0.8,<1"]
 
 [project.scripts]
-harbor-tui = "harbor_tui.cli:main"
+harbor-tui = "platform_tui.harbor.cli:main"
+platform-tui = "platform_tui.cli:main"
+ptui = "platform_tui.cli:main"
 
 [project.urls]
 Documentation = "https://pmembari.github.io/harbor-tui/"
 Source = "https://github.com/pmembari/harbor-tui"
 
 [tool.hatch.version]
-path = "src/harbor_tui/__about__.py"
+path = "src/platform_tui/__about__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/harbor_tui"]
+packages = ["src/platform_tui"]
 
 [tool.hatch.envs.test]
 dependencies = ["pytest>=8,<10"]
