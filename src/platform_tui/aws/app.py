@@ -567,7 +567,7 @@ class AwsBrowser(App):
     #raster-map-pane { height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
     #raster-status { color: #94a3b8; height: auto; }
-    #native-kitty, #native-sixel { display: none; width: 100%; height: 1fr; min-height: 0; }
+    #native-kitty, #native-sixel { display: none; width: auto; height: auto; max-width: 100%; max-height: 100%; min-height: 0; }
     #raster-image { height: 1fr; min-height: 0; width: 100%; background: #10151c; padding: 1 0; }
     #raster-legend, #raster-histogram, #raster-stats, #raster-info, #raster-pixel { height: auto; margin: 1 0 0 0; }
     #raster-histogram { color: #5eead4; }
@@ -1359,6 +1359,23 @@ class AwsBrowser(App):
                     terrain_image = ctx.get("_terrain_image")
                     if terrain_image is not None:
                         image = terrain_image
+                # Fit the image into the remaining map area using physical cell aspect.
+                pane = self.query_one("#raster-map-pane")
+                available_w = max(1, pane.content_size.width)
+                available_h = max(1, pane.content_size.height - sum(c.outer_size.height for c in pane.children if c.display and c.id not in ("native-kitty", "native-sixel", "raster-image", "pixel-inspector")))
+                cell_ratio = 0.5
+                try:
+                    import fcntl, termios, struct
+                    rows, cols, pxw, pxh = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\x00"*8))
+                    if rows and cols and pxw and pxh:
+                        cell_ratio = (pxw/cols)/(pxh/rows)
+                except (OSError, ValueError, ImportError):
+                    pass
+                aspect = image.width / max(1, image.height)
+                fit_w = min(available_w, max(1, int(available_h*aspect/cell_ratio)))
+                fit_h = min(available_h, max(1, round(fit_w*cell_ratio/aspect)))
+                widget.styles.width = fit_w
+                widget.styles.height = fit_h
                 widget.image = image
             else:
                 widget.image = None
