@@ -11,6 +11,8 @@ import tempfile
 import os
 from urllib.parse import urlsplit
 
+from .cancellation import checkpoint
+
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError, ProfileNotFound
 
@@ -156,6 +158,7 @@ class Cloud:
             raise safe_error(exc) from None
 
     def request(self, operation, **kwargs):
+        checkpoint()
         try:
             return getattr(self.client("s3"), operation)(**kwargs)
         except (BotoCoreError, ClientError) as exc:
@@ -220,6 +223,7 @@ class Cloud:
                 temporary = stream.name
                 try:
                     for chunk in body.iter_chunks(chunk_size=1024*1024):
+                        checkpoint()
                         stream.write(chunk)
                         received += len(chunk)
                         if progress:
@@ -227,6 +231,7 @@ class Cloud:
                     stream.flush()
                     if response.get("ContentLength") is not None and received != response["ContentLength"]:
                         raise ValueError("Incomplete download; destination not created")
+                    checkpoint()
                     os.link(temporary, target)
                 finally:
                     os.unlink(temporary)
@@ -242,6 +247,7 @@ class Cloud:
         try:
             with tempfile.TemporaryFile() as stream:
                 for chunk in body.iter_chunks(chunk_size=1024*1024):
+                    checkpoint()
                     stream.write(chunk)
                 stream.seek(0)
                 metadata = {k: response[k] for k in ("ContentType", "Metadata", "CacheControl", "ContentEncoding", "ContentDisposition", "ContentLanguage") if k in response}

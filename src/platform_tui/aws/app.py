@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import shlex
 import sys
+from threading import Event
+from .cancellation import invoke, OperationStopped
 
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
@@ -545,6 +547,7 @@ class AwsBrowser(App):
         ("r", "refresh", "Refresh"),
         ("ctrl+k", "explorer_actions", "Actions"),
         Binding("ctrl+j", "terminal", "Terminal"),
+        Binding("ctrl+g", "stop_operations", "Stop", priority=True),
         ("ctrl+r", "retry_bucket", "Retry bucket"),
         ("b", "buckets", "Buckets"),
         ("i", "identity", "Identity"),
@@ -572,6 +575,7 @@ class AwsBrowser(App):
         self.raster_result = None
         self.raster_generation = 0
         self.preview_target = None
+        self.active_operations = set()
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -588,6 +592,7 @@ class AwsBrowser(App):
                 yield Button("Preview", id="preview-file", variant="primary")
                 yield Button("Commands ^K", id="commands")
                 yield Button("Panel ^J", id="terminal-toggle")
+                yield Button("■ Stop", id="stop-operations", variant="error", disabled=True)
                 yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
             yield ObjectTable(id="table", cursor_type="row")
@@ -672,6 +677,28 @@ class AwsBrowser(App):
                 yield TerminalInput(placeholder="Type a command · ↑ history · help", id="terminal-command")
         yield Footer()
 
+    async def cancellable_call(self, function, *args, **kwargs):
+        token = Event()
+        self.active_operations.add(token)
+        self.query_one("#stop-operations", Button).disabled = False
+        try:
+            return await asyncio.to_thread(invoke, token, function, args, kwargs)
+        except asyncio.CancelledError:
+            token.set()
+            raise
+        finally:
+            self.active_operations.discard(token)
+            self.query_one("#stop-operations", Button).disabled = not self.active_operations
+
+    def action_stop_operations(self):
+        for token in tuple(self.active_operations):
+            token.set()
+        if self.active_operations:
+            self._status("Stop requested; waiting for active I/O to return.")
+            self.log_event("Stop", "warning", message="Cancellation requested")
+            if self.raster_context:
+                self.query_one("#raster-status", Static).update("Stop requested…")
+
     def select_bottom_tab(self, terminal):
         self.query_one("#bottom-panel").display = True
         self.query_one("#s3-terminal").display = terminal
@@ -743,13 +770,13 @@ class AwsBrowser(App):
             elif name == "pwd":
                 emit("s3://" + self.bucket + "/" + self.prefix)
             elif name == "ls":
-                emit(await asyncio.to_thread(self.cloud.objects, self.bucket, key(rest[0]) if rest else self.prefix))
+                emit(await self.cancellable_call(self.cloud.objects, self.bucket, key(rest[0]) if rest else self.prefix))
             elif name == "stat" and len(rest) == 1:
-                emit(await asyncio.to_thread(self.cloud.object_details, self.bucket, key(rest[0])))
+                emit(await self.cancellable_call(self.cloud.object_details, self.bucket, key(rest[0])))
             elif name == "du" and not rest:
-                emit(await asyncio.to_thread(self.cloud.inspect_prefix, self.bucket, self.prefix))
+                emit(await self.cancellable_call(self.cloud.inspect_prefix, self.bucket, self.prefix))
             elif name == "get" and len(rest) == 2:
-                emit(await asyncio.to_thread(self.cloud.download, self.bucket, key(rest[0]), rest[1]))
+                emit(await self.cancellable_call(self.cloud.download, self.bucket, key(rest[0]), rest[1]))
             elif name == "preview" and len(rest) == 1 and self.mode == "objects":
                 self.selected = {"kind": "object", "key": key(rest[0])}
                 await self.preview_file()
@@ -958,7 +985,7 @@ class AwsBrowser(App):
         self.log_event(operation_name, "started", scope=scope)
         self._status(self._connection_label() + " | Loading...")
         try:
-            result = await asyncio.to_thread(operation)
+            result = await self.cancellable_call(operation)
         except Exception as exc:
             if generation != self.generation:
                 return
@@ -997,7 +1024,7 @@ class AwsBrowser(App):
         started = time.monotonic()
         self.log_event(name, "started", scope=scope)
         try:
-            value = await asyncio.to_thread(call)
+            value = await self.cancellable_call(call)
             self.log_event(name, "succeeded", scope=scope, duration_ms=round((time.monotonic()-started)*1000))
             self.capabilities[capability] = "allowed"
             self._details(value)
@@ -1018,7 +1045,7 @@ class AwsBrowser(App):
         self.log_event("IndexBucket", "started", scope=bucket)
         self._status("Indexing bucket metadata (up to 100,000 objects)...")
         try:
-            result = await asyncio.to_thread(self.cloud.inventory, bucket)
+            result = await self.cancellable_call(self.cloud.inventory, bucket)
         except Exception as exc:
             self.log_event("IndexBucket", "failed", scope=bucket, error_code=getattr(exc, "code", ""), http_status=getattr(exc, "http_status", None))
             self._status("Index failed; live browsing remains available")
@@ -1323,13 +1350,18 @@ class AwsBrowser(App):
         self.log_event("RasterPreview", "started", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"])
         try:
-            result = await asyncio.to_thread(
+            result = await self.cancellable_call(
                 raster_preview, self.cloud, ctx["bucket"], ctx["key"],
                 max(16, min(160, int(self.size.width * .72) - 7)),
                 max(16, min(100, (self.size.height - 25)*2)),
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
                 colormap=ctx["colormap"], stretch=ctx["stretch"],
                 native=ctx.get("renderer", "classic") != "classic", cache=ctx["cache"])
+        except OperationStopped:
+            if generation == self.raster_generation:
+                self.query_one("#raster-status", Static).update("Raster operation stopped.")
+                self.log_event("RasterPreview", "stopped")
+            return
         except Exception as exc:
             if generation == self.raster_generation:
                 self.query_one("#raster-status", Static).update(
@@ -1410,7 +1442,7 @@ class AwsBrowser(App):
                 self.query_one("#aoi-output", Input).value = target
             self.log_event("AOIExport", "started", bands="all", destination=target)
             try:
-                result = await asyncio.to_thread(export_aoi, self.cloud, ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
+                result = await self.cancellable_call(export_aoi, self.cloud, ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
                 self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels | {result['bands']} bands | {target}")
                 self.log_event("AOIExport", "succeeded", **result)
             except Exception as exc:
@@ -1508,7 +1540,7 @@ class AwsBrowser(App):
         generation = self.raster_generation
         self.log_event("Preview", "started", scope=bucket + "/" + key)
         try:
-            result = await asyncio.to_thread(preview, self.cloud, bucket, key, self.selected.get("size"),
+            result = await self.cancellable_call(preview, self.cloud, bucket, key, self.selected.get("size"),
                 max(16, int(self.size.width*.90)-4), max(16, int(self.size.height*.75)*2-8))
         except Exception as exc:
             self.log_event("Preview", "failed", error_type=type(exc).__name__,
@@ -1673,6 +1705,9 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control == "stop-operations":
+            self.action_stop_operations()
+            return
         if control in ("panel-terminal", "panel-logs"):
             self.select_bottom_tab(control == "panel-terminal")
             return

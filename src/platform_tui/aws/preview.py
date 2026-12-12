@@ -4,6 +4,7 @@ from pathlib import Path
 import io
 from collections import OrderedDict
 from threading import RLock
+from .cancellation import checkpoint
 
 from .raster_render import DEFAULT_COLORMAP, DEFAULT_STRETCH, render as render_raster
 
@@ -83,6 +84,7 @@ class RangeReader(io.RawIOBase):
             raise ValueError("Raster read exceeds per-request budget")
         out = bytearray()
         while n:
+            checkpoint()
             start = self.pos // self.block * self.block
             end = min(start+self.block, self.size)-1
             if start not in self.cache:
@@ -187,6 +189,7 @@ def _load_scene(cloud, bucket, key, cache):
                     raise ValueError("Raster scene exceeds memory budget")
                 arrays, infos = [], []
                 for i in range(1, src.count+1):
+                    checkpoint()
                     bh,bw = src.block_shapes[i-1]
                     if bh*bw*np.dtype(src.dtypes[i-1]).itemsize > 128*1024*1024:
                         raise ValueError("Raster block exceeds local decode budget")
@@ -197,6 +200,7 @@ def _load_scene(cloud, bucket, key, cache):
                         width=src.width, height=src.height, crs=str(src.crs or "unknown"),
                         nodata=src.nodatavals[i-1], compression=str(src.compression.value) if src.compression else "unknown",
                         block=[bh,bw], overviews=src.overviews(i), file_bounds=tuple(src.bounds)))
+                checkpoint()
                 scene = (arrays, infos, src.transform)
         return scene, sum(r.received for r in readers)
     finally:

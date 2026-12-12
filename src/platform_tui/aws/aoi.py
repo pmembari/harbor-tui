@@ -1,3 +1,4 @@
+from .cancellation import checkpoint
 """Local polygon crop using bounded S3 range reads."""
 import os
 import tempfile
@@ -97,6 +98,7 @@ def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, r
                     blockxsize=256,blockysize=256,BIGTIFF="IF_SAFER")
                 with rasterio.open(temp,"w",**profile) as dst:
                     for _,win in dst.block_windows(1):
+                        checkpoint()
                         source = Window(crop.col_off+win.col_off,crop.row_off+win.row_off,win.width,win.height)
                         inside = geometry_mask([geometry],out_shape=(int(win.height),int(win.width)),transform=src_view.window_transform(source),invert=True)
                         any_valid = np.zeros(inside.shape, dtype=bool)
@@ -108,6 +110,7 @@ def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, r
                         dst.write_mask(any_valid.astype("uint8")*255,window=win)
                 if vrt is not None:
                     vrt.close()
+        checkpoint()
         os.link(temp,target)
         return {"width":width,"height":height,"bands":len(bands),"bytes_fetched":sum(x.received for x in readers)}
     finally:
