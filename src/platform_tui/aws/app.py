@@ -283,23 +283,6 @@ class AwsLogin(SafeDiagnostics, App):
         except Exception:
             self.query_one("#profiles", Static).update("Could not read AWS profiles.")
 
-    def on_checkbox_changed(self, event: Checkbox.Changed):
-        control = event.checkbox.id
-        if control not in ("raster-osm-toggle", "raster-layer-toggle"):
-            return
-        event.stop()
-        ctx = self.raster_context
-        if not ctx or not self.raster_result:
-            return
-        key = "osm" if control == "raster-osm-toggle" else "layer_visible"
-        if event.value == ctx.get(key, key == "layer_visible"):
-            return
-        if ctx.get("renderer", "classic") == "classic":
-            event.checkbox.value = ctx.get(key, key == "layer_visible")
-            self.notify("Layer controls require native graphics.")
-            return
-        self.run_worker(self.raster_action(control), group="raster-controls")
-
     async def on_button_pressed(self, event):
         choice = event.button.id
         if choice == "history-next":
@@ -677,7 +660,9 @@ class AwsBrowser(App):
     #gis-sidebar .raster-row { height: 3; margin: 0; }
     #gis-sidebar .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
-    #layer-order { height: 2; background: #202a34; color: #5eead4; }
+    #layer-tree, #science-layer-row, #base-layer-row, #layer-tree-legend { height: auto; }
+    #layer-tree Checkbox { width: 100%; }
+    #layer-tree-legend { margin-left: 3; }
     #gis-workspace { height: 1fr; }
     #gis-sidebar { width: 100%; height: auto; display: none; }
     #unified-sidebar Collapsible { padding: 0; border: none; }
@@ -793,7 +778,21 @@ class AwsBrowser(App):
                         control = Button("→", id="raster-pan-right")
                         control.tooltip = "Move the map view east / right."
                         yield control
-                    yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
+                    with Collapsible(title="Layers · top to bottom", collapsed=False):
+                        with Vertical(id="layer-tree"):
+                            with Vertical(id="science-layer-row"):
+                                control = Checkbox("Scientific raster", value=True, id="raster-layer-toggle")
+                                control.tooltip = "Show or hide the scientific raster."
+                                yield control
+                                with Collapsible(title="Band / legend", collapsed=False):
+                                    yield Static("", id="layer-tree-legend", markup=False)
+                            with Vertical(id="base-layer-row"):
+                                control = Checkbox("Basemap / OSM", value=False, id="raster-osm-toggle")
+                                control.tooltip = "Show or hide the selected basemap."
+                                yield control
+                        control = Button("⇅ Reverse layer order", id="layer-tree-reverse")
+                        control.tooltip = "Swap the two layers. The first layer is drawn above the second."
+                        yield control
                     with Vertical(id="raster-aoi-pane"):
                         with Collapsible(title="AOI workspace", collapsed=False):
                             with Horizontal(classes="raster-row"):
@@ -827,13 +826,6 @@ class AwsBrowser(App):
                                 yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
                     with Vertical(id="raster-properties-pane"):
                         with Collapsible(title="Layers / XYZ basemap", collapsed=True):
-                            with Horizontal(classes="raster-row"):
-                                control = Checkbox("Basemap", value=False, id="raster-osm-toggle")
-                                control.tooltip = "Enable or disable the selected XYZ basemap."
-                                yield control
-                                control = Checkbox("Raster", value=True, id="raster-layer-toggle")
-                                control.tooltip = "Show or hide the scientific raster overlay."
-                                yield control
                             control = PercentSlider(100, 0, "Opacity", id="raster-opacity-slider")
                             control.tooltip = "Drag to adjust scientific raster opacity; release to apply."
                             yield control
@@ -1500,10 +1492,16 @@ class AwsBrowser(App):
 
     def update_layer_order(self):
         ctx = self.raster_context or {}
-        names = ["≡ Scientific raster", "≡ Basemap / " + ctx.get("xyz_provider", "osm")]
-        if not ctx.get("raster_top", False):
-            names.reverse()
-        self.query_one("#layer-order", LayerOrder).update("\n".join(names))
+        tree = self.query_one("#layer-tree", Vertical)
+        science = self.query_one("#science-layer-row", Vertical)
+        base = self.query_one("#base-layer-row", Vertical)
+        first, second = (science, base) if ctx.get("raster_top", False) else (base, science)
+        if tree.children[0] is not first:
+            tree.move_child(first, before=second)
+        self.query_one("#raster-osm-toggle", Checkbox).label = "Basemap / " + ctx.get("xyz_provider", "osm")
+        self.query_one("#raster-layer-toggle", Checkbox).label = Path(ctx.get("key", "Scientific raster")).name
+        if self.raster_result:
+            self.query_one("#layer-tree-legend", Static).update("Band " + str(ctx.get("band", 1)) + " | " + ctx.get("colormap", "viridis") + "\n" + str(self.raster_result.get("legend", "")))
 
     def _render_inline_raster(self, result, pointer_only=False):
         self.raster_result = result
@@ -2224,7 +2222,6 @@ class AwsBrowser(App):
                 return
             if control == "raster-osm-toggle":
                 ctx["osm"] = self.query_one("#raster-osm-toggle", Checkbox).value
-                self.query_one("#raster-osm-toggle", Button).label = "Disable basemap" if ctx["osm"] else "Enable basemap"
                 if ctx["osm"] and "opacity" not in ctx:
                     ctx["opacity"] = 65
             elif control == "raster-layer-toggle":
@@ -2637,6 +2634,23 @@ class AwsBrowser(App):
         else:
             self.run_worker(self.dispatch_control(control), group="explorer-controls")
 
+    def on_checkbox_changed(self, event: Checkbox.Changed):
+        control = event.checkbox.id
+        if control not in ("raster-osm-toggle", "raster-layer-toggle"):
+            return
+        event.stop()
+        ctx = self.raster_context
+        if not ctx or not self.raster_result:
+            return
+        key = "osm" if control == "raster-osm-toggle" else "layer_visible"
+        if event.value == ctx.get(key, key == "layer_visible"):
+            return
+        if ctx.get("renderer", "classic") == "classic":
+            event.checkbox.value = ctx.get(key, key == "layer_visible")
+            self.notify("Layer controls require native graphics.")
+            return
+        self.run_worker(self.raster_action(control), group="raster-controls")
+
     async def on_button_pressed(self, event):
         event.stop()
         control = event.button.id
@@ -2647,6 +2661,9 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control == "layer-tree-reverse":
+            await self.raster_action("raster-stack-toggle")
+            return
         if control == "stop-operations":
             self.action_stop_operations()
             return
