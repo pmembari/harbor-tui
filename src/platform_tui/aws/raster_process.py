@@ -49,7 +49,6 @@ def _child(connection, bucket, key, destination, local_path=None):
     try:
         import boto3
         from .service import Cloud
-        from .preview import RasterCache, _load_scene
         region, endpoint, access, secret, token = connection
         session = boto3.Session(aws_access_key_id=access,
                                 aws_secret_access_key=secret,
@@ -63,40 +62,42 @@ def _child(connection, bucket, key, destination, local_path=None):
         root = Path(os.environ.get("PLATFORM_TUI_RASTER_CACHE",
                     str(Path(os.environ.get("XDG_CACHE_HOME", str(Path.home()/".cache")))/"platform-tui"/"rasters")))
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        cached = root / (digest + (".tif" if local_path else ".npz"))
+        # Identity directory prevents collisions between buckets, versions and accounts.
+        directory = root / digest
+        directory.mkdir(mode=0o700, exist_ok=True)
+        cached = directory / (Path(key).stem + "_rendered.tif")
+        import rasterio
+        from rasterio.shutil import copy as rio_copy
+        fetched = 0
+        valid = False
+        if cached.is_file():
+            try:
+                with rasterio.open(cached) as src:
+                    valid = src.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") == "COG"
+            except rasterio.errors.RasterioError:
+                pass
+        if not valid:
+            with tempfile.TemporaryDirectory(prefix="cog-", dir=directory) as work:
+                original = Path(work) / "source.tif"
+                output = Path(work) / "output.tif"
+                cloud.download(bucket, key, str(original))
+                fetched = original.stat().st_size
+                if fetched != meta["ContentLength"]:
+                    raise ValueError("Incomplete raster download")
+                with rasterio.Env(GDAL_CACHEMAX=128*1024**2, GDAL_NUM_THREADS="1"):
+                    rio_copy(str(original), str(output), driver="COG",
+                             COMPRESS="DEFLATE", BLOCKSIZE=512,
+                             OVERVIEW_RESAMPLING="NEAREST", BIGTIFF="IF_SAFER")
+                with rasterio.open(output) as src:
+                    if src.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") != "COG":
+                        raise ValueError("COG conversion failed")
+                os.replace(output, cached)
         if local_path:
-            if cached.is_file() and cached.stat().st_size == meta["ContentLength"]:
-                shutil.copyfile(cached, local_path)
-                fetched = 0
-            else:
-                cloud.download(bucket, key, local_path)
-                fetched = Path(local_path).stat().st_size
-                if fetched == meta["ContentLength"]:
-                    _atomic_cache(cached, lambda f: _copy_to(local_path, f))
+            shutil.copyfile(cached, local_path)
             scene = ("local", local_path)
         else:
-            import numpy as np
-            from affine import Affine
-            scene = None
-            if cached.is_file():
-                try:
-                    with np.load(cached, allow_pickle=False) as data:
-                        infos = json.loads(str(data["infos"].item()))
-                        arrays = [np.ma.array(data[f"band{i}"], mask=data[f"mask{i}"])
-                                  for i in range(len(infos))]
-                        scene = (arrays, infos, Affine(*data["affine"].tolist()))
-                    fetched = 0
-                except (OSError, ValueError, KeyError, TypeError):
-                    scene = None
-            if scene is None:
-                scene, fetched = _load_scene(cloud, bucket, key, RasterCache())
-                arrays, infos, affine = scene
-                payload = {"infos": np.asarray(json.dumps(infos)), "affine": np.asarray(tuple(affine)[:6])}
-                for i, arr in enumerate(arrays):
-                    payload[f"band{i}"] = np.asarray(arr.data)
-                    payload[f"mask{i}"] = np.ma.getmaskarray(arr)
-                _atomic_cache(cached, lambda f: np.savez(f, **payload))
-        _prune_cache(root, cached)
+            scene = ("local", str(cached))
+        cached.touch()
         with open(destination, "wb") as stream:
             pickle.dump((True, scene, fetched), stream, protocol=5)
     except Exception as exc:
