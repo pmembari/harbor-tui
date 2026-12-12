@@ -18,6 +18,7 @@ import shlex
 import sys
 from threading import Event
 from .cancellation import invoke, OperationStopped
+from .raster_process import load_isolated
 
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
@@ -548,6 +549,7 @@ class AwsBrowser(App):
         ("ctrl+k", "explorer_actions", "Actions"),
         Binding("ctrl+j", "terminal", "Terminal"),
         Binding("ctrl+g", "stop_operations", "Stop", priority=True),
+        Binding("ctrl+z", "stop_operations", "Stop raster", priority=True),
         ("ctrl+r", "retry_bucket", "Retry bucket"),
         ("b", "buckets", "Buckets"),
         ("i", "identity", "Identity"),
@@ -577,6 +579,7 @@ class AwsBrowser(App):
         self.preview_target = None
         self.active_operations = set()
         self.operation_waiters = {}
+        self.raster_load_token = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -700,6 +703,8 @@ class AwsBrowser(App):
             self.query_one("#stop-operations", Button).disabled = not self.active_operations
 
     def action_stop_operations(self):
+        if self.raster_load_token is not None:
+            self.raster_load_token.set()
         for token in tuple(self.active_operations):
             token.set()
         if self.active_operations:
@@ -1144,6 +1149,8 @@ class AwsBrowser(App):
 
     def close_raster(self):
         """Return to the normal metadata pane and invalidate pending preview."""
+        if self.raster_load_token is not None:
+            self.raster_load_token.set()
         self.raster_generation += 1
         self.preview_target = None
         self.query_one("#file-inspector", Vertical).display = False
@@ -1362,6 +1369,24 @@ class AwsBrowser(App):
         self.log_event("RasterPreview", "started", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"])
         try:
+            fetched = 0
+            if ctx["cache"].scene is None:
+                if self.raster_load_token is not None:
+                    self.raster_load_token.set()
+                token = Event()
+                self.raster_load_token = token
+                self.active_operations.add(token)
+                self.query_one("#stop-operations", Button).disabled = False
+                try:
+                    scene, fetched = await load_isolated(self.cloud, ctx["bucket"], ctx["key"], token)
+                    if token.is_set() or ctx is not self.raster_context or generation != self.raster_generation:
+                        return
+                    ctx["cache"].scene = scene
+                finally:
+                    if self.raster_load_token is token:
+                        self.raster_load_token = None
+                    self.active_operations.discard(token)
+                    self.query_one("#stop-operations", Button).disabled = not self.active_operations
             result = await self.cancellable_call(
                 raster_preview, self.cloud, ctx["bucket"], ctx["key"],
                 max(16, min(160, int(self.size.width * .72) - 7)),
@@ -1369,6 +1394,9 @@ class AwsBrowser(App):
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
                 colormap=ctx["colormap"], stretch=ctx["stretch"],
                 native=ctx.get("renderer", "classic") != "classic", cache=ctx["cache"])
+            if fetched:
+                result["bytes_fetched"] = fetched
+                result["cache_hit"] = False
         except OperationStopped:
             if generation == self.raster_generation:
                 self.query_one("#raster-status", Static).update("Raster operation stopped.")

@@ -1,0 +1,65 @@
+"""One-shot raster loader, isolated from the interactive application."""
+import asyncio
+import multiprocessing
+import pickle
+import tempfile
+from pathlib import Path
+
+from .cancellation import OperationStopped
+
+
+def _child(connection, bucket, key, destination):
+    try:
+        import boto3
+        from .service import Cloud
+        from .preview import RasterCache, _load_scene
+        region, endpoint, access, secret, token = connection
+        session = boto3.Session(aws_access_key_id=access,
+                                aws_secret_access_key=secret,
+                                aws_session_token=token, region_name=region)
+        scene, fetched = _load_scene(Cloud(region=region, endpoint=endpoint, session=session),
+                                     bucket, key, RasterCache())
+        with open(destination, "wb") as stream:
+            pickle.dump((True, scene, fetched), stream, protocol=5)
+    except Exception as exc:
+        with open(destination, "wb") as stream:
+            pickle.dump((False, type(exc).__name__, 0), stream)
+
+
+async def load_isolated(cloud, bucket, key, stopped):
+    credentials = await asyncio.to_thread(cloud.session.get_credentials)
+    if credentials is None:
+        raise ValueError("No AWS credentials available")
+    frozen = await asyncio.to_thread(credentials.get_frozen_credentials)
+    if stopped.is_set():
+        raise OperationStopped("Raster stopped")
+    connection = (cloud.region or cloud.session.region_name, cloud.endpoint,
+                  frozen.access_key, frozen.secret_key, frozen.token)
+    with tempfile.TemporaryDirectory(prefix="platform-raster-") as directory:
+        destination = str(Path(directory) / "scene")
+        process = multiprocessing.get_context("spawn").Process(
+            target=_child, args=(connection, bucket, key, destination), daemon=True)
+        process.start()
+        try:
+            while process.is_alive():
+                if stopped.is_set():
+                    raise OperationStopped("Raster stopped")
+                await asyncio.sleep(.05)
+            if stopped.is_set():
+                raise OperationStopped("Raster stopped")
+            if process.exitcode != 0:
+                raise ValueError("Raster loader exited unexpectedly")
+            def read_result():
+                with open(destination, "rb") as stream:
+                    return pickle.load(stream)
+            ok, scene, fetched = await asyncio.to_thread(read_result)
+            if stopped.is_set():
+                raise OperationStopped("Raster stopped")
+            if not ok:
+                raise ValueError("Raster loader failed: " + scene)
+            return scene, fetched
+        finally:
+            if process.is_alive():
+                process.kill()
+            await asyncio.to_thread(process.join)
+            process.close()
