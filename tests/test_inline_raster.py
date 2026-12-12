@@ -45,6 +45,8 @@ def sample_result(**kwargs):
 
 
 def test_preview_is_embedded_and_zoom_requests_a_new_window():
+    import pytest
+    pytest.importorskip("affine")  # Raster extras are optional in the core CLI test environment.
     async def check():
         calls = []
         def remote(*args, **kwargs):
