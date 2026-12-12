@@ -55,19 +55,10 @@ if TGPImage is not None:
         _vertex = None
 
         def on_mouse_move(self, event):
-            self._pending_pointer = (event.x, event.y, self._vertex)
-            if not getattr(self, "_pointer_timer", None):
-                self._pointer_timer = self.set_timer(1/30, self._flush_pointer)
-
-        def _flush_pointer(self):
-            self._pointer_timer = None
-            pending = getattr(self, "_pending_pointer", None)
-            self._pending_pointer = None
-            if pending is not None:
-                self.app.move_aoi_pointer(self, *pending)
+            # Native terminal pointer is the fast cursor; never upload an image on hover.
+            self.app.move_aoi_pointer(self, event.x, event.y)
 
         def on_leave(self, event):
-            self._pending_pointer = None
             self.app.clear_aoi_pointer()
 
         def on_mouse_down(self, event):
@@ -81,7 +72,6 @@ if TGPImage is not None:
 
         def on_mouse_up(self, event):
             if self._vertex is not None:
-                self._pending_pointer = None
                 self.app.move_aoi_pointer(self, event.x, event.y, self._vertex)
             if self._drag_start is None:
                 return
@@ -1227,14 +1217,6 @@ class AwsBrowser(App):
                     draw.line(line, fill="#00d9ff", width=3)
                 for x,y in vertices:
                     draw.ellipse((x-4,y-4,x+4,y+4), fill="#ffffff", outline="#00a0c0", width=2)
-                pointer = ctx.get("pointer")
-                if pointer is not None:
-                    px, py = inverse * pointer
-                    px *= image.width/info["window"][2]
-                    py *= image.height/info["window"][3]
-                    for color, thickness in (("#101820", 5), ("#00ffff", 2)):
-                        draw.line((px-12,py,px+12,py), fill=color, width=thickness)
-                        draw.line((px,py-12,px,py+12), fill=color, width=thickness)
                 widget.image = image
             else:
                 widget.image = None
@@ -1355,19 +1337,14 @@ class AwsBrowser(App):
         self.query_one("#map-pointer", Static).update(f"Pixel col {col}, row {row} | {label}: {shown} | {point[0]:.7g}, {point[1]:.7g} ({info['crs']})")
         if vertex is not None:
             ctx["aoi"][vertex] = point
-            self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], self.raster_result["raster_info"]["crs"])
-        else:
-            if ctx.get("hover") == point:
-                return
-            ctx["hover"] = point
-        self._render_inline_raster(self.raster_result, pointer_only=True)
+            self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], info["crs"])
+            self._render_inline_raster(self.raster_result, pointer_only=True)
 
     def clear_aoi_pointer(self):
         if self.raster_context and self.raster_result:
             self.raster_context.pop("hover", None)
             self.raster_context.pop("pointer", None)
             self.query_one("#map-pointer", Static).update("")
-            self._render_inline_raster(self.raster_result, pointer_only=True)
 
     def inspect_native_pixel(self, widget, x, y):
         if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
