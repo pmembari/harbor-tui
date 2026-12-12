@@ -9,6 +9,29 @@ import sys
 import subprocess
 import importlib
 from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import atexit
+
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maplibre")
+_session = {}
+
+def _close():
+    if _session:
+        try:
+            _session["browser"].close()
+        finally:
+            _session["playwright"].stop()
+            _session.clear()
+
+@atexit.register
+def _shutdown():
+    # Executor shutdown may already have occurred during interpreter exit.
+    try:
+        _executor.submit(_close).result(timeout=5)
+    except RuntimeError:
+        pass
+
 
 _install_lock = Lock()
 
@@ -35,7 +58,11 @@ def ensure_runtime():
             install("playwright", "install", "chromium")
 
 def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None):
-    ensure_runtime()
+    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center).result()
+
+def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center):
+    if not _session:
+        ensure_runtime()
     from playwright.sync_api import sync_playwright
     from rasterio.warp import transform_bounds
     from rasterio.transform import from_bounds
@@ -65,10 +92,31 @@ def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65,
     fraction = (percent-1)/99
     zoom = max(0, min(22, zoom)) * fraction
     pitch = pitch * min(1, fraction*3)
-    with sync_playwright() as p:
-        browser=p.chromium.launch(args=["--enable-webgl","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+    size = {"width":max(320,min(1600,w)),"height":max(240,min(1200,h))}
+    camera = {"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing}
+    corners = [[left,top],[right,top],[right,bottom],[left,bottom]]
+    texture = hashlib.sha256(buf.getvalue()).hexdigest(), tuple(map(tuple,corners))
+    if _session:
         try:
-            page=browser.new_page(viewport={"width":max(320,min(1600,w)),"height":max(240,min(1200,h))})
+            page = _session["page"]
+            if page.viewport_size != size:
+                page.set_viewport_size(size)
+            page.evaluate("""a => {
+                map.jumpTo(a.camera);
+                map.setPaintProperty('science','raster-opacity',a.opacity);
+                if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
+            }""", {"camera":camera,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
+            _session["texture"] = texture
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            return Image.open(io.BytesIO(page.screenshot(timeout=10000))).convert("RGB")
+        except Exception:
+            _close()
+    p = sync_playwright().start()
+    try:
+        browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
+        page = browser.new_page(viewport=size)
+        _session.update(playwright=p,browser=browser,page=page,texture=texture)
+        if True:
             # Deterministic decorative starfield behind the transparent globe canvas.
             import random
             from PIL import ImageDraw, ImageFilter
@@ -104,7 +152,11 @@ def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65,
                 science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}}]}});
               map.on('style.load',()=>{map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});map.setTerrain({source:'dem',exaggeration:1});});
             }""",{"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
-            page.wait_for_function("window.map && map.loaded() && map.areTilesLoaded()",timeout=45000)
+            page.wait_for_function("window.map && map.isStyleLoaded()",timeout=45000)
             return Image.open(io.BytesIO(page.screenshot())).convert("RGB")
-        finally:
-            browser.close()
+    except Exception:
+        if _session:
+            _close()
+        else:
+            p.stop()
+        raise
