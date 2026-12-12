@@ -117,6 +117,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                 map.setTerrain(a.camera.zoom >= 5 ? {source:'dem',exaggeration:a.exaggeration} : null);
                 map.setPaintProperty('science','raster-opacity',a.opacity);
                 map.setLayoutProperty('terrain-relief','visibility',a.opacity > 0 ? 'visible' : 'none');
+                map.setPaintProperty('terrain-relief','hillshade-exaggeration',0.35 + 0.6*a.opacity);
                 if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
             }""", {"camera":camera,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
             _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
@@ -163,7 +164,8 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
               window.map = new maplibregl.Map({container:'map',minZoom:-2,center:a.center,zoom:a.zoom,pitch:a.pitch,bearing:a.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
                 satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
                 dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
-                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}},{id:'terrain-relief',type:'hillshade',source:'dem',minzoom:5,layout:{visibility:a.opacity > 0 ? 'visible' : 'none'},paint:{'hillshade-exaggeration':0.55,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
+                relief:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
+                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}},{id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,layout:{visibility:a.opacity > 0 ? 'visible' : 'none'},paint:{'hillshade-exaggeration':0.35 + 0.6*a.opacity,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
               map.on('style.load',()=>{map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.zoom >= 5) map.setTerrain({source:'dem',exaggeration:a.exaggeration});});
             }""",{"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity,"exaggeration":exaggeration})
             page.wait_for_function("window.map && map.isStyleLoaded()",timeout=45000)
