@@ -555,7 +555,7 @@ class AwsBrowser(App):
     #editor-tabs Button { width: 1fr; min-width: 5; border: none; }
     #editor-tabs Button.active { background: #164e63; color: #5eead4; }
     #raster-map-pane, #raster-aoi-pane, #raster-properties-pane { height: auto; }
-    #raster-properties-pane, #raster-aoi-pane { display: none; height: 1fr; overflow-y: auto; }
+    #raster-properties-pane, #raster-aoi-pane { display: none; height: auto; }
     #workbench-status { height: 1; background: #164e63; color: #e5e7eb; }
     #file-inspector { display: none; height: auto; padding: 0 1; }
     #file-preview-note, #file-preview-content { height: auto; }
@@ -664,18 +664,18 @@ class AwsBrowser(App):
                         yield Button("Properties", id="editor-properties")
                     with Horizontal(id="gis-workspace"):
                         with VerticalScroll(id="gis-sidebar"):
-                                with Horizontal(classes="raster-row"):
-                                    yield Button("−", id="raster-zoom-out")
-                                    yield Button("+", id="raster-zoom-in", variant="primary")
-                                    yield Button("Fit", id="raster-fit")
-                                    yield Button("Close", id="raster-close")
-                                yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
-                                with Horizontal(classes="raster-row"):
-                                    yield Button("←", id="raster-pan-left")
-                                    yield Button("↑", id="raster-pan-up")
-                                    yield Button("↓", id="raster-pan-down")
-                                    yield Button("→", id="raster-pan-right")
-                                yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
+                            with Horizontal(classes="raster-row"):
+                                yield Button("−", id="raster-zoom-out")
+                                yield Button("+", id="raster-zoom-in", variant="primary")
+                                yield Button("Fit", id="raster-fit")
+                                yield Button("Close", id="raster-close")
+                            yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                            with Horizontal(classes="raster-row"):
+                                yield Button("←", id="raster-pan-left")
+                                yield Button("↑", id="raster-pan-up")
+                                yield Button("↓", id="raster-pan-down")
+                                yield Button("→", id="raster-pan-right")
+                            yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
                             with Vertical(id="raster-aoi-pane"):
                                 with Collapsible(title="AOI workspace", collapsed=False):
                                     with Horizontal(classes="raster-row"):
