@@ -20,7 +20,7 @@ from threading import Event
 from .cancellation import invoke, OperationStopped
 from .raster_process import load_isolated
 from .dem_providers import CATALOG, public_dem
-from textual.widgets import Select
+from textual.widgets import Select, Checkbox
 
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
@@ -282,6 +282,23 @@ class AwsLogin(SafeDiagnostics, App):
             self.query_one("#profiles", Static).update("Available profiles: " + ", ".join(names))
         except Exception:
             self.query_one("#profiles", Static).update("Could not read AWS profiles.")
+
+    def on_checkbox_changed(self, event: Checkbox.Changed):
+        control = event.checkbox.id
+        if control not in ("raster-osm-toggle", "raster-layer-toggle"):
+            return
+        event.stop()
+        ctx = self.raster_context
+        if not ctx or not self.raster_result:
+            return
+        key = "osm" if control == "raster-osm-toggle" else "layer_visible"
+        if event.value == ctx.get(key, key == "layer_visible"):
+            return
+        if ctx.get("renderer", "classic") == "classic":
+            event.checkbox.value = ctx.get(key, key == "layer_visible")
+            self.notify("Layer controls require native graphics.")
+            return
+        self.run_worker(self.raster_action(control), group="raster-controls")
 
     async def on_button_pressed(self, event):
         choice = event.button.id
@@ -804,10 +821,10 @@ class AwsBrowser(App):
                             with Vertical(id="raster-properties-pane"):
                                 with Collapsible(title="Layers / XYZ basemap", collapsed=True):
                                     with Horizontal(classes="raster-row"):
-                                        control = Button("Enable basemap", id="raster-osm-toggle")
+                                        control = Checkbox("Basemap", value=False, id="raster-osm-toggle")
                                         control.tooltip = "Enable or disable the selected XYZ basemap."
                                         yield control
-                                        control = Button("Raster on/off", id="raster-layer-toggle")
+                                        control = Checkbox("Raster", value=True, id="raster-layer-toggle")
                                         control.tooltip = "Show or hide the scientific raster overlay."
                                         yield control
                                     control = PercentSlider(100, 0, "Opacity", id="raster-opacity-slider")
@@ -1464,6 +1481,8 @@ class AwsBrowser(App):
         if not ctx:
             return
         self.update_layer_order()
+        self.query_one("#raster-osm-toggle", Checkbox).value = ctx.get("osm", False)
+        self.query_one("#raster-layer-toggle", Checkbox).value = ctx.get("layer_visible", True)
         self.query_one("#raster-opacity-slider", PercentSlider).value = ctx.get("opacity",65 if ctx.get("terrain_mode") == "3D" else 100)
         info = result["raster_info"]
         stats = result["raster_stats"]
@@ -2164,7 +2183,7 @@ class AwsBrowser(App):
             ctx["osm"] = True
             ctx.pop("_osm_result", None)
             ctx.setdefault("opacity", 65)
-            self.query_one("#raster-osm-toggle", Button).label = "Disable basemap"
+            self.query_one("#raster-osm-toggle", Checkbox).value = True
             self.query_one("#layer-status", Static).update("Loading " + PROVIDERS[provider][0] + "…")
             self._render_inline_raster(self.raster_result)
             return
@@ -2174,12 +2193,12 @@ class AwsBrowser(App):
                 self.notify("XYZ layers require native Kitty or Sixel graphics.")
                 return
             if control == "raster-osm-toggle":
-                ctx["osm"] = not ctx.get("osm", False)
+                ctx["osm"] = self.query_one("#raster-osm-toggle", Checkbox).value
                 self.query_one("#raster-osm-toggle", Button).label = "Disable basemap" if ctx["osm"] else "Enable basemap"
                 if ctx["osm"] and "opacity" not in ctx:
                     ctx["opacity"] = 65
             elif control == "raster-layer-toggle":
-                ctx["layer_visible"] = not ctx.get("layer_visible", True)
+                ctx["layer_visible"] = self.query_one("#raster-layer-toggle", Checkbox).value
             else:
                 ctx["opacity"] = max(0,min(100,ctx.get("opacity",65 if ctx.get("terrain_mode") == "3D" else 100)+(10 if control.endswith("up") else -10)))
             self.query_one("#layer-status", Static).update((PROVIDERS[ctx.get("xyz_provider","osm")][3] if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading basemap…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
