@@ -650,6 +650,7 @@ class AwsBrowser(App):
                                 yield Button("VIIRS", id="raster-provider-viirs")
                             with Horizontal(classes="raster-row"):
                                 yield Button("Railway network", id="raster-provider-railway")
+                                yield Button("Google Satellite", id="raster-provider-google")
                             yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
                             yield Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
                             yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
@@ -1218,8 +1219,10 @@ class AwsBrowser(App):
         if self.raster_context is ctx and self.raster_result is result and ctx.get("osm") and (ctx.get("xyz_provider", "osm"), ctx.get("xyz_date", "")) == selection:
             ctx["_osm_result"], ctx["_osm_image"] = result, image
             self.log_event("XYZ", "succeeded", scope=PROVIDERS[provider][0])
-            self.query_one("#layer-status", Static).update(PROVIDERS[provider][3] + (" | " + date if date else "") + " | Raster opacity " + str(ctx.get("opacity",100)) + "%")
+            self.query_one("#layer-status", Static).update(PROVIDERS[provider][3] + (" | " + image.info["attribution"] if image.info.get("attribution") else "") + (" | " + date if date else "") + " | Raster opacity " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(result, pointer_only=True)
+            if provider == "google" and ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+                self.run_worker(self.refresh_terrain(ctx,result),group="terrain",exclusive=True)
 
     def close_raster(self):
         """Return to the normal metadata pane and invalidate pending preview."""
@@ -1353,7 +1356,7 @@ class AwsBrowser(App):
         ctx = self.raster_context
         if not ctx or not self.raster_result:
             return
-        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and not (ctx.get("osm") and ctx.get("xyz_provider") == "google"):
             ctx["globe_zoom"] = max(.8,min(64,ctx.get("globe_zoom",2.5)*1.4**steps))
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
@@ -1391,7 +1394,7 @@ class AwsBrowser(App):
         w,h = widget.content_size
         if not w or not h:
             return
-        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and not (ctx.get("osm") and ctx.get("xyz_provider") == "google"):
             from rasterio.warp import transform_bounds
             l,b,r,t = transform_bounds(info["crs"],"EPSG:4326",*info["bounds"])
             lon,lat = ctx.get("globe_center",((l+r)/2,(b+t)/2))
@@ -1647,7 +1650,7 @@ class AwsBrowser(App):
         return True
 
     async def refresh_terrain(self, ctx, result):
-        from .terrain import load_dem, terrain_metrics
+        from .terrain import load_dem, terrain_metrics, perspective
         from .globe import render_globe
         import numpy as np
         from PIL import Image
@@ -1676,7 +1679,22 @@ class AwsBrowser(App):
             else:
                 data = {"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface]
                 image = pixel_image(np.ma.masked_invalid(data), "viridis", 0).convert("RGB")
-            if mode == "3D":
+            if mode == "3D" and ctx.get("osm") and ctx.get("xyz_provider") == "google":
+                from .xyz import render_osm
+                satellite = ctx.get("_osm_image") if ctx.get("_osm_result") is result else None
+                if satellite is None or not satellite.info.get("attribution"):
+                    satellite = render_osm(result["raster_info"],result["pixels"].shape,"google")
+                attribution = satellite.info.get("attribution","")
+                colors = np.asarray(pixel_image(result["pixels"],ctx["colormap"],ctx["stretch"]).convert("RGB"))
+                values = np.ma.asarray(result["pixels"])
+                valid = ~np.ma.getmaskarray(values) & np.isfinite(values.data)
+                if ctx.get("threshold") is not None:
+                    valid &= values.data > ctx["threshold"]
+                alpha = valid[...,None] * (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0)
+                texture = Image.fromarray((np.asarray(satellite)*(1-alpha)+colors*alpha).astype("uint8"))
+                image = perspective(dem,texture,pitch,azimuth,height,(dx,dy))
+                source += " | Google Maps | " + attribution
+            elif mode == "3D":
                 image = render_globe(result["raster_info"], result["pixels"], image,
                                      azimuth-30, pitch-45, ctx.get("globe_zoom", 2.5), ctx.get("globe_center"))
             return image, float(np.nanmin(dem)), float(np.nanmax(dem)), source
@@ -1819,6 +1837,8 @@ class AwsBrowser(App):
                 ctx["opacity"] = max(0,min(100,ctx.get("opacity",100)+(10 if control.endswith("up") else -10)))
             self.query_one("#layer-status", Static).update((PROVIDERS[ctx.get("xyz_provider","osm")][3] if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading basemap…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(self.raster_result)
+            if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         if control == "raster-download-original":
             bucket, key = ctx["bucket"], ctx["key"]
