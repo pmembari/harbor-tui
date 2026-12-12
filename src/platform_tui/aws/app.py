@@ -19,6 +19,8 @@ import sys
 from threading import Event
 from .cancellation import invoke, OperationStopped
 from .raster_process import load_isolated
+from .dem_providers import CATALOG, public_dem
+from textual.widgets import Select
 
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
@@ -659,7 +661,9 @@ class AwsBrowser(App):
                                 yield Button("Raster: background", id="raster-stack-toggle")
                             yield Static("Threshold disabled", id="threshold-status", markup=False)
                         with Collapsible(title="Terrain / DEM", collapsed=True):
-                            yield Input(placeholder="Local elevation GeoTIFF path (metres)", id="terrain-path")
+                            yield Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
+                            yield Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
+                            yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
                             with Horizontal(classes="raster-row"):
                                 yield Button("Load DEM", id="raster-terrain-load")
                                 yield Button("2D / 3D", id="raster-terrain-mode")
@@ -1634,9 +1638,21 @@ class AwsBrowser(App):
         import numpy as np
         from PIL import Image
         path = ctx["dem_path"]
+        provider = ctx.get("dem_provider","Local GeoTIFF")
+        resolution = ctx.get("dem_resolution","Adaptive")
         settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",1)))
         def build():
-            dem = load_dem(path, result["raster_info"], result["pixels"].shape)
+            cache_key = (id(result), provider, path, resolution)
+            cached = ctx.get("_dem_cache")
+            if cached is not None and cached[0] == cache_key:
+                dem, source = cached[1:]
+            else:
+                if provider in ("Auto","Terrarium"):
+                    dem, source = public_dem(result["raster_info"], result["pixels"].shape, resolution)
+                else:
+                    dem = load_dem(path, result["raster_info"], result["pixels"].shape)
+                    source = provider
+                ctx["_dem_cache"] = (cache_key, dem, source)
             if not np.isfinite(dem).any():
                 raise ValueError("No DEM coverage in this viewport")
             slope, aspect, shade, dx, dy = terrain_metrics(dem, result["raster_info"])
@@ -1648,16 +1664,16 @@ class AwsBrowser(App):
                 image = pixel_image(np.ma.masked_invalid(data), "viridis", 0).convert("RGB")
             if mode == "3D":
                 image = perspective(dem,image,pitch,azimuth,height,(dx,dy))
-            return image, float(np.nanmin(dem)), float(np.nanmax(dem))
+            return image, float(np.nanmin(dem)), float(np.nanmax(dem)), source
         try:
-            image, lo, hi = await asyncio.to_thread(build)
+            image, lo, hi, source = await asyncio.to_thread(build)
         except Exception as exc:
             if self.raster_context is ctx:
                 self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
             return
         if self.raster_context is ctx and self.raster_result is result:
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
-            self.query_one("#terrain-status", Static).update(f"{settings[0]} | {settings[1]} | DEM {lo:.1f}–{hi:.1f} m | pitch {settings[2]}° | rotation {settings[3]}° | height {settings[4]}×")
+            self.query_one("#terrain-status", Static).update(f"{source} | {settings[0]} | {settings[1]} | DEM {lo:.1f}–{hi:.1f} m | pitch {settings[2]}° | rotation {settings[3]}° | height {settings[4]}×")
             self._render_inline_raster(result, pointer_only=True)
 
     async def raster_action(self, control):
@@ -1672,12 +1688,28 @@ class AwsBrowser(App):
                 self.notify("Terrain requires native graphics.")
                 return
             action = control.removeprefix("raster-terrain-")
-            if action == "load":
-                path = Path(self.query_one("#terrain-path", Input).value).expanduser()
-                if not path.is_file():
-                    self.notify("Select an existing local DEM GeoTIFF.", severity="warning")
-                    return
-                ctx["dem_path"] = str(path)
+            if action == "load" or (action == "mode" and not ctx.get("dem_path")):
+                provider = str(self.query_one("#terrain-provider", Select).value)
+                raw = self.query_one("#terrain-path", Input).value.strip()
+                if provider in ("Auto","Terrarium"):
+                    path = "public:" + provider
+                elif provider == "Custom S3 DEM":
+                    if not raw.startswith("s3://"):
+                        self.notify("Enter an S3 URI; GDAL AWS credentials must be configured.", severity="warning")
+                        return
+                    path = raw
+                else:
+                    local = Path(raw).expanduser()
+                    if not local.is_file():
+                        self.notify(CATALOG[provider], severity="warning")
+                        return
+                    path = str(local)
+                ctx["dem_path"] = path
+                ctx["dem_provider"] = provider
+                ctx["dem_resolution"] = str(self.query_one("#terrain-resolution", Select).value)
+                if action == "mode":
+                    ctx["terrain_mode"] = "3D"
+                    ctx["terrain_surface"] = "Raster"
             elif not ctx.get("dem_path"):
                 self.notify("Load a DEM first.")
                 return
