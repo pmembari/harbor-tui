@@ -412,6 +412,36 @@ class RasterCanvas(Static):
             self.app.inspect_raster_pixel(event.x, event.y)
 
 
+class ObjectTable(DataTable):
+    """Show listing metadata without opening the object or changing selection."""
+
+    def on_mouse_move(self, event: events.MouseMove):
+        row_index = event.style.meta.get("row")
+        rows = self.app.visible_rows
+        tip = None
+        if self.app.mode == "objects" and isinstance(row_index, int) and 0 <= row_index < len(rows):
+            row = rows[row_index]
+            key = row.get("key", "")
+            if row.get("kind") != "folder" and Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
+                from rich.text import Text
+                size = row.get("size")
+                size_label = f"{size:,} bytes ({size / 1024**2:.2f} MiB)" if isinstance(size, (int, float)) else "Unknown"
+                tip = Text("\n".join([
+                    Path(key).name,
+                    "S3 URI: s3://" + self.app.bucket + "/" + key,
+                    "Size: " + size_label,
+                    "Modified: " + str(row.get("modified") or "Unknown"),
+                    "Storage class: " + str(row.get("storage_class") or "Unknown"),
+                    "ETag: " + str(row.get("etag") or "Unknown"),
+                    "Open preview for CRS, dimensions and band information.",
+                ]))
+        if self.tooltip != tip:
+            self.tooltip = tip
+
+    def on_leave(self, event: events.Leave):
+        self.tooltip = None
+
+
 class AwsBrowser(App):
     TITLE = "Platform TUI | AWS & S3"
     CSS = THEME + """
@@ -505,7 +535,7 @@ class AwsBrowser(App):
                 yield Button("Logs", id="hide-logs")
                 yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
-            yield DataTable(id="table", cursor_type="row")
+            yield ObjectTable(id="table", cursor_type="row")
             yield PaneDivider("x", id="split-x")
             with VerticalScroll(id="details"):
                 yield Static("Details", id="details-title", classes="panel-title")
@@ -635,6 +665,7 @@ class AwsBrowser(App):
 
     def render_rows(self):
         table = self.query_one("#table", DataTable)
+        table.tooltip = None
         table.clear(columns=True)
         table.add_columns(*self._columns())
         self.visible_rows = []
