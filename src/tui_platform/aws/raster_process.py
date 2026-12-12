@@ -59,8 +59,8 @@ def _child(connection, bucket, key, destination, local_path=None):
         identity = [region, endpoint, access, bucket, key, meta.get("ETag"),
                     meta.get("VersionId"), meta["ContentLength"]]
         digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-        root = Path(os.environ.get("PLATFORM_TUI_RASTER_CACHE",
-                    str(Path(os.environ.get("XDG_CACHE_HOME", str(Path.home()/".cache")))/"platform-tui"/"rasters")))
+        root = Path(os.environ.get("TUI_PLATFORM_RASTER_CACHE",
+                    str(Path(os.environ.get("XDG_CACHE_HOME", str(Path.home()/".cache")))/"tui-platform"/"rasters")))
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Identity directory prevents collisions between buckets, versions and accounts.
         directory = root / digest
@@ -114,11 +114,11 @@ async def load_isolated(cloud, bucket, key, stopped, local_path=None):
         raise OperationStopped("Raster stopped")
     connection = (cloud.region or cloud.session.region_name, cloud.endpoint,
                   frozen.access_key, frozen.secret_key, frozen.token)
-    with tempfile.TemporaryDirectory(prefix="platform-raster-") as directory:
+    with tempfile.TemporaryDirectory(prefix="raster-platform-") as directory:
         destination = str(Path(directory) / "scene")
         # No inherited terminal descriptors; credentials travel only over stdin.
         process = subprocess.Popen(
-            [sys.executable, "-m", "platform_tui.aws.raster_process", destination],
+            [sys.executable, "-m", "tui_platform.aws.raster_process", destination],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         try:

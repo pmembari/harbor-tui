@@ -2,7 +2,7 @@
 import asyncio
 
 from textual.widgets import Button, Select
-from platform_tui.workspace import PlatformWorkspace, HarborPane
+from tui_platform.workspace import PlatformWorkspace, HarborPane
 
 
 def test_starts_in_explorer_without_onboarding():
@@ -10,8 +10,8 @@ def test_starts_in_explorer_without_onboarding():
         app = PlatformWorkspace()
         async with app.run_test() as pilot:
             await pilot.pause()
-            assert app.query_one("#platform-aws", Button)
-            assert app.query_one("#platform-harbor", Button)
+            assert app.query_one("#aws-platform", Button)
+            assert app.query_one("#harbor-platform", Button)
             assert app.query_one("#auth-panel").display is False
             assert app.query_one("#explorer-body").display is True
             assert app.query_one("#bottom-panel").display is True
@@ -20,11 +20,11 @@ def test_starts_in_explorer_without_onboarding():
     asyncio.run(scenario())
 
 
-def test_platform_switch_keeps_explorer_and_terminal():
+def test_switch_platform_keeps_explorer_and_terminal():
     async def scenario():
         app = PlatformWorkspace()
         async with app.run_test() as pilot:
-            await pilot.click("#platform-harbor")
+            await pilot.click("#harbor-platform")
             await pilot.pause()
             assert app.active_platform == "harbor"
             assert app.query_one("#harbor-holder").display
@@ -34,7 +34,7 @@ def test_platform_switch_keeps_explorer_and_terminal():
             await pilot.pause()
             assert app.query_one("#auth-panel").display
             assert app.query_one("#auth-source", Select).value == "docker"
-            await pilot.click("#platform-aws")
+            await pilot.click("#aws-platform")
             await pilot.pause()
             assert app.active_platform == "aws"
             assert app.query_one("#explorer-body").display
@@ -75,20 +75,20 @@ def test_embedded_harbor_browser_reuses_project_navigation():
     asyncio.run(scenario())
 
 
-def test_native_platform_icons_decode_even_with_corrupt_assets():
+def test_native_icons_platform_decode_even_with_corrupt_assets():
     from unittest.mock import patch
-    from platform_tui.workspace import platform_icon
+    from tui_platform.workspace import icon_platform
     with patch("PIL.Image.open", side_effect=OSError("invalid JPEG")):
         for name in ("harbor", "aws"):
-            image = platform_icon(name)
+            image = icon_platform(name)
             image.load()
             assert image.size == (96, 96)
             assert image.mode == "RGB"
 
 
 def test_packaged_or_recovered_icons_are_decodable():
-    from platform_tui.workspace import platform_icon
+    from tui_platform.workspace import icon_platform
     for name in ("harbor", "aws"):
-        image = platform_icon(name)
+        image = icon_platform(name)
         image.load()
         assert image.width > 0 and image.height > 0

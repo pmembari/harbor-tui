@@ -122,7 +122,7 @@ def display(data, fmt):
 
 
 def parse(argv=None):
-    parser = argparse.ArgumentParser(description="Harbor TUI and platform engineering CLI")
+    parser = argparse.ArgumentParser(description="TUI Platform and platform engineering CLI")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--registry", required=True, help="HTTPS Harbor host or URL")
     parser.add_argument("--username", help="Harbor username (otherwise env, Docker config or prompt)")

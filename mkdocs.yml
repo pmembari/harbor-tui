@@ -1,7 +1,7 @@
-site_name: Platform TUI
+site_name: TUI Platform
 site_description: Terminal-native Harbor, S3 and GeoKit workspace
-site_url: https://pmembari.github.io/harbor-tui/
-repo_url: https://github.com/pmembari/harbor-tui
+site_url: https://pmembari.github.io/tui-platform/
+repo_url: https://github.com/pmembari/tui-platform
 theme:
   name: material
   palette:
@@ -16,11 +16,11 @@ nav:
   - Tutorials:
       - First session: tutorials/first-session.md
       - Visual UI guide: tutorials/visual-ui.md
-      - Harbor and AWS workspaces: tutorials/platform-workspaces.md
+      - Harbor and AWS workspaces: tutorials/workspaces-platform.md
       - Unified workspace: tutorials/unified-workspace.md
       - GeoKit mapping: tutorials/geokit.md
       - Artifact workflows: tutorials/artifact-workflows.md
-      - Platform engineering workflows: tutorials/platform-workflows.md
+      - Platform engineering workflows: tutorials/workflows-platform.md
   - How-to guides:
       - Installation and usage: operations/local-execution.md
       - Authentication and security: operations/security.md

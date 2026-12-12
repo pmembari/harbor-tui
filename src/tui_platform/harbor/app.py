@@ -261,7 +261,7 @@ class SupportHandler(logging.Handler):
 
 
 class Browser(App):
-    TITLE = "Harbor TUI"
+    TITLE = "TUI Platform"
     BINDINGS = [("escape", "back", "Back"), ("r", "refresh", "Refresh"), ("p", "pull", "Pull"), ("c", "clients", "Clients"), ("m", "manage", "Manage"), ("t", "tree", "Tree"), ("a", "reauth", "Reconnect"), ("q", "quit", "Quit"), Binding("ctrl+l", "support_logs", "Copy logs", priority=True), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
     CSS = """
     Screen { background: #10151c; color: #e5e7eb; }

@@ -1,6 +1,6 @@
-# Unified Platform TUI workspace
+# Unified TUI Platform workspace
 
-Running `platform-tui`, `ptui`, or `platform-tui aws` now opens the explorer
+Running `tui-platform`, `ptui`, or `tui-platform aws` now opens the explorer
 directly. The toolbar's **Harbor** and **S3 Storage** controls switch views
 without restarting Textual or discarding the other platform's explorer state.
 

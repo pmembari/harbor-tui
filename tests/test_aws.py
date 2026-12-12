@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from platform_tui.aws import Cloud, check_endpoint
+from tui_platform.aws import Cloud, check_endpoint
 
 
 class FakeS3:

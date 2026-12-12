@@ -188,7 +188,7 @@ if TGPImage is not None:
 
 
 def native_backend():
-    if os.environ.get("PLATFORM_TUI_CLASSIC"):
+    if os.environ.get("TUI_PLATFORM_CLASSIC"):
         return "classic"
     if TGPImage is not None and (os.environ.get("KITTY_WINDOW_ID") or AutoRenderable is KittyRenderable):
         return "kitty"
@@ -237,7 +237,7 @@ class LayerDragHandle(Static):
 from ..app import THEME, SafeDiagnostics
 
 class AwsLogin(SafeDiagnostics, App):
-    TITLE = "Platform TUI | AWS authentication"
+    TITLE = "TUI Platform | AWS authentication"
     CSS = THEME + "\n#home-panel { height: 1fr; }"
     BINDINGS = [("escape", "quit", "Cancel"), Binding("ctrl+shift+c", "copy_view", "Copy view", priority=True)]
 
@@ -637,7 +637,7 @@ class ObjectTable(DataTable):
 
 
 class AwsBrowser(App):
-    TITLE = "Platform TUI | AWS & S3"
+    TITLE = "TUI Platform | AWS & S3"
     CSS = THEME + """
     #toolbar { padding: 0 1; }
     #toolbar .row { margin: 0; height: 3; }
@@ -2352,7 +2352,7 @@ class AwsBrowser(App):
                 return
             supported = native_backend()
             if supported == "classic":
-                self.notify("Native graphics unavailable in this terminal. Start platform-tui --graphics before connecting.", severity="warning")
+                self.notify("Native graphics unavailable in this terminal. Start tui-platform --graphics before connecting.", severity="warning")
                 return
             ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
             await self._load_inline_raster()
@@ -2573,7 +2573,7 @@ class AwsBrowser(App):
         self._copy("s3://" + self.bucket + "/" + self.selected["key"])
 
     def action_save_report(self):
-        fd, path = tempfile.mkstemp(prefix="platform-support-", suffix=".json")
+        fd, path = tempfile.mkstemp(prefix="support-platform-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(redact(self._export()))
         self.notify("Report saved: " + path)

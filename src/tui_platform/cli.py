@@ -1,4 +1,4 @@
-"""Unified Platform TUI entrypoint. Harbor command stays backward compatible."""
+"""Unified TUI Platform entrypoint. Harbor command stays backward compatible."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ from .aws import Cloud, CloudError, check_endpoint, printable
 
 
 def build_parser():
-    p = argparse.ArgumentParser(description="Platform TUI - Harbor and AWS/S3 terminal workspaces")
+    p = argparse.ArgumentParser(description="TUI Platform - Harbor and AWS/S3 terminal workspaces")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--graphics", action="store_true", help="Use native graphics (default)")
     mode.add_argument("--classic", action="store_true", help="Stay in the current terminal with classic rendering")
@@ -79,7 +79,7 @@ def aws_command(cloud, arguments):
 
 def prepare_graphics(argv):
     """Prepare native graphics before login, with explicit installation consent."""
-    if os.environ.get("PLATFORM_TUI_TERMINAL_READY") or not sys.stdin.isatty() or not sys.stdout.isatty():
+    if os.environ.get("TUI_PLATFORM_TERMINAL_READY") or not sys.stdin.isatty() or not sys.stdout.isatty():
         return None
     if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
         return None
@@ -95,7 +95,7 @@ def prepare_graphics(argv):
     if not kitty:
         apt, sudo = shutil.which("apt"), shutil.which("sudo")
         if apt and sudo:
-            print("Platform TUI uses Kitty for high-resolution inline graphics.")
+            print("TUI Platform uses Kitty for high-resolution inline graphics.")
             print("Installation command: sudo apt install kitty")
             try:
                 consent = input("Install Kitty now? [y/N] ").strip().lower()
@@ -112,9 +112,9 @@ def prepare_graphics(argv):
     if not kitty:
         print("Continuing with classic rendering.")
         return None
-    env = dict(os.environ, PLATFORM_TUI_TERMINAL_READY="1")
+    env = dict(os.environ, TUI_PLATFORM_TERMINAL_READY="1")
     try:
-        return subprocess.run([kitty, sys.executable, "-m", "platform_tui.cli", *argv], env=env, check=False).returncode
+        return subprocess.run([kitty, sys.executable, "-m", "tui_platform.cli", *argv], env=env, check=False).returncode
     except OSError:
         print("Could not launch Kitty; continuing with classic rendering.", file=sys.stderr)
         return None
@@ -128,7 +128,7 @@ def main(argv=None):
     try:
         check_endpoint(args.endpoint_url)
         if args.classic:
-            os.environ["PLATFORM_TUI_CLASSIC"] = "1"
+            os.environ["TUI_PLATFORM_CLASSIC"] = "1"
         if not args.classic and not remainder and args.workspace in (None, "aws", "harbor"):
             status = prepare_graphics(list(sys.argv[1:] if argv is None else argv))
             if status is not None:

@@ -1,4 +1,4 @@
-# Why Harbor TUI has two modes
+# Why TUI Platform has two modes
 
 Platform engineers do two distinct kinds of registry work: **exploration** and **automation**. A human browsing a large Harbor installation benefits from a searchable hierarchy and pull dialog; a CI pipeline needs stable command arguments, JSON output and predictable exit codes. One entry point can serve both workflows without forcing every user through a terminal UI or every script to parse an interactive table.
 
@@ -22,7 +22,7 @@ The TUI is currently read-only with respect to the registry and supports local d
 
 ## Why not wrap the official Harbor CLI?
 
-The official [goharbor/harbor-cli](https://github.com/goharbor/harbor-cli) already provides broad Harbor administration. Harbor TUI focuses on OCI artifact discovery, user-friendly local downloads and a smaller platform-engineering scripting surface. Direct Harbor API requests return structured data and avoid parsing another CLI's terminal tables. External OCI clients continue to handle uploads/downloads because the registry protocols and packaging semantics differ across images, Helm charts and general artifacts.
+The official [goharbor/harbor-cli](https://github.com/goharbor/harbor-cli) already provides broad Harbor administration. TUI Platform focuses on OCI artifact discovery, user-friendly local downloads and a smaller engineering-platform scripting surface. Direct Harbor API requests return structured data and avoid parsing another CLI's terminal tables. External OCI clients continue to handle uploads/downloads because the registry protocols and packaging semantics differ across images, Helm charts and general artifacts.
 
 ## Safeguards and current limitations
 

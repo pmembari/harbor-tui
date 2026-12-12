@@ -1,4 +1,4 @@
-from platform_tui.harbor.pull import resolve_pull
+from tui_platform.harbor.pull import resolve_pull
 
 def test_podman_fallback():
     clients = {"docker": ("unavailable", "/usr/bin/docker"), "podman": ("ready", "/usr/bin/podman")}

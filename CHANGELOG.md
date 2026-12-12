@@ -2,6 +2,10 @@
 
 ## 0.2.0 (unreleased)
 
+- Renamed the repository-facing package and distribution from `platform_tui` / `platform-tui` and `harbor-tui` to `tui_platform` / `tui-platform`. Kept the `harbor-tui` command as a compatibility alias for Harbor-specific CLI users.
+- GitHub release v0.1.1 is a historical Harbor-era release from 2026-12-11; do not overwrite its tag. The forthcoming v0.2.0 release will be named **TUI Platform v0.2.0**.
+
+
 ### Platform and S3
 - Unified Harbor and AWS/S3 workspace, authentication, object browsing, terminal and logs, cancellation and resizable panels.
 - Image double-click preview, metadata tooltips and collapsible Explorer/GeoKit sidebar.
@@ -15,7 +19,7 @@
 - Map corner navigation, Ctrl-wheel zoom and viewport fitting on open and resize.
 
 ### Packaging and validation
-- Platform TUI entry points and package migration; retain harbor-tui command.
+- TUI Platform entry points and package migration; retain harbor-tui command.
 - Expanded CI, raster tests and workspace documentation, including GeoKit installation, MapLibre runtime setup, cache configuration, layer controls and vector input.
 - Release gates: tests, strict docs build, container build, dependency/image review and Kitty/MapLibre smoke testing. Runtime verification remains pending.
 

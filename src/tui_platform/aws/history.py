@@ -8,7 +8,7 @@ FIELDS = ("profile", "region", "endpoint", "bucket")
 
 
 def path():
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "platform-tui" / "aws-history.json"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "tui-platform" / "aws-history.json"
 
 
 def clean(entry):

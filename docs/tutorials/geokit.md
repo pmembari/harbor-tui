@@ -4,7 +4,7 @@
 
 ```bash
 python -m pip install -e '.[raster]'
-kitty --hold platform-tui
+kitty --hold tui-platform
 ```
 
 Select S3 Storage, configure Authentication, open a bucket and double-click a GeoTIFF. Preview is also available in the toolbar. Expand GeoKit in the Explorer sidebar. The 2D map fits the raster into the available rendering area; use Fit to restore its extent.
@@ -41,7 +41,7 @@ The 3D renderer uses Sentinel-2 cloudless imagery by EOX and Mapterhorn elevatio
 
 ## Local raster cache
 
-The first load downloads the source and converts it to a losslessly compressed COG with nearest-neighbor overviews. The default directory is ~/.cache/platform-tui/rasters (or under XDG_CACHE_HOME). Set PLATFORM_TUI_RASTER_CACHE before launching to override it. Each object identity has its own subdirectory containing <source-stem>_rendered.tif. Subsequent loads validate remote metadata with HEAD and reuse the COG when unchanged. Credentials and connectivity are still required. The current COG path does not enforce a disk quota; remove unused cache directories while the application is closed. Source rasters are not modified.
+The first load downloads the source and converts it to a losslessly compressed COG with nearest-neighbor overviews. The default directory is ~/.cache/tui-platform/rasters (or under XDG_CACHE_HOME). Set TUI_PLATFORM_RASTER_CACHE before launching to override it. Each object identity has its own subdirectory containing <source-stem>_rendered.tif. Subsequent loads validate remote metadata with HEAD and reuse the COG when unchanged. Credentials and connectivity are still required. The current COG path does not enforce a disk quota; remove unused cache directories while the application is closed. Source rasters are not modified.
 
 ## Geographic vectors
 

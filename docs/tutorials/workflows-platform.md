@@ -90,7 +90,7 @@ Helm derives the chart's name and version from its package metadata. The target 
 
 ## 7. Promote an artifact between projects without downloading
 
-Harbor supports server-side copy, but Harbor TUI currently blocks execution pending source authorization verification. The following commands illustrate the planned workflow; use dry-run only.
+Harbor supports server-side copy, but TUI Platform currently blocks execution pending source authorization verification. The following commands illustrate the planned workflow; use dry-run only.
 
 ```bash
 harbor-tui --registry registry.example.org --dry-run artifact copy production services/worker --from staging/services/worker:2.4.0

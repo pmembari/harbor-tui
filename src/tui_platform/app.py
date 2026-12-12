@@ -1,4 +1,4 @@
-"""Shared Platform TUI workspace selector and support diagnostics."""
+"""Shared TUI Platform workspace selector and support diagnostics."""
 from __future__ import annotations
 
 import json
@@ -67,14 +67,14 @@ class SafeDiagnostics:
             self.notify("Clipboard unverified. Report: " + path, timeout=15)
 
     def action_save_report(self):
-        fd, path = tempfile.mkstemp(prefix="platform-support-", suffix=".json")
+        fd, path = tempfile.mkstemp(prefix="support-platform-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(redact(json.dumps(self.diagnostic_view(), indent=2)))
         self.notify("Report saved: " + path)
 
 
 class WorkspaceMenu(SafeDiagnostics, App):
-    TITLE = "Platform TUI"
+    TITLE = "TUI Platform"
     CSS = THEME + """
     #home-panel { height: 1fr; align: center middle; }
     #services { width: 100%; height: auto; align: center middle; }

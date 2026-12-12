@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 from textual.widgets import Button, DataTable
 
-from platform_tui.app import WorkspaceMenu
-from platform_tui.aws.app import AwsBrowser
+from tui_platform.app import WorkspaceMenu
+from tui_platform.aws.app import AwsBrowser
 
 
 def test_workspace_menu_renders_two_choices():

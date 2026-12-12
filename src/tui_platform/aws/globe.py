@@ -6,12 +6,12 @@ def world_texture():
     from pathlib import Path
     from urllib.request import Request, urlopen
     import os, tempfile, io
-    root=Path(os.environ.get("XDG_CACHE_HOME",str(Path.home()/".cache")))/"platform-tui"/"earth"
+    root=Path(os.environ.get("XDG_CACHE_HOME",str(Path.home()/".cache")))/"tui-platform"/"earth"
     root.mkdir(parents=True,exist_ok=True)
     path=root/"blue-marble.jpg"
     if not path.exists():
         url="https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=BlueMarble_ShadedRelief_Bathymetry&STYLES=&SRS=EPSG:4326&BBOX=-180,-90,180,90&WIDTH=2048&HEIGHT=1024&FORMAT=image/jpeg"
-        with urlopen(Request(url,headers={"User-Agent":"platform-tui/earth"}),timeout=20) as response:
+        with urlopen(Request(url,headers={"User-Agent":"tui-platform/earth"}),timeout=20) as response:
             data=response.read(8388609)
         if len(data)>8388608: raise ValueError("Earth texture exceeds budget")
         with Image.open(io.BytesIO(data)) as im:

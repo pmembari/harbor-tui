@@ -1,4 +1,4 @@
-# Platform TUI: Harbor and AWS/S3
+# TUI Platform: Harbor and AWS/S3
 
 Use the permanent explorer described in the [unified workspace guide](unified-workspace.md). The toolbar switches between Harbor and S3 without restarting the application.
 
@@ -11,16 +11,16 @@ S3 supports downloads, explicitly confirmed uploads and non-overwriting copies; 
 ## CLI examples
 
 ```bash
-platform-tui --profile development aws identity
-platform-tui --profile development aws s3 buckets
-platform-tui --profile development aws s3 ls results-bucket processing/
-platform-tui --profile development aws s3 inspect results-bucket processing/item.json
-platform-tui --profile development aws s3 versions results-bucket processing/item.json
-platform-tui --profile development --region eu-west-1 aws ec2 instances
+tui-platform --profile development aws identity
+tui-platform --profile development aws s3 buckets
+tui-platform --profile development aws s3 ls results-bucket processing/
+tui-platform --profile development aws s3 inspect results-bucket processing/item.json
+tui-platform --profile development aws s3 versions results-bucket processing/item.json
+tui-platform --profile development --region eu-west-1 aws ec2 instances
 
 # Existing Harbor CLI remains available:
 harbor-tui --registry registry.example.org project list
-platform-tui --registry registry.example.org harbor project list
+tui-platform --registry registry.example.org harbor project list
 ```
 
 

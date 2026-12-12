@@ -7,7 +7,7 @@ See [architecture and relationship graphs](../explanation/relationship-graphs.md
 ## 1. Connect and browse
 
 ```text
-┌ Harbor TUI — Projects ──────────────────────────────┐
+┌ TUI Platform — Projects ──────────────────────────────┐
 │ Projects                                            │
 │ Search or filter current view: [ platform        ]  │ ①
 │ ● Connected | https://registry.example.org          │
@@ -89,7 +89,7 @@ Open Advanced query from the registry tree. Select projects, repositories, artif
 | Retire resources | artifact delete, repo delete, project delete | Exact target and impact |
 | Promote artifact | artifact copy | Execution blocked pending source authorization verification |
 
-External clients must already be authenticated. Never treat a preview as successful execution. Deletion can be irreversible; inspect the target before approving. See [platform workflows](platform-workflows.md) for CLI equivalents.
+External clients must already be authenticated. Never treat a preview as successful execution. Deletion can be irreversible; inspect the target before approving. See [platform workflows](workflows-platform.md) for CLI equivalents.
 
 ## 5. Pull an artifact and choose a folder
 

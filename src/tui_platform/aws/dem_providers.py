@@ -49,13 +49,13 @@ def public_dem(info, shape, resolution="Adaptive"):
         y0=max(0,int((WORLD-t)/step)); y1=min(n-1,int((WORLD-b)/step))
         if (x1-x0+1)*(y1-y0+1)<=16 or z==0: break
         z-=1
-    cache=Path(os.environ.get("XDG_CACHE_HOME",str(Path.home()/".cache")))/"platform-tui"/"dem"/"terrarium"
+    cache=Path(os.environ.get("XDG_CACHE_HOME",str(Path.home()/".cache")))/"tui-platform"/"dem"/"terrarium"
     mosaic=np.full(((y1-y0+1)*256,(x1-x0+1)*256),np.nan,dtype="float32")
     for y in range(y0,y1+1):
         for x in range(x0,x1+1):
             path=cache/str(z)/str(x)/(str(y)+".png")
             if not path.exists():
-                req=Request(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",headers={"User-Agent":"platform-tui/terrain"})
+                req=Request(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",headers={"User-Agent":"tui-platform/terrain"})
                 with urlopen(req,timeout=12) as response:
                     data=response.read(1048577)
                 if len(data)>1048576: raise ValueError("Elevation tile too large")

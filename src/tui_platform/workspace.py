@@ -37,7 +37,7 @@ from .harbor.client import Harbor
 from .harbor.support import CopyableInput, SupportBar, redact
 
 
-def platform_icon(name):
+def icon_platform(name):
     """Decode packaged artwork, or draw a native raster icon if it is damaged."""
     from PIL import Image, ImageDraw
     path = Path(__file__).parent / "assets" / (name + ".jpg")
@@ -201,13 +201,13 @@ for _name, _method in vars(HarborBrowser).items():
 class PlatformWorkspace(AwsBrowser):
     """A permanent explorer with two in-place backends and one auth dropdown."""
 
-    TITLE = "Platform TUI | Data Workspace"
+    TITLE = "TUI Platform | Data Workspace"
     CSS = AwsBrowser.CSS + """
-    #platform-bar { height: 4; background: #171d25; padding: 0 1; }
-    #platform-bar Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
-    #platform-icon-harbor, #platform-icon-aws { width: 5; height: 3; margin-right: 1; }
-    #platform-bar Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
-    #platform-title { width: 1fr; color: #94a3b8; content-align: left middle; }
+    #bar-platform { height: 4; background: #171d25; padding: 0 1; }
+    #bar-platform Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
+    #icon-harbor-platform, #icon-aws-platform { width: 5; height: 3; margin-right: 1; }
+    #bar-platform Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
+    #title-platform { width: 1fr; color: #94a3b8; content-align: left middle; }
     #auth-toggle { min-width: 21; }
     #connection-badge { width: 16; content-align: center middle; color: #fbbf24; }
     #workspace-main { height: 1fr; }
@@ -229,8 +229,8 @@ class PlatformWorkspace(AwsBrowser):
     """
     BINDINGS = [
         *AwsBrowser.BINDINGS,
-        Binding("ctrl+1", "platform_harbor", "Harbor"),
-        Binding("ctrl+2", "platform_aws", "S3"),
+        Binding("ctrl+1", "harbor_platform", "Harbor"),
+        Binding("ctrl+2", "aws_platform", "S3"),
         Binding("ctrl+a", "toggle_auth", "Authentication"),
         Binding("m", "harbor_manage", "Harbor operations"),
         Binding("t", "harbor_tree", "Harbor tree"),
@@ -262,14 +262,14 @@ class PlatformWorkspace(AwsBrowser):
     def compose(self) -> ComposeResult:
         from .aws.app import TGPImage, SixelImage, native_backend
         yield Header()
-        with Horizontal(id="platform-bar"):
+        with Horizontal(id="bar-platform"):
             for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage")):
                 backend = native_backend()
                 image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
                 if image_type is not None:
-                    yield image_type(platform_icon(name), id="platform-icon-" + name)
-                yield Button(("⚓ " if name == "harbor" else "▣ ") + title, id="platform-" + name)
-            yield Static("Data Workspace", id="platform-title")
+                    yield image_type(icon_platform(name), id="icon-" + name + "-platform")
+                yield Button(("⚓ " if name == "harbor" else "▣ ") + title, id=name + "-platform")
+            yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Authentication ▾", id="auth-toggle")
         with VerticalScroll(id="auth-panel"):
@@ -336,9 +336,9 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#toolbar").display = not harbor
         self.query_one("#explorer-body").display = not harbor
         self.query_one("#harbor-holder").display = harbor
-        self.query_one("#platform-harbor", Button).set_class(harbor, "active")
-        self.query_one("#platform-aws", Button).set_class(not harbor, "active")
-        self.query_one("#platform-title", Static).update("Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#harbor-platform", Button).set_class(harbor, "active")
+        self.query_one("#aws-platform", Button).set_class(not harbor, "active")
+        self.query_one("#title-platform", Static).update("Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Not connected"
@@ -379,8 +379,8 @@ class PlatformWorkspace(AwsBrowser):
 
     def on_click(self, event: events.Click):
         widget = event.widget
-        if widget is not None and widget.id in ("platform-icon-harbor", "platform-icon-aws"):
-            self.switch_platform(widget.id.removeprefix("platform-icon-"))
+        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform"):
+            self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
 
     def switch_platform(self, target):
         if target not in ("harbor", "aws"):
@@ -390,10 +390,10 @@ class PlatformWorkspace(AwsBrowser):
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
 
-    def action_platform_harbor(self):
+    def action_harbor_platform(self):
         self.switch_platform("harbor")
 
-    def action_platform_aws(self):
+    def action_aws_platform(self):
         self.switch_platform("aws")
 
     def action_toggle_auth(self):
@@ -405,14 +405,14 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
-        if name == "platform-harbor":
+        if name == "harbor-platform":
             self.switch_platform("harbor")
-        elif name == "platform-aws":
+        elif name == "aws-platform":
             self.switch_platform("aws")
         elif name in ("auth-toggle", "auth-close"):
             self.action_toggle_auth()
         elif name == "auth-connect":
-            self.run_worker(self._connect_current(), group="platform-auth", exclusive=True)
+            self.run_worker(self._connect_current(), group="auth-platform", exclusive=True)
         elif name == "auth-previous":
             if self.active_platform == "aws" and self.history:
                 self.history_index = (self.history_index + 1) % len(self.history)
@@ -431,7 +431,7 @@ class PlatformWorkspace(AwsBrowser):
             except OSError:
                 self._auth_status("Could not clear AWS connection history.")
         elif name in ("auth-configure", "auth-sso"):
-            self.run_worker(self._external_auth(name), group="platform-auth", exclusive=True)
+            self.run_worker(self._external_auth(name), group="auth-platform", exclusive=True)
         else:
             await super().on_button_pressed(event)
 

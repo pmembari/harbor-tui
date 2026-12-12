@@ -1,4 +1,4 @@
-# Why Harbor TUI exists
+# Why TUI Platform exists
 
 ## Motivation
 
@@ -34,4 +34,4 @@ The initial development investigated the official Harbor CLI and encountered an 
 
 ## Non-goals
 
-Harbor TUI is not a registry server, container runtime, Kubernetes deployment tool or workflow execution engine. It does not currently infer runtime usage or provide a dependency graph. These boundaries keep the first implementation small and make future additions easier to reason about.
+TUI Platform is not a registry server, container runtime, Kubernetes deployment tool or workflow execution engine. It does not currently infer runtime usage or provide a dependency graph. These boundaries keep the first implementation small and make future additions easier to reason about.

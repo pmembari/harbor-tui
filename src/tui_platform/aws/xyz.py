@@ -29,7 +29,7 @@ def tile(z, x, y, provider="osm", date=""):
             CACHE.move_to_end(key)
             return entry[1]
         req = Request(PROVIDERS[provider][1].format(z=z,x=x,y=y,date=date),
-                      headers={"User-Agent": "harbor-tui/1.0 (https://github.com/pmembari/harbor-tui)"})
+                      headers={"User-Agent": "harbor-tui/1.0 (https://github.com/pmembari/tui-platform)"})
         with urlopen(req, timeout=8) as response:
             data = response.read(1024*1024+1)
             if len(data)>1024*1024:
