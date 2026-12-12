@@ -1,6 +1,8 @@
 """One-shot raster loader, isolated from the interactive application."""
 import asyncio
-import multiprocessing
+import subprocess
+import sys
+import json
 import pickle
 import tempfile
 from pathlib import Path
@@ -37,18 +39,23 @@ async def load_isolated(cloud, bucket, key, stopped):
                   frozen.access_key, frozen.secret_key, frozen.token)
     with tempfile.TemporaryDirectory(prefix="platform-raster-") as directory:
         destination = str(Path(directory) / "scene")
-        process = multiprocessing.get_context("spawn").Process(
-            target=_child, args=(connection, bucket, key, destination), daemon=True)
-        process.start()
+        # No inherited terminal descriptors; credentials travel only over stdin.
+        process = subprocess.Popen(
+            [sys.executable, "-m", "platform_tui.aws.raster_process", destination],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         try:
-            while process.is_alive():
+            payload = json.dumps([connection, bucket, key]).encode("utf-8")
+            process.stdin.write(payload)
+            process.stdin.close()
+            while process.poll() is None:
                 if stopped.is_set():
                     raise OperationStopped("Raster stopped")
                 await asyncio.sleep(.05)
             if stopped.is_set():
                 raise OperationStopped("Raster stopped")
-            if process.exitcode != 0:
-                raise ValueError("Raster loader exited unexpectedly")
+            if process.returncode != 0:
+                raise ValueError(f"Raster loader exited unexpectedly ({process.returncode})")
             def read_result():
                 with open(destination, "rb") as stream:
                     return pickle.load(stream)
@@ -59,7 +66,13 @@ async def load_isolated(cloud, bucket, key, stopped):
                 raise ValueError("Raster loader failed: " + scene)
             return scene, fetched
         finally:
-            if process.is_alive():
+            if process.poll() is None:
                 process.kill()
-            await asyncio.to_thread(process.join)
-            process.close()
+            await asyncio.to_thread(process.wait)
+            if process.stdin and not process.stdin.closed:
+                process.stdin.close()
+
+
+if __name__ == "__main__":
+    connection, bucket, key = json.load(sys.stdin)
+    _child(connection, bucket, key, sys.argv[1])
