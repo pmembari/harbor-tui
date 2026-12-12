@@ -1419,7 +1419,7 @@ class AwsBrowser(App):
         if not ctx or not self.raster_result:
             return
         if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and ctx.get("terrain_surface") == "Globe":
-            ctx["globe_zoom"] = max(.8,min(64,ctx.get("globe_zoom",2.5)*1.4**steps))
+            ctx["maplibre_zoom_offset"] = max(-22,min(10,ctx.get("maplibre_zoom_offset",0)+steps))
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         info = self.raster_result["raster_info"]
@@ -1456,7 +1456,7 @@ class AwsBrowser(App):
         w,h = widget.content_size
         if not w or not h:
             return
-        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and not (ctx.get("osm") and ctx.get("xyz_provider") == "google"):
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" :
             from rasterio.warp import transform_bounds
             l,b,r,t = transform_bounds(info["crs"],"EPSG:4326",*info["bounds"])
             lon,lat = ctx.get("globe_center",((l+r)/2,(b+t)/2))
@@ -1725,8 +1725,8 @@ class AwsBrowser(App):
             if settings[0] == "3D":
                 from .maplibre_view import render
                 colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
-                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], ctx.get("opacity",65)/100)
-                return image, float("nan"), float("nan"), "MapLibre | " + reference + " | reference zoom"
+                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], ctx.get("opacity",65)/100, ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"))
+                return image, float("nan"), float("nan"), f"MapLibre | {reference} | {100*2**ctx.get('maplibre_zoom_offset',0):.4g}% reference zoom"
             info = result["raster_info"]
             shape = result["pixels"].shape
             if settings[0] == "3D":
@@ -1801,6 +1801,13 @@ class AwsBrowser(App):
             return
         if not ctx or not self.raster_result:
             return
+        if ctx.get("terrain_mode") == "3D" and control in ("raster-zoom-in","raster-zoom-out","raster-fit"):
+            offset = ctx.get("maplibre_zoom_offset",0)
+            ctx["maplibre_zoom_offset"] = 0 if control == "raster-fit" else max(-22,min(10,offset+(1 if control == "raster-zoom-in" else -1)))
+            if control == "raster-fit":
+                ctx.pop("globe_center",None)
+            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            return
         if control.startswith("raster-pan-"):
             direction = control.removeprefix("raster-pan-")
             offsets = {"left": (0.8, 0), "right": (-0.8, 0),
@@ -1822,6 +1829,7 @@ class AwsBrowser(App):
                 ctx["terrain_reference"] = str(self.query_one("#terrain-reference", Select).value)
             if action == "reference":
                 ctx.setdefault("dem_path", "public:Auto")
+                ctx["maplibre_zoom_offset"] = 0
                 ctx["terrain_mode"] = "3D"
                 ctx["terrain_surface"] = "Raster"
                 ctx["terrain_pitch"] = 70
@@ -1861,6 +1869,7 @@ class AwsBrowser(App):
                 ctx["terrain_pitch"] = {45:60,60:75,75:30,30:45}.get(ctx.get("terrain_pitch",45),45)
             elif action == "home":
                 ctx["globe_zoom"] = 1
+                ctx["maplibre_zoom_offset"] = -22
                 ctx.pop("globe_center",None)
                 ctx["terrain_azimuth"] = 30
                 ctx["terrain_pitch"] = 45
