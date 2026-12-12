@@ -24,3 +24,7 @@ their existing command-line behavior.
 The old `WorkspaceMenu` and `AwsLogin` classes remain importable for
 compatibility with downstream integrations, but are no longer part of the
 default user journey.
+
+## GeoKit
+
+Double-click a raster to open the map. Expand Explorer and GeoKit sections to manage layers and map controls. See the [GeoKit guide](geokit.md) for local COG caching, 3D setup and vector support.
