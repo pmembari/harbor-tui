@@ -651,6 +651,13 @@ class AwsBrowser(App):
                             yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
                             yield Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
                             yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
+                        with Collapsible(title="Raster filtering", collapsed=True):
+                            with Horizontal(classes="raster-row"):
+                                yield Input(placeholder="Show values greater than…", id="raster-threshold-value")
+                                yield Button("Apply", id="raster-threshold-apply")
+                                yield Button("Reset", id="raster-threshold-reset")
+                                yield Button("Raster: background", id="raster-stack-toggle")
+                            yield Static("Threshold disabled", id="threshold-status", markup=False)
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
                         if TGPImage is not None:
@@ -1238,16 +1245,39 @@ class AwsBrowser(App):
                     ctx["_pointer_base"] = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
                     ctx["_pointer_base_key"] = base_key
                 image = ctx["_pointer_base"].copy()
+                from PIL import Image
+                import numpy as np
+                pixels = np.ma.asarray(result["pixels"])
+                values = np.asarray(pixels.data)
+                valid = ~np.ma.getmaskarray(pixels) & np.isfinite(values)
+                keep = valid.copy()
+                threshold = ctx.get("threshold")
+                if threshold is not None:
+                    keep &= values > threshold
+                opacity = ctx.get("opacity", 100) if ctx.get("layer_visible", True) else 0
+                alpha = np.where(keep, round(255*opacity/100), 0).astype("uint8")
+                background = Image.new("RGB", image.size, "#10151c")
+                raster = image.convert("RGB")
+                mask = Image.fromarray(alpha)
                 if ctx.get("osm") and ctx.get("_osm_result") is result:
-                    from PIL import Image
-                    import numpy as np
-                    base = ctx["_osm_image"].convert("RGB")
-                    opacity = ctx.get("opacity", 100) if ctx.get("layer_visible", True) else 0
-                    alpha = np.where(np.ma.getmaskarray(result["pixels"]), 0, round(255*opacity/100)).astype("uint8")
-                    image = Image.composite(image.convert("RGB"), base, Image.fromarray(alpha))
-                elif not ctx.get("layer_visible", True):
-                    from PIL import Image
-                    image = Image.new("RGB", image.size, "#10151c")
+                    base = ctx["_osm_image"].convert("RGBA")
+                    if ctx.get("raster_top", False):
+                        background.paste(base, mask=base.getchannel("A"))
+                        image = Image.composite(raster, background, mask)
+                    else:
+                        image = Image.composite(raster, background, mask)
+                        # Opaque imagery is blended; transparent transport tiles retain their alpha.
+                        overlay_alpha = base.getchannel("A")
+                        if ctx.get("xyz_provider", "osm") != "railway":
+                            overlay_alpha = overlay_alpha.point(lambda v: round(v*0.35))
+                        image.paste(base, mask=overlay_alpha)
+                else:
+                    image = Image.composite(raster, background, mask)
+                if threshold is not None:
+                    count = int(valid.sum())
+                    selected = int(keep.sum())
+                    self.query_one("#threshold-status", Static).update(
+                        f"Sampled viewport: {selected:,}/{count:,} valid pixels above {threshold:g} ({100*selected/max(1,count):.2f}%)")
                 from PIL import ImageDraw
                 from affine import Affine
                 inverse = ~Affine(*info["transform"])
@@ -1586,6 +1616,29 @@ class AwsBrowser(App):
             self.close_raster()
             return
         if not ctx or not self.raster_result:
+            return
+        if control in ("raster-threshold-apply", "raster-threshold-reset", "raster-stack-toggle"):
+            import math
+            if ctx.get("renderer", "classic") == "classic":
+                self.notify("Filtering and stacking require native graphics.")
+                return
+            if control == "raster-threshold-apply":
+                try:
+                    value = float(self.query_one("#raster-threshold-value", Input).value)
+                    if not math.isfinite(value):
+                        raise ValueError()
+                except ValueError:
+                    self.notify("Enter a finite numerical threshold.", severity="warning")
+                    return
+                ctx["threshold"] = value
+            elif control == "raster-threshold-reset":
+                ctx.pop("threshold", None)
+                self.query_one("#threshold-status", Static).update("Threshold disabled")
+                self.query_one("#raster-threshold-value", Input).value = ""
+            else:
+                ctx["raster_top"] = not ctx.get("raster_top", False)
+                self.query_one("#raster-stack-toggle", Button).label = "Raster: foreground" if ctx["raster_top"] else "Raster: background"
+            self._render_inline_raster(self.raster_result, pointer_only=True)
             return
         if control.startswith("raster-provider-"):
             from .xyz import PROVIDERS
