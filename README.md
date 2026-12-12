@@ -1,4 +1,4 @@
-# Harbor TUI
+# Platform TUI (Harbor TUI)
 
 Dual-mode Harbor OCI registry explorer and platform engineering CLI: mouse-friendly terminal UI plus scriptable project, repository, artifact and tag management.
 
@@ -45,7 +45,7 @@ Python installation detects native clipboard utilities automatically; pip cannot
 
 Use Copy logs, Copy view, Copy both, or Save report in the inline toolbar. Save report creates a private temporary text file containing both view JSON and logs. Review all exports before sharing; redaction is best effort. OSC 52 fallback is unverified. For an optional Rocky runtime build use `docker build --build-arg INSTALL_CLIPBOARD=true -t harbor-tui .`; package availability depends on enabled repositories. Container clipboard access requires a separately configured desktop connection; do not use privileged containers or unrestricted X11 access. Headless builds omit desktop tools by default.
 
-## Platform TUI development preview (develop branch)
+## Platform TUI v0.2.0 (release candidate)
 
 The **`platform-tui`** command (alias **`ptui`**) opens one permanent
 explorer instead of a workspace-selection or full-screen authentication page.
@@ -101,3 +101,7 @@ operations are unavailable for custom S3 endpoints to avoid credential leakage.
 HTTP S3 endpoints are permitted only on localhost. Live cloud access and
 terminal-specific graphics still require validation in your environment.
 
+
+## GeoKit mapping
+
+Install `python -m pip install -e '.[raster]'` and double-click a GeoTIFF in S3 Storage. See the [GeoKit guide](docs/tutorials/geokit.md) for 2D/3D navigation, layer ordering, opacity, COG caching and geographic vectors. See [release history](CHANGELOG.md).
