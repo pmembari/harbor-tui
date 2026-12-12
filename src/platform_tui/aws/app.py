@@ -678,7 +678,7 @@ class AwsBrowser(App):
     #gis-sidebar { width: 100%; height: auto; display: none; }
     #unified-sidebar Collapsible { padding: 0; border: none; }
     #gis-sidebar .raster-row Button { min-width: 3; }
-    #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector controller; }
+    #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector controller; align-horizontal: center; }
     #map-controller { layer: controller; dock: right; width: 15; height: auto; background: #202a34; border: round #526777; padding: 0; }
     #map-controller Button { min-width: 0; width: 1fr; height: 3; margin: 0; }
     #map-controller > Button { width: 100%; }
@@ -1531,6 +1531,10 @@ class AwsBrowser(App):
         if self.raster_result:
             self.query_one("#layer-tree-legend", Static).update("Band " + str(ctx.get("band", 1)) + " | " + ctx.get("colormap", "viridis") + "\n" + str(self.raster_result.get("legend", "")))
 
+    def _refit_cached_raster(self, ctx, result):
+        if self.raster_context is ctx and self.raster_result is result:
+            self._render_inline_raster(result, pointer_only=True)
+
     def _render_inline_raster(self, result, pointer_only=False):
         self.raster_result = result
         ctx = self.raster_context
@@ -1614,7 +1618,7 @@ class AwsBrowser(App):
                 # Fit the image into the remaining map area using physical cell aspect.
                 pane = self.query_one("#raster-map-pane")
                 available_w = max(1, pane.content_size.width)
-                available_h = max(1, pane.content_size.height - sum(c.outer_size.height for c in pane.children if c.display and c.id not in ("native-kitty", "native-sixel", "raster-image", "pixel-inspector")))
+                available_h = max(1, pane.content_size.height - (self.query_one("#map-pointer").outer_size.height if self.query_one("#map-pointer").display else 0))
                 cell_ratio = 0.5
                 try:
                     import fcntl, termios, struct
@@ -1628,6 +1632,7 @@ class AwsBrowser(App):
                 fit_h = min(available_h, max(1, round(fit_w*cell_ratio/aspect)))
                 widget.styles.width = fit_w
                 widget.styles.height = fit_h
+                widget.styles.margin = (max(0, (available_h-fit_h)//2), 0, 0, 0)
                 widget.image = image
             else:
                 widget.image = None
@@ -1976,6 +1981,7 @@ class AwsBrowser(App):
         if generation != self.raster_generation or ctx is not self.raster_context:
             return
         self._render_inline_raster(result)
+        self.call_after_refresh(self._refit_cached_raster, ctx, result)
         self.log_event("RasterPreview", "succeeded", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"], bytes_fetched=result["bytes_fetched"])
 
