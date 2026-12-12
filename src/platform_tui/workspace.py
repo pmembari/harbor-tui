@@ -525,6 +525,18 @@ class PlatformWorkspace(AwsBrowser):
         self._auth_status("Harbor connected with " + source)
         self.log_event("authentication", "succeeded", resource="harbor", authentication_method=source)
 
+    async def show_buckets(self):
+        # AwsBrowser's inherited mount handler also runs in Textual; never
+        # perform discovery until the user actually connects.
+        if not self.aws_connected:
+            self.mode, self.bucket, self.prefix = "buckets", "", ""
+            self.rows = []
+            self.render_rows()
+            self.query_one("#status", Static).update("Not connected | Choose Authentication above")
+            self.query_one("#path", Static).update("S3 / Not connected")
+            return
+        await super().show_buckets()
+
     async def action_back(self):
         if self.active_platform == "harbor":
             if self.harbor_pane and self.harbor_pane.harbor:
