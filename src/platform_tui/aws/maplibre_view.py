@@ -61,6 +61,10 @@ def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65,
         _,_,distance=Geod(ellps="WGS84").inv(left,lat,right,lat)
         metres=max(.01,abs(distance)/max(1,info["window"][2]))
         zoom=math.log2(40075016.686*max(.01,math.cos(math.radians(lat)))/(512*metres))
+    percent = max(1, min(100, 100 + zoom_offset*10))
+    fraction = (percent-1)/99
+    zoom = max(0, min(22, zoom)) * fraction
+    pitch = pitch * min(1, fraction*3)
     with sync_playwright() as p:
         browser=p.chromium.launch(args=["--enable-webgl","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
         try:
@@ -73,7 +77,7 @@ def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65,
                 dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
                 science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}}]}});
               map.on('style.load',()=>{map.setProjection({type:'globe'});map.setTerrain({source:'dem',exaggeration:1});});
-            }""",{"center":list(center) if center is not None else [lon,lat],"zoom":max(0,min(22,zoom+zoom_offset)),"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
+            }""",{"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
             page.wait_for_function("window.map && map.loaded() && map.areTilesLoaded()",timeout=45000)
             return Image.open(io.BytesIO(page.screenshot())).convert("RGB")
         finally:
