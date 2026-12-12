@@ -1,7 +1,7 @@
 """Headless tests for the embedded Rasterio-driven inspector without live AWS."""
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 from rich.text import Text
 from textual.containers import Vertical
@@ -51,7 +51,9 @@ def test_preview_is_embedded_and_zoom_requests_a_new_window():
             calls.append(kwargs.copy())
             return sample_result(**kwargs)
 
-        with patch("platform_tui.aws.app.raster_preview", side_effect=remote):
+        with patch("platform_tui.aws.app.raster_preview", side_effect=remote), \
+             patch("platform_tui.aws.app.load_isolated", new_callable=AsyncMock) as initial_load:
+            initial_load.return_value = (object(), 0)
             app = AwsBrowser(FakeCloud())
             async with app.run_test(size=(140, 50)) as pilot:
                 await pilot.pause()
@@ -140,7 +142,8 @@ def test_remote_rasterio_preview_uses_only_s3_byte_ranges():
     assert first["raster_info"]["band"] == 1
     assert first["raster_info"]["crs"] == "EPSG:4326"
     assert first["raster_stats"]["valid"] > 0
-    assert len(first["histogram"]) == 32
+    assert len(first["histogram"]["counts"]) == 32
+    assert len(first["histogram"]["edges"]) == 33
     first_window = first["raster_info"]["window"]
 
     second = raster_preview(storage, "bucket", "test.tif", width=64, height=48,

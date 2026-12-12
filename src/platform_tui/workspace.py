@@ -174,6 +174,7 @@ class PlatformWorkspace(AwsBrowser):
     CSS = AwsBrowser.CSS + """
     #platform-bar { height: 4; background: #171d25; padding: 0 1; }
     #platform-bar Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
+    #platform-icon-harbor, #platform-icon-aws { width: 5; height: 3; margin-right: 1; }
     #platform-bar Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
     #platform-title { width: 1fr; color: #94a3b8; content-align: left middle; }
     #auth-toggle { min-width: 21; }
