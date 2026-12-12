@@ -564,7 +564,10 @@ class AwsBrowser(App):
     #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
     #layer-order { height: 2; background: #202a34; color: #5eead4; }
-    #raster-map-pane { height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector; }
+    #gis-workspace { height: 1fr; }
+    #gis-sidebar { width: 38; height: 1fr; overflow-y: auto; }
+    #gis-sidebar .raster-row Button { min-width: 3; }
+    #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
     #raster-status { color: #94a3b8; height: auto; }
     #native-kitty, #native-sixel { display: none; width: auto; height: auto; max-width: 100%; max-height: 100%; min-height: 0; }
@@ -659,102 +662,104 @@ class AwsBrowser(App):
                         yield Button("Raster", id="editor-raster", classes="active")
                         yield Button("AOI", id="editor-aoi")
                         yield Button("Properties", id="editor-properties")
-                    with Vertical(id="raster-map-pane"):
-                        with Horizontal(classes="raster-row"):
-                            yield Button("−", id="raster-zoom-out")
-                            yield Button("+", id="raster-zoom-in", variant="primary")
-                            yield Button("Fit", id="raster-fit")
-                            yield Button("Close", id="raster-close")
-                        yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
-                        with Horizontal(classes="raster-row"):
-                            yield Button("←", id="raster-pan-left")
-                            yield Button("↑", id="raster-pan-up")
-                            yield Button("↓", id="raster-pan-down")
-                            yield Button("→", id="raster-pan-right")
-                        yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
-                        yield Static("", id="map-pointer", markup=False)
-                        yield RasterCanvas("", id="raster-image", markup=False)
-                        if TGPImage is not None:
-                            yield ClickableKitty(id="native-kitty")
-                            yield ClickableSixel(id="native-sixel")
-                        yield Static("", id="pixel-inspector", markup=False)
-                    with Vertical(id="raster-aoi-pane"):
-                        with Collapsible(title="AOI workspace", collapsed=False):
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
-                                yield Button("Undo", id="raster-aoi-undo")
-                                yield Button("Clear", id="raster-aoi-clear")
-                            yield Static("", id="aoi-status", markup=False)
-                            yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Export AOI", id="raster-aoi-export", variant="primary")
-                                yield Button("Copy all settings", id="copy-aoi-all")
-                            with Collapsible(title="Geometry / advanced export settings", collapsed=True):
-                                yield Static("AOI geometry (EPSG:4326)")
-                                yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
-                                yield Button("Apply WKT", id="raster-aoi-wkt")
-                                yield Static("Output CRS (blank = preserve source)")
-                                yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
-                                yield Static("Resampling (only for reprojection)")
-                                yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
-                    with Vertical(id="raster-properties-pane"):
-                        with Collapsible(title="Layers / XYZ basemap", collapsed=True):
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Enable basemap", id="raster-osm-toggle")
-                                yield Button("Raster on/off", id="raster-layer-toggle")
-                                yield Button("Opacity −", id="raster-opacity-down")
-                                yield Button("Opacity +", id="raster-opacity-up")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("OSM", id="raster-provider-osm")
-                                yield Button("Blue Marble", id="raster-provider-blue-marble")
-                                yield Button("MODIS", id="raster-provider-modis")
-                                yield Button("VIIRS", id="raster-provider-viirs")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Railway network", id="raster-provider-railway")
-                                yield Button("Google Satellite", id="raster-provider-google")
-                            yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
-                            yield Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
-                            yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
-                        with Collapsible(title="Raster filtering", collapsed=True):
-                            with Horizontal(classes="raster-row"):
-                                yield Input(placeholder="Show values greater than…", id="raster-threshold-value")
-                                yield Button("Apply", id="raster-threshold-apply")
-                                yield Button("Reset", id="raster-threshold-reset")
-                                yield Button("Raster: background", id="raster-stack-toggle")
-                            yield Static("Threshold disabled", id="threshold-status", markup=False)
-                        with Collapsible(title="Terrain / DEM", collapsed=True):
-                            yield Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
-                            yield Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
-                            yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
-                            yield Select([("Raster-first (default)", "raster"), ("Terrain-first", "terrain")], value="raster", allow_blank=False, id="terrain-reference")
-                            yield Button("Apply resolution reference", id="raster-terrain-reference")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Load DEM", id="raster-terrain-load")
-                                yield Button("2D / 3D", id="raster-terrain-mode")
-                                yield Button("Surface", id="raster-terrain-surface")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Rotate", id="raster-terrain-rotate")
-                                yield Button("Pitch", id="raster-terrain-pitch")
-                                yield Button("Height ×", id="raster-terrain-height")
-                                yield Button("Earth home", id="raster-terrain-home")
-                            yield Static("No DEM loaded", id="terrain-status", markup=False)
-                        with Collapsible(title="Display settings", collapsed=True):
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Band −", id="raster-band-prev")
-                                yield Button("Band +", id="raster-band-next")
-                                yield Button("Palette ◀", id="raster-palette-prev")
-                                yield Button("Palette ▶", id="raster-palette-next")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Contrast −", id="raster-stretch-down")
-                                yield Button("Contrast +", id="raster-stretch-up")
-                            with Horizontal(classes="raster-row"):
-                                yield Button("Renderer: Classic", id="raster-renderer")
-                        with Collapsible(title="Raster information", collapsed=True):
-                            yield Static("", id="raster-legend", markup=False)
-                            yield Static("", id="raster-pixel", markup=False)
-                            yield Static("", id="raster-histogram", markup=False)
-                            yield Static("", id="raster-stats", markup=False)
-                            yield Static("", id="raster-info", markup=False)
+                    with Horizontal(id="gis-workspace"):
+                        with VerticalScroll(id="gis-sidebar"):
+                                with Horizontal(classes="raster-row"):
+                                    yield Button("−", id="raster-zoom-out")
+                                    yield Button("+", id="raster-zoom-in", variant="primary")
+                                    yield Button("Fit", id="raster-fit")
+                                    yield Button("Close", id="raster-close")
+                                yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                                with Horizontal(classes="raster-row"):
+                                    yield Button("←", id="raster-pan-left")
+                                    yield Button("↑", id="raster-pan-up")
+                                    yield Button("↓", id="raster-pan-down")
+                                    yield Button("→", id="raster-pan-right")
+                                yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
+                            with Vertical(id="raster-aoi-pane"):
+                                with Collapsible(title="AOI workspace", collapsed=False):
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Draw AOI", id="raster-aoi-draw", variant="primary")
+                                        yield Button("Undo", id="raster-aoi-undo")
+                                        yield Button("Clear", id="raster-aoi-clear")
+                                    yield Static("", id="aoi-status", markup=False)
+                                    yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Export AOI", id="raster-aoi-export", variant="primary")
+                                        yield Button("Copy all settings", id="copy-aoi-all")
+                                    with Collapsible(title="Geometry / advanced export settings", collapsed=True):
+                                        yield Static("AOI geometry (EPSG:4326)")
+                                        yield CopyableInput(placeholder="POLYGON WKT (longitude latitude)", id="aoi-wkt")
+                                        yield Button("Apply WKT", id="raster-aoi-wkt")
+                                        yield Static("Output CRS (blank = preserve source)")
+                                        yield CopyableInput(placeholder="Preserve source CRS", id="aoi-crs")
+                                        yield Static("Resampling (only for reprojection)")
+                                        yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
+                            with Vertical(id="raster-properties-pane"):
+                                with Collapsible(title="Layers / XYZ basemap", collapsed=True):
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Enable basemap", id="raster-osm-toggle")
+                                        yield Button("Raster on/off", id="raster-layer-toggle")
+                                        yield Button("Opacity −", id="raster-opacity-down")
+                                        yield Button("Opacity +", id="raster-opacity-up")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("OSM", id="raster-provider-osm")
+                                        yield Button("Blue Marble", id="raster-provider-blue-marble")
+                                        yield Button("MODIS", id="raster-provider-modis")
+                                        yield Button("VIIRS", id="raster-provider-viirs")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Railway network", id="raster-provider-railway")
+                                        yield Button("Google Satellite", id="raster-provider-google")
+                                    yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
+                                    yield Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
+                                    yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
+                                with Collapsible(title="Raster filtering", collapsed=True):
+                                    with Horizontal(classes="raster-row"):
+                                        yield Input(placeholder="Show values greater than…", id="raster-threshold-value")
+                                        yield Button("Apply", id="raster-threshold-apply")
+                                        yield Button("Reset", id="raster-threshold-reset")
+                                        yield Button("Raster: background", id="raster-stack-toggle")
+                                    yield Static("Threshold disabled", id="threshold-status", markup=False)
+                                with Collapsible(title="Terrain / DEM", collapsed=True):
+                                    yield Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
+                                    yield Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
+                                    yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
+                                    yield Select([("Raster-first (default)", "raster"), ("Terrain-first", "terrain")], value="raster", allow_blank=False, id="terrain-reference")
+                                    yield Button("Apply resolution reference", id="raster-terrain-reference")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Load DEM", id="raster-terrain-load")
+                                        yield Button("2D / 3D", id="raster-terrain-mode")
+                                        yield Button("Surface", id="raster-terrain-surface")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Rotate", id="raster-terrain-rotate")
+                                        yield Button("Pitch", id="raster-terrain-pitch")
+                                        yield Button("Height ×", id="raster-terrain-height")
+                                        yield Button("Earth home", id="raster-terrain-home")
+                                    yield Static("No DEM loaded", id="terrain-status", markup=False)
+                                with Collapsible(title="Display settings", collapsed=True):
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Band −", id="raster-band-prev")
+                                        yield Button("Band +", id="raster-band-next")
+                                        yield Button("Palette ◀", id="raster-palette-prev")
+                                        yield Button("Palette ▶", id="raster-palette-next")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Contrast −", id="raster-stretch-down")
+                                        yield Button("Contrast +", id="raster-stretch-up")
+                                    with Horizontal(classes="raster-row"):
+                                        yield Button("Renderer: Classic", id="raster-renderer")
+                                with Collapsible(title="Raster information", collapsed=True):
+                                    yield Static("", id="raster-legend", markup=False)
+                                    yield Static("", id="raster-pixel", markup=False)
+                                    yield Static("", id="raster-histogram", markup=False)
+                                    yield Static("", id="raster-stats", markup=False)
+                                    yield Static("", id="raster-info", markup=False)
+                        with Vertical(id="raster-map-pane"):
+                            yield Static("", id="map-pointer", markup=False)
+                            yield RasterCanvas("", id="raster-image", markup=False)
+                            if TGPImage is not None:
+                                yield ClickableKitty(id="native-kitty")
+                                yield ClickableSixel(id="native-sixel")
+                            yield Static("", id="pixel-inspector", markup=False)
         yield PaneDivider("y", id="split-y")
         with Vertical(id="bottom-panel"):
             with Horizontal(id="panel-tabs"):
@@ -1229,9 +1234,9 @@ class AwsBrowser(App):
 
     def select_editor(self, tab):
         # AOI editing keeps the map visible; properties are a separate panel.
-        self.query_one("#raster-map-pane").display = tab != "properties"
+        self.query_one("#raster-map-pane").display = True
         self.query_one("#raster-aoi-pane").display = tab == "aoi"
-        self.query_one("#raster-properties-pane").display = tab == "properties"
+        self.query_one("#raster-properties-pane").display = tab != "aoi"
         for name in ("raster", "aoi", "properties"):
             self.query_one("#editor-" + name).set_class(name == tab, "active")
 
@@ -1667,8 +1672,8 @@ class AwsBrowser(App):
                     self.query_one("#stop-operations", Button).disabled = not self.active_operations
             result = await self.cancellable_call(
                 raster_preview, self.cloud, ctx["bucket"], ctx["key"],
-                max(16, min(160, int(self.size.width * .72) - 7)),
-                max(16, min(100, (self.size.height - 25)*2)),
+                max(8, self.query_one("#raster-map-pane").content_size.width),
+                max(8, self.query_one("#raster-map-pane").content_size.height * 2),
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
                 colormap=ctx["colormap"], stretch=ctx["stretch"],
                 native=ctx.get("renderer", "classic") != "classic", cache=ctx["cache"])
