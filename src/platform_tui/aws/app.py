@@ -726,6 +726,8 @@ class AwsBrowser(App):
                                     yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
                                     yield Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
                                     yield Button("100% / Open 3D", id="raster-terrain-reference")
+                                    yield Input(value="100", placeholder="Zoom % (1–100)", id="terrain-zoom-percent")
+                                    yield Button("Apply zoom %", id="raster-zoom-percent")
                                     with Horizontal(classes="raster-row"):
                                         yield Button("Load DEM", id="raster-terrain-load")
                                         yield Button("2D / 3D", id="raster-terrain-mode")
@@ -1790,6 +1792,8 @@ class AwsBrowser(App):
                 self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
             return
         if self.raster_context is ctx and self.raster_result is result:
+            if settings[0] == "3D":
+                self.query_one("#terrain-zoom-percent", Input).value = f"{max(1,100+10*ctx.get('maplibre_zoom_offset',0)):g}"
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
             self.query_one("#terrain-status", Static).update(f"{source} | {settings[0]} | {settings[1]} | DEM {lo:.1f}–{hi:.1f} m | pitch {settings[2]}° | rotation {settings[3]}° | height {settings[4]}×")
             self._render_inline_raster(result, pointer_only=True)
@@ -1800,6 +1804,20 @@ class AwsBrowser(App):
             self.close_raster()
             return
         if not ctx or not self.raster_result:
+            return
+        if control == "raster-zoom-percent":
+            if ctx.get("terrain_mode") != "3D":
+                self.notify("Open 3D mode first.", severity="warning")
+                return
+            try:
+                percent = float(self.query_one("#terrain-zoom-percent", Input).value.strip().rstrip("%"))
+                if not 1 <= percent <= 100:
+                    raise ValueError()
+            except ValueError:
+                self.notify("Enter a zoom percentage from 1 to 100.", severity="warning")
+                return
+            ctx["maplibre_zoom_offset"] = (percent-100)/10
+            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         if ctx.get("terrain_mode") == "3D" and control in ("raster-zoom-in","raster-zoom-out","raster-fit"):
             offset = ctx.get("maplibre_zoom_offset",0)
