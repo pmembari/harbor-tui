@@ -646,6 +646,9 @@ class AwsBrowser(App):
                                 yield Button("Blue Marble", id="raster-provider-blue-marble")
                                 yield Button("MODIS", id="raster-provider-modis")
                                 yield Button("VIIRS", id="raster-provider-viirs")
+                            with Horizontal(classes="raster-row"):
+                                yield Button("Railway network", id="raster-provider-railway")
+                            yield Static("Energy datasets: Global Energy Monitor / Open Infrastructure Map (external sources)", markup=False)
                             yield Input(placeholder="Imagery date YYYY-MM-DD (default: 2 days ago)", id="xyz-date")
                             yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
                         yield Static("", id="map-pointer", markup=False)
