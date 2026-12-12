@@ -84,6 +84,10 @@ if TGPImage is not None:
             event.stop()
 
         def on_click(self, event):
+            if event.button == 3:
+                event.stop()
+                self.app.open_raster_actions()
+                return
             if not self._dragged and event.button == 1:
                 self.app.inspect_native_pixel(self, event.x, event.y)
             self._dragged = False
@@ -414,7 +418,11 @@ class RasterCanvas(Static):
         self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
     def on_click(self, event):
-        if hasattr(self.app, "inspect_raster_pixel"):
+        if event.button == 3:
+            event.stop()
+            self.app.open_raster_actions()
+            return
+        if event.button == 1 and hasattr(self.app, "inspect_raster_pixel"):
             self.app.inspect_raster_pixel(event.x, event.y)
 
 
@@ -1477,6 +1485,18 @@ class AwsBrowser(App):
             return
         if not ctx or not self.raster_result:
             return
+        if control == "raster-download-original":
+            bucket, key = ctx["bucket"], ctx["key"]
+            async def confirmed(result):
+                if result:
+                    _, destination = result
+                    await self.resource_operation("GetObject", bucket + "/" + key,
+                        lambda: self.cloud.download(bucket, key, destination))
+            self.push_screen(TransferDialog("Download", "s3://" + bucket + "/" + key, "./"), confirmed)
+            return
+        if control == "raster-show-properties":
+            self.select_editor("properties")
+            return
         if control == "raster-aoi-draw":
             if ctx.get("drawing"):
                 self.finish_aoi()
@@ -1764,6 +1784,42 @@ class AwsBrowser(App):
                 ("menu", "Switch workspace", True),
             ]),
         ]
+
+    def open_raster_actions(self):
+        ctx = self.raster_context
+        if not ctx or not self.raster_result:
+            return
+        polygon = len(set(map(tuple, ctx.get("aoi", [])))) >= 3
+        info = self.raster_result["raster_info"]
+        groups = [
+            ("Download", [
+                ("raster-aoi-export", "Download selected polygon (AOI)", polygon),
+                ("raster-download-original", "Download full GeoTIFF", True),
+            ]),
+            ("Zoom", [
+                ("raster-zoom-in", "Zoom in", ctx["zoom"] < 64),
+                ("raster-zoom-out", "Zoom out", ctx["zoom"] > 1),
+                ("raster-fit", "Fit full image", True),
+            ]),
+            ("Polygon", [
+                ("raster-aoi-draw", "Finish polygon" if ctx.get("drawing") else "Draw polygon", True),
+                ("raster-aoi-undo", "Undo polygon vertex", bool(ctx.get("aoi"))),
+                ("raster-aoi-clear", "Clear polygon", bool(ctx.get("aoi"))),
+            ]),
+            ("Raster operations", [
+                ("raster-band-prev", "Previous band", ctx["band"] > 1),
+                ("raster-band-next", "Next band", ctx["band"] < info["bands"]),
+                ("raster-palette-next", "Next color palette", True),
+                ("raster-palette-prev", "Previous color palette", True),
+                ("raster-stretch-up", "Increase stretch", ctx["stretch"] < 10),
+                ("raster-stretch-down", "Decrease stretch", ctx["stretch"] > 0),
+                ("raster-show-properties", "Raster properties", True),
+            ]),
+        ]
+        def chosen(control):
+            if control and self.raster_context is ctx:
+                self.schedule_control(control)
+        self.push_screen(ExplorerActions("Raster map actions", groups), chosen)
 
     def open_actions(self, category=None):
         groups = self.action_groups()
