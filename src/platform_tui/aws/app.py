@@ -1725,8 +1725,8 @@ class AwsBrowser(App):
             if settings[0] == "3D":
                 from .maplibre_view import render
                 colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
-                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], ctx.get("opacity",65)/100, ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"))
-                return image, float("nan"), float("nan"), f"MapLibre | {reference} | {100*2**ctx.get('maplibre_zoom_offset',0):.4g}% reference zoom"
+                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"))
+                return image, float("nan"), float("nan"), f"MapLibre | {reference} | {100*2**ctx.get('maplibre_zoom_offset',0):.4g}% zoom | {ctx['colormap']} | Raster {ctx.get('opacity',65) if ctx.get('layer_visible',True) else 0}%"
             info = result["raster_info"]
             shape = result["pixels"].shape
             if settings[0] == "3D":
@@ -1947,7 +1947,7 @@ class AwsBrowser(App):
             elif control == "raster-layer-toggle":
                 ctx["layer_visible"] = not ctx.get("layer_visible", True)
             else:
-                ctx["opacity"] = max(0,min(100,ctx.get("opacity",100)+(10 if control.endswith("up") else -10)))
+                ctx["opacity"] = max(0,min(100,ctx.get("opacity",65 if ctx.get("terrain_mode") == "3D" else 100)+(10 if control.endswith("up") else -10)))
             self.query_one("#layer-status", Static).update((PROVIDERS[ctx.get("xyz_provider","osm")][3] if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading basemap…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(self.raster_result)
             if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
@@ -2071,6 +2071,8 @@ class AwsBrowser(App):
                           for key in ("mean","median","stddev")})
             self.raster_result["raster_stats"] = stats
             self._render_inline_raster(self.raster_result)
+            if ctx.get("terrain_mode") == "3D" and ctx.get("dem_path"):
+                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
         else:
             await self._load_inline_raster()
 
