@@ -675,6 +675,11 @@ class AwsBrowser(App):
                                 yield Button("Height ×", id="raster-terrain-height")
                                 yield Button("Earth home", id="raster-terrain-home")
                             yield Static("No DEM loaded", id="terrain-status", markup=False)
+                        with Horizontal(classes="raster-row"):
+                            yield Button("←", id="raster-pan-left")
+                            yield Button("↑", id="raster-pan-up")
+                            yield Button("↓", id="raster-pan-down")
+                            yield Button("→", id="raster-pan-right")
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
                         if TGPImage is not None:
@@ -1715,6 +1720,18 @@ class AwsBrowser(App):
             self.close_raster()
             return
         if not ctx or not self.raster_result:
+            return
+        if control.startswith("raster-pan-"):
+            direction = control.removeprefix("raster-pan-")
+            offsets = {"left": (0.8, 0), "right": (-0.8, 0),
+                       "up": (0, 0.8), "down": (0, -0.8)}
+            if direction not in offsets:
+                return
+            widget = next((w for w in self.query("#native-kitty, #native-sixel, #raster-image") if w.display), None)
+            if widget is not None:
+                width, height = widget.content_size
+                dx, dy = offsets[direction]
+                await self.map_drag(widget, dx*width, dy*height)
             return
         if control.startswith("raster-terrain-"):
             if ctx.get("renderer", "classic") == "classic":
