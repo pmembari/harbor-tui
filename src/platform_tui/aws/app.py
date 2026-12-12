@@ -1769,7 +1769,7 @@ class AwsBrowser(App):
             if settings[0] == "3D":
                 from .maplibre_view import render
                 colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
-                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"), viewport)
+                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"), viewport, ctx.get("vector_layers"))
                 return image, float("nan"), float("nan"), f"MapLibre | {reference} | {max(1,100+10*ctx.get('maplibre_zoom_offset',0)):.4g}% zoom | {ctx['colormap']} | Raster {ctx.get('opacity',65) if ctx.get('layer_visible',True) else 0}%"
             info = result["raster_info"]
             shape = result["pixels"].shape
@@ -2140,11 +2140,43 @@ class AwsBrowser(App):
         else:
             await self._load_inline_raster()
 
+    async def add_vector_overlay(self, bucket, key):
+        import tempfile
+        from .vector_data import read_vector
+        ctx, result = self.raster_context, self.raster_result
+        size = self.selected.get("size")
+        if not isinstance(size, int) or size > 64*1024*1024:
+            self.notify("Vector preview requires a known file size of at most 64 MiB.", severity="warning")
+            return
+        if ctx.get("renderer") == "classic":
+            self.notify("Vector map layers require native graphics.", severity="warning")
+            return
+        def load():
+            with tempfile.TemporaryDirectory() as directory:
+                destination = str(Path(directory) / Path(key).name)
+                self.cloud.download(bucket, key, destination)
+                return read_vector(destination)
+        try:
+            data = await self.cancellable_call(load)
+            if self.raster_context is not ctx or self.raster_result is not result:
+                return
+            ctx.setdefault("vector_layers", {})[bucket+"/"+key] = data
+            ctx.setdefault("dem_path", "public:Auto")
+            ctx["terrain_mode"] = "3D"
+            ctx["terrain_surface"] = "Raster"
+            self.notify(f"Added {Path(key).name}: {len(data['features']):,} features")
+            await self.refresh_terrain(ctx, result)
+        except Exception as exc:
+            self.notify(f"Vector layer: {exc}", severity="warning")
+
     async def preview_file(self, full=False):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
             return
         bucket, key = self.bucket, self.selected["key"]
+        if Path(key).suffix.lower() in (".csv", ".parquet", ".geoparquet", ".geojson") and self.raster_context and self.raster_result:
+            await self.add_vector_overlay(bucket, key)
+            return
         self.close_raster()
         self.preview_target = (bucket, key)
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
