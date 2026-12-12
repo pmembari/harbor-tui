@@ -50,6 +50,70 @@ except ImportError:
     TGPImage = SixelImage = None
     AutoRenderable = KittyRenderable = SixelRenderable = None
 
+class PercentSlider(Static):
+    """Terminal-native draggable percentage control; commit on release."""
+    DEFAULT_CSS = "PercentSlider { height: 2; width: 1fr; color: #70d9ce; }"
+    can_focus = True
+
+    def __init__(self, value, minimum, label, **kwargs):
+        super().__init__(**kwargs)
+        self.minimum = minimum
+        self.label = label
+        self._value = value
+        self.dragging = False
+
+    @property
+    def value(self):
+        return str(self._value)
+
+    @value.setter
+    def value(self, value):
+        if not self.dragging:
+            self._value = max(self.minimum, min(100, round(float(value))))
+            self.refresh()
+
+    def render(self):
+        width = max(1, self.content_size.width)
+        n = round((width-1)*(self._value-self.minimum)/(100-self.minimum))
+        return f"{self.label} {self._value}%\n" + "━"*n + "●" + "─"*(width-1-n)
+
+    def _pick(self, event):
+        x = event.screen_x - self.content_region.x
+        self._value = max(self.minimum, min(100, round(self.minimum + (100-self.minimum)*x/max(1,self.content_size.width-1))))
+        self.refresh()
+
+    def on_mouse_down(self, event):
+        if event.button != 1:
+            return
+        event.stop()
+        self.dragging = True
+        self.capture_mouse()
+        self._pick(event)
+
+    def on_mouse_move(self, event):
+        if self.dragging:
+            event.stop()
+            self._pick(event)
+
+    def on_mouse_up(self, event):
+        if self.dragging:
+            event.stop()
+            self._pick(event)
+            self.dragging = False
+            self.release_mouse()
+            self._apply()
+
+    def on_key(self, event):
+        if event.key in ("left", "right", "home", "end"):
+            event.stop()
+            self.value = self.minimum if event.key == "home" else 100 if event.key == "end" else self._value + (1 if event.key == "right" else -1)
+            self._apply()
+
+    def _apply(self):
+        action = "raster-zoom-percent" if self.id == "terrain-zoom-percent" else "raster-opacity-slider"
+        self.app.run_worker(self.app.raster_action(action), group="raster-controls")
+
+
 if TGPImage is not None:
     class MapInteraction:
         _drag_start = None
@@ -746,12 +810,9 @@ class AwsBrowser(App):
                                         control = Button("Raster on/off", id="raster-layer-toggle")
                                         control.tooltip = "Show or hide the scientific raster overlay."
                                         yield control
-                                        control = Button("Opacity −", id="raster-opacity-down")
-                                        control.tooltip = "Decrease scientific raster opacity to reveal the basemap."
-                                        yield control
-                                        control = Button("Opacity +", id="raster-opacity-up")
-                                        control.tooltip = "Increase scientific raster opacity."
-                                        yield control
+                                    control = PercentSlider(100, 0, "Opacity", id="raster-opacity-slider")
+                                    control.tooltip = "Drag to adjust scientific raster opacity; release to apply."
+                                    yield control
                                     with Horizontal(classes="raster-row"):
                                         control = Button("OSM", id="raster-provider-osm")
                                         control.tooltip = "Select OpenStreetMap streets and geographic features."
@@ -805,8 +866,8 @@ class AwsBrowser(App):
                                     control = Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
                                     control.tooltip = "Earth mode uses the map reference scale; Raster mode uses the raster reference scale."
                                     yield control
-                                    control = Input(value="100", placeholder="Zoom % (1–100)", id="terrain-zoom-percent")
-                                    control.tooltip = "Enter 1–100 percent. 1 is the global overview; 100 is the selected reference scale."
+                                    control = PercentSlider(100, 1, "Zoom", id="terrain-zoom-percent")
+                                    control.tooltip = "Drag to select zoom from 1 to 100 percent; release to apply."
                                     yield control
                                     control = Button("Apply zoom %", id="raster-zoom-percent")
                                     control.tooltip = "Open or update the 3D map at the entered zoom percentage."
@@ -1403,6 +1464,7 @@ class AwsBrowser(App):
         if not ctx:
             return
         self.update_layer_order()
+        self.query_one("#raster-opacity-slider", PercentSlider).value = ctx.get("opacity",65 if ctx.get("terrain_mode") == "3D" else 100)
         info = result["raster_info"]
         stats = result["raster_stats"]
         mode = ctx.get("renderer", "classic")
@@ -1530,7 +1592,7 @@ class AwsBrowser(App):
             return
         if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
             ctx["maplibre_zoom_offset"] = max(-10,min(0,ctx.get("maplibre_zoom_offset",0)+steps))
-            self.query_one("#terrain-zoom-percent", Input).value = f"{max(1,100+10*ctx['maplibre_zoom_offset']):g}"
+            self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{max(1,100+10*ctx['maplibre_zoom_offset']):g}"
             timer = getattr(self, "_wheel_timer", None)
             if timer is not None:
                 timer.stop()
@@ -1937,7 +1999,7 @@ class AwsBrowser(App):
             return
         if self.raster_context is ctx and self.raster_result is result:
             if settings[0] == "3D":
-                self.query_one("#terrain-zoom-percent", Input).value = f"{max(1,100+10*ctx.get('maplibre_zoom_offset',0)):g}"
+                self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{max(1,100+10*ctx.get('maplibre_zoom_offset',0)):g}"
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
             self.query_one("#terrain-status", Static).update(f"{source} | {settings[0]} | {settings[1]} | DEM {lo:.1f}–{hi:.1f} m | pitch {settings[2]}° | rotation {settings[3]}° | height {settings[4]}×")
             self._render_inline_raster(result, pointer_only=True)
@@ -1949,12 +2011,18 @@ class AwsBrowser(App):
             return
         if not ctx or not self.raster_result:
             return
+        if control == "raster-opacity-slider":
+            ctx["opacity"] = int(self.query_one("#raster-opacity-slider", PercentSlider).value)
+            self._render_inline_raster(self.raster_result)
+            if ctx.get("terrain_mode") == "3D" and ctx.get("dem_path"):
+                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            return
         if control == "raster-zoom-percent":
             if ctx.get("renderer", "classic") == "classic":
                 self.notify("3D requires native graphics.", severity="warning")
                 return
             try:
-                percent = float(self.query_one("#terrain-zoom-percent", Input).value.strip().rstrip("%"))
+                percent = float(self.query_one("#terrain-zoom-percent", PercentSlider).value.strip().rstrip("%"))
                 if not 1 <= percent <= 100:
                     raise ValueError()
             except ValueError:
