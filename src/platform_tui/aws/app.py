@@ -725,12 +725,10 @@ class AwsBrowser(App):
                                     yield Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
                                     yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
                                     yield Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
-                                    yield Button("100% / Open 3D", id="raster-terrain-reference")
                                     yield Input(value="100", placeholder="Zoom % (1–100)", id="terrain-zoom-percent")
                                     yield Button("Apply zoom %", id="raster-zoom-percent")
                                     with Horizontal(classes="raster-row"):
                                         yield Button("Load DEM", id="raster-terrain-load")
-                                        yield Button("2D / 3D", id="raster-terrain-mode")
                                         yield Button("Surface", id="raster-terrain-surface")
                                     with Horizontal(classes="raster-row"):
                                         yield Button("Rotate", id="raster-terrain-rotate")
@@ -1750,11 +1748,13 @@ class AwsBrowser(App):
         resolution = ctx.get("dem_resolution","Adaptive")
         settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",1)))
         reference = ctx.get("terrain_reference", "earth")
+        pane = self.query_one("#raster-map-pane").content_size
+        viewport = (max(64,pane.width*8),max(64,(pane.height-2)*16))
         def build():
             if settings[0] == "3D":
                 from .maplibre_view import render
                 colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
-                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"))
+                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"), viewport)
                 return image, float("nan"), float("nan"), f"MapLibre | {reference} | {max(1,100+10*ctx.get('maplibre_zoom_offset',0)):.4g}% zoom | {ctx['colormap']} | Raster {ctx.get('opacity',65) if ctx.get('layer_visible',True) else 0}%"
             info = result["raster_info"]
             shape = result["pixels"].shape
@@ -1833,8 +1833,8 @@ class AwsBrowser(App):
         if not ctx or not self.raster_result:
             return
         if control == "raster-zoom-percent":
-            if ctx.get("terrain_mode") != "3D":
-                self.notify("Open 3D mode first.", severity="warning")
+            if ctx.get("renderer", "classic") == "classic":
+                self.notify("3D requires native graphics.", severity="warning")
                 return
             try:
                 percent = float(self.query_one("#terrain-zoom-percent", Input).value.strip().rstrip("%"))
@@ -1843,6 +1843,10 @@ class AwsBrowser(App):
             except ValueError:
                 self.notify("Enter a zoom percentage from 1 to 100.", severity="warning")
                 return
+            ctx["terrain_reference"] = str(self.query_one("#terrain-reference", Select).value)
+            ctx.setdefault("dem_path", "public:Auto")
+            ctx["terrain_mode"] = "3D"
+            ctx["terrain_surface"] = "Raster"
             ctx["maplibre_zoom_offset"] = (percent-100)/10
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
