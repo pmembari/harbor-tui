@@ -291,17 +291,26 @@ def _render_local(path, width, height, band, zoom, center, colormap, stretch, na
     from rasterio.windows import transform, bounds
     with rasterio.Env(GDAL_CACHEMAX=128*1024**2, GDAL_NUM_THREADS="1"):
         with rasterio.open(path) as src:
-            window = viewport_window(src.width, src.height, zoom, center, aspect=(width/height if native and zoom > 1 else None))
             width, height = max(8,min(240,int(width))), max(8,min(160,int(height)))
+            aspect = width / height
             if native:
                 width,height = min(1600,width*10),min(1600,height*10)
-            aspect = window.width/window.height
-            width = min(width,max(8,round(height*aspect)))
-            height = min(height,max(8,round(width/aspect)))
+                # Fit the whole dataset initially, then retain viewport proportions.
+                base_h = max(src.height, src.width / aspect)
+                view_h = max(1, round(base_h / max(.03125, min(64., zoom))))
+                view_w = max(1, round(view_h * aspect))
+                from rasterio.windows import Window
+                window = Window(round(center[0]*src.width-view_w/2),
+                                round(center[1]*src.height-view_h/2), view_w, view_h)
+            else:
+                window = viewport_window(src.width, src.height, zoom, center)
+                aspect = window.width/window.height
+                width = min(width,max(8,round(height*aspect)))
+                height = min(height,max(8,round(width/aspect)))
             height += height%2
             checkpoint()
             arr = np.ma.masked_invalid(src.read(band, window=window, out_shape=(height,width),
-                    masked=True, resampling=Resampling.nearest))
+                    masked=True, boundless=True, resampling=Resampling.nearest))
             bh,bw = src.block_shapes[band-1]
             info = dict(band=band,bands=src.count,dtype=src.dtypes[band-1],width=src.width,height=src.height,
                 crs=str(src.crs or "unknown"),nodata=src.nodatavals[band-1],
