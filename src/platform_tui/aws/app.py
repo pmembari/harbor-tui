@@ -465,6 +465,7 @@ class PaneDivider(Static):
         if self.dragging:
             self.dragging = False
             self.release_mouse()
+            self.app.call_after_refresh(self.app.refit_visible_map)
             event.stop()
 
 
@@ -679,10 +680,10 @@ class AwsBrowser(App):
     #unified-sidebar Collapsible { padding: 0; border: none; }
     #gis-sidebar .raster-row Button { min-width: 3; }
     #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector controller; align-horizontal: center; }
-    #map-controller { layer: controller; dock: right; width: 15; height: auto; background: #202a34; border: round #526777; padding: 0; }
-    #map-controller Button { min-width: 0; width: 1fr; height: 3; margin: 0; }
+    #map-controller { layer: controller; dock: right; width: 15; height: auto; max-height: 100%; overflow-y: auto; background: #202a34; border: round #526777; padding: 0; }
+    #map-controller Button { min-width: 0; width: 1fr; height: 1; min-height: 1; border: none; padding: 0; margin: 0; }
     #map-controller > Button { width: 100%; }
-    .map-control-row { height: 3; }
+    .map-control-row { height: 1; }
     .map-control-row Static { width: 1fr; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
     #raster-status { color: #94a3b8; height: auto; }
@@ -1054,6 +1055,7 @@ class AwsBrowser(App):
         self.query_one("#split-y").display = not self.query_one("#bottom-panel").has_class("expanded")
         if terminal:
             self.query_one("#terminal-command").focus()
+        self.call_after_refresh(self.refit_visible_map)
 
     def expand_bottom_panel(self, expanded):
         panel = self.query_one("#bottom-panel")
@@ -1068,6 +1070,7 @@ class AwsBrowser(App):
         self.query_one("#bottom-panel").display = False
         self.query_one("#split-y").display = False
         self.query_one("#table").focus()
+        self.call_after_refresh(self.refit_visible_map)
 
     def action_terminal(self):
         if self.query_one("#bottom-panel").display and self.query_one("#s3-terminal").display:
@@ -1530,6 +1533,16 @@ class AwsBrowser(App):
         self.query_one("#raster-layer-toggle", Checkbox).label = Path(ctx.get("key", "Scientific raster")).name
         if self.raster_result:
             self.query_one("#layer-tree-legend", Static).update("Band " + str(ctx.get("band", 1)) + " | " + ctx.get("colormap", "viridis") + "\n" + str(self.raster_result.get("legend", "")))
+
+    def refit_visible_map(self):
+        ctx = self.raster_context
+        result = self.raster_result
+        if ctx and result is not None and self.query_one("#raster-map-pane").display:
+            self._refit_cached_raster(ctx, result)
+
+    def on_resize(self, event: events.Resize):
+        if getattr(self, "raster_context", None) and getattr(self, "raster_result", None) is not None:
+            self.call_after_refresh(self.refit_visible_map)
 
     def _refit_cached_raster(self, ctx, result):
         if self.raster_context is ctx and self.raster_result is result:
