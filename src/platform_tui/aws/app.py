@@ -14,6 +14,8 @@ from pathlib import Path
 import tempfile
 import shutil
 import subprocess
+import shlex
+import sys
 
 from rich.syntax import Syntax
 from textual.app import App, ComposeResult
@@ -481,6 +483,9 @@ class AwsBrowser(App):
     #raster-histogram { color: #5eead4; }
     #raster-pixel { color: #eab308; }
     #raster-close { background: #4b2734; }
+    #s3-terminal { height: 12; display: none; border: round #334155; }
+    #terminal-output { height: 1fr; }
+    #terminal-command { height: 3; }
     #activity-log { height: 8; margin: 0 1; border: round #334155; }
     #activity-log.expanded { height: 1fr; }
     #explorer-body.hidden-pane { display: none; }
@@ -490,6 +495,7 @@ class AwsBrowser(App):
         ("escape", "back", "Back"),
         ("r", "refresh", "Refresh"),
         ("ctrl+k", "explorer_actions", "Actions"),
+        Binding("ctrl+j", "terminal", "Terminal"),
         ("ctrl+r", "retry_bucket", "Retry bucket"),
         ("b", "buckets", "Buckets"),
         ("i", "identity", "Identity"),
@@ -533,6 +539,7 @@ class AwsBrowser(App):
                 yield Button("Preview", id="preview-file", variant="primary")
                 yield Button("Commands ^K", id="commands")
                 yield Button("Logs", id="hide-logs")
+                yield Button("Terminal", id="terminal-toggle")
                 yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
             yield ObjectTable(id="table", cursor_type="row")
@@ -606,7 +613,83 @@ class AwsBrowser(App):
         yield PaneDivider("y", id="split-y")
         yield Static("Activity log (session)", id="activity-title", classes="panel-title")
         yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
+        with Vertical(id="s3-terminal"):
+            yield Static("S3 TERMINAL | help for commands", markup=False)
+            yield RichLog(id="terminal-output", max_lines=1000, wrap=True, markup=False)
+            yield CopyableInput(placeholder="Enter command", id="terminal-command")
         yield Footer()
+
+    def action_terminal(self):
+        panel = self.query_one("#s3-terminal")
+        panel.display = not panel.display
+        if panel.display:
+            self.query_one("#terminal-command").focus()
+
+    def on_input_submitted(self, event: Input.Submitted):
+        if event.input.id != "terminal-command":
+            return
+        event.stop()
+        command = event.value.strip()
+        event.input.value = ""
+        if command:
+            self.run_worker(self.execute_terminal(command), group="s3-terminal")
+
+    async def execute_terminal(self, command):
+        output = self.query_one("#terminal-output", RichLog)
+        field = self.query_one("#terminal-command", Input)
+        if field.disabled:
+            return
+        field.disabled = True
+        try:
+            args = shlex.split(command)
+            if not args:
+                return
+            name, *rest = args
+            if name == "clear":
+                output.clear()
+                return
+            output.write("$ " + name)
+            def emit(value):
+                output.write(redact(json.dumps(value, default=str, indent=2)) if not isinstance(value, str) else redact(value))
+            def key(value):
+                return value if value.startswith(self.prefix) else self.prefix + value
+            if name == "help":
+                emit("pwd | ls | stat KEY | du | get KEY FILE | preview KEY | clear | tools | run PROGRAM ARGS | install PACKAGE")
+                emit("install uses pip --user in the current Python environment; only install trusted packages. run executes a local program without a shell or injected session credentials.")
+            elif name == "pwd":
+                emit("s3://" + self.bucket + "/" + self.prefix)
+            elif name == "ls":
+                emit(await asyncio.to_thread(self.cloud.objects, self.bucket, key(rest[0]) if rest else self.prefix))
+            elif name == "stat" and len(rest) == 1:
+                emit(await asyncio.to_thread(self.cloud.object_details, self.bucket, key(rest[0])))
+            elif name == "du" and not rest:
+                emit(await asyncio.to_thread(self.cloud.inspect_prefix, self.bucket, self.prefix))
+            elif name == "get" and len(rest) == 2:
+                emit(await asyncio.to_thread(self.cloud.download, self.bucket, key(rest[0]), rest[1]))
+            elif name == "preview" and len(rest) == 1 and self.mode == "objects":
+                self.selected = {"kind": "object", "key": key(rest[0])}
+                await self.preview_file()
+            elif name == "tools":
+                emit({tool: shutil.which(tool) for tool in ("aws", "rclone", "s5cmd", "jq", "rio", "pipx")})
+            elif name in ("run", "install") and rest:
+                if name == "install":
+                    if len(rest) != 1 or not __import__("re").fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", rest[0]):
+                        raise ValueError("Use install PACKAGE with a trusted package name")
+                    argv = [sys.executable, "-m", "pip", "install", "--user", rest[0]]
+                else:
+                    argv = rest
+                # Explicit user command; no shell expansion or session-secret injection.
+                with self.suspend():
+                    subprocess.run(argv, check=False)
+                emit("External command finished; see terminal output above.")
+            else:
+                emit("Unknown command or invalid arguments. Type help.")
+        except Exception as exc:
+            output.write("Command failed: " + type(exc).__name__)
+        finally:
+            field.disabled = False
+            if self.query_one("#s3-terminal").display:
+                field.focus()
 
     def _connection_label(self):
         return ("AWS profile: " + (self.cloud.profile or "default")
@@ -1501,6 +1584,9 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control == "terminal-toggle":
+            self.action_terminal()
+            return
         if control == "commands":
             self.open_actions()
             return
