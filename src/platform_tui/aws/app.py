@@ -85,11 +85,11 @@ if TGPImage is not None:
 
         def on_mouse_scroll_up(self, event):
             event.stop()
-            self.app.run_worker(self.app.raster_action("raster-zoom-in"), group="map-navigation", exclusive=True)
+            self.app.queue_wheel_zoom(self, event.x, event.y, 1)
 
         def on_mouse_scroll_down(self, event):
             event.stop()
-            self.app.run_worker(self.app.raster_action("raster-zoom-out"), group="map-navigation", exclusive=True)
+            self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
     class ClickableKitty(MapInteraction, TGPImage, Renderable=KittyRenderable):
         pass
@@ -392,6 +392,14 @@ class ExplorerActions(ModalScreen):
 
 class RasterCanvas(Static):
     """Clickable Rich half-block raster rendered inside the explorer."""
+    def on_mouse_scroll_up(self, event):
+        event.stop()
+        self.app.queue_wheel_zoom(self, event.x, event.y, 1)
+
+    def on_mouse_scroll_down(self, event):
+        event.stop()
+        self.app.queue_wheel_zoom(self, event.x, event.y, -1)
+
     def on_click(self, event):
         if hasattr(self.app, "inspect_raster_pixel"):
             self.app.inspect_raster_pixel(event.x, event.y)
@@ -961,6 +969,36 @@ class AwsBrowser(App):
             f"Block {info['block'][1]} × {info['block'][0]} | Overviews {info['overviews']}\n"
             f"Visible bounds: {', '.join(f'{v:.4g}' for v in info['bounds'])}")
         self.query_one("#raster-pixel", Static).update("Wheel: zoom | Drag: pan | Click: inspect or add AOI vertex")
+
+    def queue_wheel_zoom(self, widget, x, y, steps):
+        ctx = self.raster_context
+        if not ctx or not self.raster_result or ctx.get("drawing"):
+            return
+        info = self.raster_result["raster_info"]
+        w, h = widget.content_size
+        if not w or not h:
+            return
+        fx, fy = max(0., min(1., (x+.5)/w)), max(0., min(1., (y+.5)/h))
+        old_zoom = ctx["zoom"]
+        zoom = max(1., min(64., old_zoom * 2.**steps))
+        if zoom == old_zoom:
+            return
+        # Keep the location under the pointer stationary, subject to extent limits.
+        ratio = info["zoom"] / zoom
+        col, row, ww, hh = info["window"]
+        nw, nh = min(info["width"], ww*ratio), min(info["height"], hh*ratio)
+        cx = col + fx*ww + (.5-fx)*nw
+        cy = row + fy*hh + (.5-fy)*nh
+        ctx["zoom"] = zoom
+        ctx["center"] = [max(0., min(1., cx/info["width"])), max(0., min(1., cy/info["height"]))]
+        timer = getattr(self, "_wheel_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._wheel_timer = self.set_timer(.20, lambda: self.flush_wheel_zoom(ctx))
+
+    def flush_wheel_zoom(self, ctx):
+        if self.raster_context is ctx and not ctx.get("drawing"):
+            self.run_worker(self._load_inline_raster(), group="map-navigation", exclusive=True)
 
     async def map_drag(self, widget, dx, dy):
         ctx = self.raster_context
