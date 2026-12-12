@@ -312,7 +312,7 @@ class PaneDivider(Static):
     """Mouse-captured splitter; resize in terminal cells."""
 
     def __init__(self, axis, **kwargs):
-        super().__init__("│" if axis == "x" else "──── Drag to resize logs ────", **kwargs)
+        super().__init__("│" if axis == "x" else "──── Drag to resize panel ────", **kwargs)
         self.axis = axis
         self.dragging = False
 
@@ -336,11 +336,12 @@ class PaneDivider(Static):
                 table.styles.width = width
         else:
             body = app.query_one("#explorer-body")
-            log = app.query_one("#activity-log")
+            log = app.query_one("#bottom-panel")
             available = body.region.height + log.region.height
             if available >= 8:
                 height = max(3, min(available - 5, log.region.bottom - event.screen_y - 1))
                 log.styles.height = height
+                app._panel_height = height
         event.stop()
 
     def on_mouse_up(self, event: events.MouseUp):
@@ -525,12 +526,16 @@ class AwsBrowser(App):
     #raster-histogram { color: #5eead4; }
     #raster-pixel { color: #eab308; }
     #raster-close { background: #4b2734; }
-    #s3-terminal { height: 16; display: none; border: round #334155; }
+    #bottom-panel { height: 16; border: round #334155; }
+    #panel-tabs { height: 3; }
+    #panel-tabs Button { width: auto; min-width: 9; border: none; }
+    #panel-tabs Button.active { background: #164e63; color: #5eead4; }
+    #s3-terminal { height: 1fr; display: none; }
     #terminal-prompt { height: 1; color: #5eead4; padding: 0 1; }
     #terminal-command { border: none; background: #10151c; }
     #terminal-output { height: 1fr; }
     #terminal-command { height: 3; }
-    #activity-log { height: 8; margin: 0 1; border: round #334155; }
+    #activity-log { height: 1fr; margin: 0 1; }
     #activity-log.expanded { height: 1fr; }
     #explorer-body.hidden-pane { display: none; }
     #activity-log.hidden-pane, #activity-title.hidden-pane { display: none; }
@@ -582,8 +587,7 @@ class AwsBrowser(App):
                 yield Button("Refresh", id="refresh")
                 yield Button("Preview", id="preview-file", variant="primary")
                 yield Button("Commands ^K", id="commands")
-                yield Button("Logs", id="hide-logs")
-                yield Button("Terminal", id="terminal-toggle")
+                yield Button("Panel ^J", id="terminal-toggle")
                 yield CopyableInput(placeholder="Filter rows", id="filter")
         with Horizontal(id="explorer-body"):
             yield ObjectTable(id="table", cursor_type="row")
@@ -655,20 +659,48 @@ class AwsBrowser(App):
                             yield Static("", id="raster-stats", markup=False)
                             yield Static("", id="raster-info", markup=False)
         yield PaneDivider("y", id="split-y")
-        yield Static("Activity log (session)", id="activity-title", classes="panel-title")
-        yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
-        with Vertical(id="s3-terminal"):
-            yield Static("S3 TERMINAL | help for commands", markup=False)
-            yield RichLog(id="terminal-output", max_lines=1000, wrap=True, markup=False)
-            yield Static("❯ S3 command", id="terminal-prompt", markup=False)
-            yield TerminalInput(placeholder="Type a command · ↑ history · help", id="terminal-command")
+        with Vertical(id="bottom-panel"):
+            with Horizontal(id="panel-tabs"):
+                yield Button("Terminal", id="panel-terminal")
+                yield Button("Logs", id="panel-logs", classes="active")
+                yield Button("Expand", id="panel-expand")
+                yield Button("Hide", id="panel-hide")
+            yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
+            with Vertical(id="s3-terminal"):
+                yield RichLog(id="terminal-output", max_lines=1000, wrap=True, markup=False)
+                yield Static("❯ S3 command", id="terminal-prompt", markup=False)
+                yield TerminalInput(placeholder="Type a command · ↑ history · help", id="terminal-command")
         yield Footer()
 
-    def action_terminal(self):
-        panel = self.query_one("#s3-terminal")
-        panel.display = not panel.display
-        if panel.display:
+    def select_bottom_tab(self, terminal):
+        self.query_one("#bottom-panel").display = True
+        self.query_one("#s3-terminal").display = terminal
+        self.query_one("#activity-log").display = not terminal
+        self.query_one("#panel-terminal").set_class(terminal, "active")
+        self.query_one("#panel-logs").set_class(not terminal, "active")
+        self.query_one("#split-y").display = not self.query_one("#bottom-panel").has_class("expanded")
+        if terminal:
             self.query_one("#terminal-command").focus()
+
+    def expand_bottom_panel(self, expanded):
+        panel = self.query_one("#bottom-panel")
+        panel.set_class(expanded, "expanded")
+        panel.styles.height = "1fr" if expanded else getattr(self, "_panel_height", 16)
+        self.query_one("#explorer-body").display = not expanded
+        self.query_one("#split-y").display = panel.display and not expanded
+        self.query_one("#panel-expand", Button).label = "Restore" if expanded else "Expand"
+
+    def hide_bottom_panel(self):
+        self.expand_bottom_panel(False)
+        self.query_one("#bottom-panel").display = False
+        self.query_one("#split-y").display = False
+        self.query_one("#table").focus()
+
+    def action_terminal(self):
+        if self.query_one("#bottom-panel").display and self.query_one("#s3-terminal").display:
+            self.hide_bottom_panel()
+        else:
+            self.select_bottom_tab(True)
 
     def on_input_submitted(self, event: Input.Submitted):
         if event.input.id != "terminal-command":
@@ -1604,8 +1636,8 @@ class AwsBrowser(App):
                 ("copy-object", "Copy object", True),
             ]),
             ("View", [
-                ("toggle-logs", "Restore explorer" if log.has_class("expanded") else "Expand logs", True),
-                ("hide-logs", "Show logs" if log.has_class("hidden-pane") else "Hide logs", True),
+                ("toggle-logs", "Restore explorer" if self.query_one("#bottom-panel").has_class("expanded") else "Expand logs", True),
+                ("hide-logs", "Show logs" if not self.query_one("#bottom-panel").display else "Hide logs", True),
                 ("reset-layout", "Reset panel layout", True),
                 ("copy-view", "Copy view JSON", True),
                 ("copy-logs", "Copy activity logs", True),
@@ -1641,6 +1673,15 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control in ("panel-terminal", "panel-logs"):
+            self.select_bottom_tab(control == "panel-terminal")
+            return
+        if control == "panel-expand":
+            self.expand_bottom_panel(not self.query_one("#bottom-panel").has_class("expanded"))
+            return
+        if control == "panel-hide":
+            self.hide_bottom_panel()
+            return
         if control == "terminal-toggle":
             self.action_terminal()
             return
@@ -1718,30 +1759,18 @@ class AwsBrowser(App):
         elif control == "copy-uri":
             self.action_copy_uri()
         elif control == "toggle-logs":
-            log = self.query_one("#activity-log")
-            log.remove_class("hidden-pane")
-            self.query_one("#activity-title").remove_class("hidden-pane")
-            expanded = not log.has_class("expanded")
-            log.styles.height = "1fr" if expanded else 8
-            log.set_class(expanded, "expanded")
-            self.query_one("#split-y").set_class(expanded, "hidden-pane")
-            self.query_one("#explorer-body").set_class(expanded, "hidden-pane")
+            self.select_bottom_tab(False)
+            self.expand_bottom_panel(not self.query_one("#bottom-panel").has_class("expanded"))
         elif control == "hide-logs":
-            log = self.query_one("#activity-log")
-            hidden = not log.has_class("hidden-pane")
-            log.remove_class("expanded")
-            log.styles.height = 8
-            log.set_class(hidden, "hidden-pane")
-            self.query_one("#split-y").set_class(hidden, "hidden-pane")
-            self.query_one("#activity-title").set_class(hidden, "hidden-pane")
-            self.query_one("#explorer-body").remove_class("hidden-pane")
+            if self.query_one("#bottom-panel").display and self.query_one("#activity-log").display:
+                self.hide_bottom_panel()
+            else:
+                self.select_bottom_tab(False)
         elif control == "reset-layout":
             self.query_one("#table").styles.width = "1fr"
-            log = self.query_one("#activity-log")
-            log.styles.height = 8
-            log.remove_class("expanded", "hidden-pane")
-            for name in ("explorer-body", "split-y", "activity-title"):
-                self.query_one("#" + name).remove_class("hidden-pane")
+            self._panel_height = 16
+            self.select_bottom_tab(False)
+            self.expand_bottom_panel(False)
         elif control == "copy-logs":
             self._copy(json.dumps(self.activity, indent=2, ensure_ascii=False))
         elif control == "copy-view":
