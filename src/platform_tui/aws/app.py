@@ -672,6 +672,7 @@ class AwsBrowser(App):
                                 yield Button("Rotate", id="raster-terrain-rotate")
                                 yield Button("Pitch", id="raster-terrain-pitch")
                                 yield Button("Height ×", id="raster-terrain-height")
+                                yield Button("Earth home", id="raster-terrain-home")
                             yield Static("No DEM loaded", id="terrain-status", markup=False)
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
@@ -1352,6 +1353,10 @@ class AwsBrowser(App):
         ctx = self.raster_context
         if not ctx or not self.raster_result:
             return
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+            ctx["globe_zoom"] = max(.8,min(64,ctx.get("globe_zoom",2.5)*1.4**steps))
+            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            return
         info = self.raster_result["raster_info"]
         w, h = widget.content_size
         if not w or not h:
@@ -1385,6 +1390,14 @@ class AwsBrowser(App):
         info = self.raster_result["raster_info"]
         w,h = widget.content_size
         if not w or not h:
+            return
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+            from rasterio.warp import transform_bounds
+            l,b,r,t = transform_bounds(info["crs"],"EPSG:4326",*info["bounds"])
+            lon,lat = ctx.get("globe_center",((l+r)/2,(b+t)/2))
+            zoom = ctx.get("globe_zoom",2.5)
+            ctx["globe_center"] = ((lon-dx/w*180/zoom+180)%360-180,max(-89,min(89,lat+dy/h*180/zoom)))
+            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         ctx["center"] = [
             max(0., min(1., ctx["center"][0]-dx/w*info["window"][2]/info["width"])),
@@ -1634,7 +1647,8 @@ class AwsBrowser(App):
         return True
 
     async def refresh_terrain(self, ctx, result):
-        from .terrain import load_dem, terrain_metrics, perspective
+        from .terrain import load_dem, terrain_metrics
+        from .globe import render_globe
         import numpy as np
         from PIL import Image
         path = ctx["dem_path"]
@@ -1663,7 +1677,8 @@ class AwsBrowser(App):
                 data = {"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface]
                 image = pixel_image(np.ma.masked_invalid(data), "viridis", 0).convert("RGB")
             if mode == "3D":
-                image = perspective(dem,image,pitch,azimuth,height,(dx,dy))
+                image = render_globe(result["raster_info"], result["pixels"], image,
+                                     azimuth-30, pitch-45, ctx.get("globe_zoom", 2.5), ctx.get("globe_center"))
             return image, float(np.nanmin(dem)), float(np.nanmax(dem)), source
         try:
             image, lo, hi, source = await asyncio.to_thread(build)
@@ -1722,6 +1737,11 @@ class AwsBrowser(App):
                 ctx["terrain_azimuth"] = (ctx.get("terrain_azimuth",30)+30)%360
             elif action == "pitch":
                 ctx["terrain_pitch"] = {45:60,60:75,75:30,30:45}.get(ctx.get("terrain_pitch",45),45)
+            elif action == "home":
+                ctx["globe_zoom"] = 1
+                ctx.pop("globe_center",None)
+                ctx["terrain_azimuth"] = 30
+                ctx["terrain_pitch"] = 45
             elif action == "height":
                 ctx["terrain_height"] = {1:2,2:4,4:1}.get(ctx.get("terrain_height",1),1)
             ctx.pop("_terrain_result",None)
