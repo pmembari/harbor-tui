@@ -1592,10 +1592,37 @@ class AwsBrowser(App):
             self.query_one("#pixel-inspector", Static).display = False
             self.raster_context.pop("_pixel_pending", None)
 
+    async def recenter_3d_pixel(self, ctx, result, x, y):
+        from .maplibre_view import pick_location
+        from rasterio.warp import transform
+        from affine import Affine
+        import asyncio
+        try:
+            point = await asyncio.to_thread(pick_location, x, y)
+            if point is None or self.raster_context is not ctx or self.raster_result is not result:
+                return
+            info = result["raster_info"]
+            xs, ys = transform("EPSG:4326", info["crs"], [point[0]], [point[1]])
+            px, py = (~Affine(*info["transform"])) * (xs[0], ys[0])
+            h, w = result["pixels"].shape
+            col = int(px*w/info["window"][2])
+            row = int(py*h/info["window"][3])
+            if 0 <= px < info["window"][2] and 0 <= py < info["window"][3]:
+                self.inspect_raster_pixel(col, row, native=True)
+            ctx["globe_center"] = tuple(point)
+            await self.refresh_terrain(ctx, result)
+        except Exception as exc:
+            self.notify(f"3D pixel selection failed: {exc}", severity="warning")
+
     def inspect_native_pixel(self, widget, x, y):
         if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
             return
         ctx = self.raster_context
+        if ctx and ctx.get("terrain_mode") == "3D" and not ctx.get("drawing"):
+            self.run_worker(self.recenter_3d_pixel(ctx, self.raster_result,
+                (x+.5)/widget.content_size.width, (y+.5)/widget.content_size.height),
+                group="map-navigation", exclusive=True)
+            return
         if ctx and ctx.get("drawing") and len(ctx.get("aoi", [])) >= 3:
             from affine import Affine
             info = self.raster_result["raster_info"]
