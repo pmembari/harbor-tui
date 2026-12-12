@@ -12,6 +12,7 @@ LOCK = Lock()
 
 # Public visualization services; no network access until explicitly selected.
 PROVIDERS = {
+    "google": ("Google Satellite", "", 20, "Google Maps"),
     "railway": ("OpenRailwayMap", "https://a.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", 19, "© OpenStreetMap contributors | OpenRailwayMap"),
     "osm": ("OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 18, "© OpenStreetMap contributors"),
     "blue-marble": ("NASA Blue Marble", "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg", 8, "NASA EOSDIS GIBS / Blue Marble"),
@@ -68,14 +69,21 @@ def render_osm(info, shape, provider="osm", date=""):
         if (x1-x0+1)*(y1-y0+1)<=16 or z==0:
             break
         z-=1
+    google = None
+    if provider == "google":
+        from .google_satellite import GoogleSatellite
+        google = GoogleSatellite()
     mosaic=Image.new("RGBA" if provider == "railway" else "RGB",((x1-x0+1)*256,(y1-y0+1)*256))
     for y in range(y0,y1+1):
         for x in range(x0,x1+1):
-            mosaic.paste(tile(z,x,y,provider,date),((x-x0)*256,(y-y0)*256))
+            mosaic.paste(google.tile(z,x,y) if google else tile(z,x,y,provider,date),((x-x0)*256,(y-y0)*256))
     source=np.asarray(mosaic).transpose(2,0,1)
     dest=np.zeros((source.shape[0],h,w),dtype=np.uint8)
     src_transform=from_bounds(-WORLD+x0*step,WORLD-(y1+1)*step,-WORLD+(x1+1)*step,WORLD-y0*step,mosaic.width,mosaic.height)
     dst_transform=Affine(*info["transform"])*Affine.scale(info["window"][2]/w,info["window"][3]/h)
     reproject(source,dest,src_transform=src_transform,src_crs="EPSG:3857",
               dst_transform=dst_transform,dst_crs=info["crs"],resampling=Resampling.bilinear)
-    return Image.fromarray(dest.transpose(1,2,0))
+    image = Image.fromarray(dest.transpose(1,2,0))
+    if google:
+        image.info["attribution"] = google.attribution(z, transform_bounds(info["crs"],"EPSG:4326",*info["bounds"]))
+    return image
