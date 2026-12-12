@@ -576,6 +576,7 @@ class AwsBrowser(App):
         self.raster_generation = 0
         self.preview_target = None
         self.active_operations = set()
+        self.operation_waiters = {}
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -682,11 +683,19 @@ class AwsBrowser(App):
         self.active_operations.add(token)
         self.query_one("#stop-operations", Button).disabled = False
         try:
-            return await asyncio.to_thread(invoke, token, function, args, kwargs)
+            task = asyncio.create_task(asyncio.to_thread(invoke, token, function, args, kwargs))
+            self.operation_waiters[token] = task
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                token.set()
+                task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+                raise
         except asyncio.CancelledError:
             token.set()
             raise
         finally:
+            self.operation_waiters.pop(token, None)
             self.active_operations.discard(token)
             self.query_one("#stop-operations", Button).disabled = not self.active_operations
 
@@ -697,7 +706,10 @@ class AwsBrowser(App):
             self._status("Stop requested; waiting for active I/O to return.")
             self.log_event("Stop", "warning", message="Cancellation requested")
             if self.raster_context:
-                self.query_one("#raster-status", Static).update("Stop requested…")
+                self.raster_generation += 1
+                self.query_one("#raster-status", Static).update("Raster stopped; pending I/O will be discarded.")
+                self.workers.cancel_group(self, "raster-controls")
+                self.workers.cancel_group(self, "map-navigation")
 
     def select_bottom_tab(self, terminal):
         self.query_one("#bottom-panel").display = True
@@ -1694,14 +1706,22 @@ class AwsBrowser(App):
 
     async def _action_chosen(self, control):
         if control:
-            await self.dispatch_control(control)
+            self.schedule_control(control)
+
+    def schedule_control(self, control):
+        if control == "stop-operations":
+            self.action_stop_operations()
+        elif control == "preview-file" or (control and control.startswith("raster-")):
+            self.run_worker(self.dispatch_control(control), group="raster-controls")
+        else:
+            self.run_worker(self.dispatch_control(control), group="explorer-controls")
 
     async def on_button_pressed(self, event):
         control = event.button.id
         if control and control.startswith("actions-"):
             self.open_actions(control[8:])
             return
-        await self.dispatch_control(control)
+        self.schedule_control(control)
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
