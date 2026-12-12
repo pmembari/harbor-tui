@@ -129,6 +129,34 @@ def native_backend():
     return "classic"
 
 
+class LayerOrder(Static):
+    """Two existing render layers, ordered top to bottom by mouse drag."""
+    _start = None
+
+    def on_mouse_down(self, event):
+        if event.button == 1 and event.y in (0, 1):
+            self._start = event.y
+            self.capture_mouse()
+            event.stop()
+
+    def on_mouse_up(self, event):
+        if self._start is None:
+            return
+        start = self._start
+        self._start = None
+        self.release_mouse()
+        target = max(0, min(1, event.screen_y - self.region.y))
+        if start != target:
+            ctx = self.app.raster_context
+            if ctx and self.app.raster_result:
+                ctx["raster_top"] = not ctx.get("raster_top", False)
+                self.app.update_layer_order()
+                self.app._render_inline_raster(self.app.raster_result, pointer_only=True)
+                if ctx.get("dem_path"):
+                    self.app.run_worker(self.app.refresh_terrain(ctx, self.app.raster_result), group="terrain", exclusive=True)
+        event.stop()
+
+
 from ..app import THEME, SafeDiagnostics
 
 class AwsLogin(SafeDiagnostics, App):
@@ -535,6 +563,7 @@ class AwsBrowser(App):
     #raster-inspector .raster-row { height: 3; margin: 0; }
     #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
+    #layer-order { height: 2; background: #202a34; color: #5eead4; }
     #raster-map-pane { height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
     #raster-status { color: #94a3b8; height: auto; }
@@ -642,6 +671,7 @@ class AwsBrowser(App):
                             yield Button("↑", id="raster-pan-up")
                             yield Button("↓", id="raster-pan-down")
                             yield Button("→", id="raster-pan-right")
+                        yield LayerOrder("≡ Basemap / XYZ\n≡ Scientific raster", id="layer-order", markup=False)
                         yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
                         if TGPImage is not None:
@@ -1245,11 +1275,19 @@ class AwsBrowser(App):
         self.query_one("#table", DataTable).styles.width = "1fr"
         self.query_one("#details", VerticalScroll).styles.width = "2fr"
 
+    def update_layer_order(self):
+        ctx = self.raster_context or {}
+        names = ["≡ Scientific raster", "≡ Basemap / " + ctx.get("xyz_provider", "osm")]
+        if not ctx.get("raster_top", False):
+            names.reverse()
+        self.query_one("#layer-order", LayerOrder).update("\n".join(names))
+
     def _render_inline_raster(self, result, pointer_only=False):
         self.raster_result = result
         ctx = self.raster_context
         if not ctx:
             return
+        self.update_layer_order()
         info = result["raster_info"]
         stats = result["raster_stats"]
         mode = ctx.get("renderer", "classic")
@@ -1710,6 +1748,8 @@ class AwsBrowser(App):
                     valid &= values.data > ctx["threshold"]
                 alpha = valid[...,None] * (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0)
                 texture = Image.fromarray((np.asarray(satellite)*(1-alpha)+colors*alpha).astype("uint8"))
+                if not ctx.get("raster_top", False):
+                    texture = Image.blend(texture, satellite.convert("RGB"), 0.35)
                 image = perspective(dem,texture.resize((shape[1],shape[0]), Image.Resampling.NEAREST),pitch,azimuth,height,(dx,dy))
                 source += " | Google Maps | " + attribution
             elif mode == "3D":
