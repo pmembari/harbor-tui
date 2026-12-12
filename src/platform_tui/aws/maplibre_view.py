@@ -1,0 +1,50 @@
+"""Offscreen MapLibre renderer. Requires Playwright and Chromium."""
+import base64
+import io
+import math
+import numpy as np
+from PIL import Image
+
+def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65):
+    from playwright.sync_api import sync_playwright
+    from rasterio.warp import transform_bounds
+    from rasterio.transform import from_bounds
+    from rasterio.warp import reproject, Resampling
+    left,bottom,right,top = transform_bounds(info["crs"], "EPSG:4326", *info["bounds"])
+    h,w = pixels.shape
+    # Image source uses a geographic quadrilateral; warp to geographic grid first.
+    from affine import Affine
+    source = Affine(*info["transform"]) * Affine.scale(info["window"][2]/w,info["window"][3]/h)
+    rgba = np.asarray(colors.convert("RGBA")).copy()
+    rgba[:,:,3] = np.where(np.ma.getmaskarray(pixels) | ~np.isfinite(np.ma.getdata(pixels)),0,255)
+    dest = np.zeros_like(rgba)
+    for i in range(4):
+        reproject(rgba[:,:,i],dest[:,:,i],src_transform=source,src_crs=info["crs"],dst_transform=from_bounds(left,bottom,right,top,w,h),dst_crs="EPSG:4326",resampling=Resampling.nearest)
+    buf=io.BytesIO()
+    Image.fromarray(dest).save(buf,format="PNG")
+    uri="data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()
+    lat=(bottom+top)/2
+    lon=(left+right)/2
+    zoom=12
+    if mode=="raster":
+        from pyproj import Geod
+        _,_,distance=Geod(ellps="WGS84").inv(left,lat,right,lat)
+        metres=max(.01,abs(distance)/max(1,info["window"][2]))
+        zoom=math.log2(40075016.686*max(.01,math.cos(math.radians(lat)))/(512*metres))
+    with sync_playwright() as p:
+        browser=p.chromium.launch(args=["--enable-webgl","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        try:
+            page=browser.new_page(viewport={"width":max(320,min(1600,w)),"height":max(240,min(1200,h))})
+            page.set_content('<style>body{margin:0}#map{width:100vw;height:100vh}</style><div id="map"></div>')
+            page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
+            page.evaluate("""a => {
+              window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,pitch:a.pitch,bearing:a.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
+                satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
+                dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
+                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}}]}});
+              map.on('style.load',()=>{map.setProjection({type:'globe'});map.setTerrain({source:'dem',exaggeration:1});});
+            }""",{"center":[lon,lat],"zoom":max(0,min(22,zoom)),"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
+            page.wait_for_function("window.map && map.loaded() && map.areTilesLoaded()",timeout=45000)
+            return Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+        finally:
+            browser.close()
