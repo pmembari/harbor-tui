@@ -165,3 +165,19 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
         else:
             p.stop()
         raise
+
+
+def pick_location(x, y):
+    """Pick geographic coordinates from normalized displayed frame coordinates."""
+    return _executor.submit(_pick_location, x, y).result()
+
+def _pick_location(x, y):
+    if not _session or not (0 <= x <= 1 and 0 <= y <= 1):
+        return None
+    return _session["page"].evaluate("""p => {
+        const c = map.getCanvas();
+        const point = [p[0]*c.clientWidth,p[1]*c.clientHeight];
+        if (typeof map.isPointOnSurface === 'function' && !map.isPointOnSurface(point)) return null;
+        const ll = map.unproject(point);
+        return Number.isFinite(ll.lng) && Number.isFinite(ll.lat) && Math.abs(ll.lat)<=90 ? [ll.lng,ll.lat] : null;
+    }""", [x,y])
