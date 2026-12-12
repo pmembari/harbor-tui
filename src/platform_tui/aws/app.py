@@ -696,6 +696,8 @@ class AwsBrowser(App):
                             yield Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
                             yield Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
                             yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
+                            yield Select([("Raster-first (default)", "raster"), ("Terrain-first", "terrain")], value="raster", allow_blank=False, id="terrain-reference")
+                            yield Button("Apply resolution reference", id="raster-terrain-reference")
                             with Horizontal(classes="raster-row"):
                                 yield Button("Load DEM", id="raster-terrain-load")
                                 yield Button("2D / 3D", id="raster-terrain-mode")
@@ -1356,7 +1358,7 @@ class AwsBrowser(App):
         ctx = self.raster_context
         if not ctx or not self.raster_result:
             return
-        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and not (ctx.get("osm") and ctx.get("xyz_provider") == "google"):
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and ctx.get("terrain_surface") == "Globe":
             ctx["globe_zoom"] = max(.8,min(64,ctx.get("globe_zoom",2.5)*1.4**steps))
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
@@ -1658,16 +1660,32 @@ class AwsBrowser(App):
         provider = ctx.get("dem_provider","Local GeoTIFF")
         resolution = ctx.get("dem_resolution","Adaptive")
         settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",1)))
+        reference = ctx.get("terrain_reference", "raster")
         def build():
-            cache_key = (id(result), provider, path, resolution)
+            info = result["raster_info"]
+            shape = result["pixels"].shape
+            if settings[0] == "3D":
+                if reference == "raster":
+                    w, h = info["window"][2:4]
+                elif provider in ("Auto", "Terrarium"):
+                    w, h = shape[1]*2, shape[0]*2
+                else:
+                    import rasterio
+                    from rasterio.warp import transform_bounds
+                    with rasterio.open(path) as src:
+                        l,b,r,t = transform_bounds(info["crs"], src.crs, *info["bounds"])
+                        w,h = (r-l)/abs(src.res[0]), (t-b)/abs(src.res[1])
+                scale = min(1., 1024/max(w,h,1))
+                shape = (max(2,round(h*scale)), max(2,round(w*scale)))
+            cache_key = (id(result), provider, path, resolution, shape, reference)
             cached = ctx.get("_dem_cache")
             if cached is not None and cached[0] == cache_key:
                 dem, source = cached[1:]
             else:
                 if provider in ("Auto","Terrarium"):
-                    dem, source = public_dem(result["raster_info"], result["pixels"].shape, resolution)
+                    dem, source = public_dem(result["raster_info"], shape, resolution)
                 else:
-                    dem = load_dem(path, result["raster_info"], result["pixels"].shape)
+                    dem = load_dem(path, result["raster_info"], shape)
                     source = provider
                 ctx["_dem_cache"] = (cache_key, dem, source)
             if not np.isfinite(dem).any():
@@ -1692,11 +1710,11 @@ class AwsBrowser(App):
                     valid &= values.data > ctx["threshold"]
                 alpha = valid[...,None] * (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0)
                 texture = Image.fromarray((np.asarray(satellite)*(1-alpha)+colors*alpha).astype("uint8"))
-                image = perspective(dem,texture,pitch,azimuth,height,(dx,dy))
+                image = perspective(dem,texture.resize((shape[1],shape[0]), Image.Resampling.NEAREST),pitch,azimuth,height,(dx,dy))
                 source += " | Google Maps | " + attribution
             elif mode == "3D":
-                image = render_globe(result["raster_info"], result["pixels"], image,
-                                     azimuth-30, pitch-45, ctx.get("globe_zoom", 2.5), ctx.get("globe_center"))
+                image = perspective(dem, image.resize((shape[1],shape[0]), Image.Resampling.NEAREST), pitch, azimuth, height, (dx,dy))
+            source += f" | {reference}-first | working grid {shape[1]}×{shape[0]}"
             return image, float(np.nanmin(dem)), float(np.nanmax(dem)), source
         try:
             image, lo, hi, source = await asyncio.to_thread(build)
@@ -1733,6 +1751,8 @@ class AwsBrowser(App):
                 self.notify("Terrain requires native graphics.")
                 return
             action = control.removeprefix("raster-terrain-")
+            if action in ("load", "mode", "reference"):
+                ctx["terrain_reference"] = str(self.query_one("#terrain-reference", Select).value)
             if action == "load" or (action == "mode" and not ctx.get("dem_path")):
                 provider = str(self.query_one("#terrain-provider", Select).value)
                 raw = self.query_one("#terrain-path", Input).value.strip()
