@@ -414,6 +414,48 @@ class RasterCanvas(Static):
             self.app.inspect_raster_pixel(event.x, event.y)
 
 
+class TerminalInput(CopyableInput):
+    """Command history with a narrow visual caret in the terminal grid."""
+    BINDINGS = [
+        Binding("up", "previous_command", "Previous command", show=False),
+        Binding("down", "next_command", "Next command", show=False),
+    ]
+    DEFAULT_CSS = """
+    TerminalInput > .input--cursor {
+        background: transparent;
+        color: #5eead4;
+        text-style: underline;
+    }
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.commands = []
+        self.history_index = 0
+        self.draft = ""
+
+    def remember(self, command):
+        # Do not retain arbitrary external arguments or potential credentials.
+        if command.split(maxsplit=1)[0] in ("pwd", "ls", "stat", "du", "preview", "tools", "help", "clear"):
+            self.commands = (self.commands + [command])[-100:]
+        self.history_index = len(self.commands)
+        self.draft = ""
+
+    def action_previous_command(self):
+        if self.history_index == len(self.commands):
+            self.draft = self.value
+        if self.history_index > 0:
+            self.history_index -= 1
+            self.value = self.commands[self.history_index]
+            self.cursor_position = len(self.value)
+
+    def action_next_command(self):
+        if self.history_index < len(self.commands):
+            self.history_index += 1
+            self.value = self.commands[self.history_index] if self.history_index < len(self.commands) else self.draft
+            self.cursor_position = len(self.value)
+
+
 class ObjectTable(DataTable):
     """Show listing metadata without opening the object or changing selection."""
 
@@ -483,7 +525,9 @@ class AwsBrowser(App):
     #raster-histogram { color: #5eead4; }
     #raster-pixel { color: #eab308; }
     #raster-close { background: #4b2734; }
-    #s3-terminal { height: 12; display: none; border: round #334155; }
+    #s3-terminal { height: 16; display: none; border: round #334155; }
+    #terminal-prompt { height: 1; color: #5eead4; padding: 0 1; }
+    #terminal-command { border: none; background: #10151c; }
     #terminal-output { height: 1fr; }
     #terminal-command { height: 3; }
     #activity-log { height: 8; margin: 0 1; border: round #334155; }
@@ -616,7 +660,8 @@ class AwsBrowser(App):
         with Vertical(id="s3-terminal"):
             yield Static("S3 TERMINAL | help for commands", markup=False)
             yield RichLog(id="terminal-output", max_lines=1000, wrap=True, markup=False)
-            yield CopyableInput(placeholder="Enter command", id="terminal-command")
+            yield Static("❯ S3 command", id="terminal-prompt", markup=False)
+            yield TerminalInput(placeholder="Type a command · ↑ history · help", id="terminal-command")
         yield Footer()
 
     def action_terminal(self):
@@ -632,6 +677,7 @@ class AwsBrowser(App):
         command = event.value.strip()
         event.input.value = ""
         if command:
+            event.input.remember(command)
             self.run_worker(self.execute_terminal(command), group="s3-terminal")
 
     async def execute_terminal(self, command):
@@ -640,6 +686,12 @@ class AwsBrowser(App):
         if field.disabled:
             return
         field.disabled = True
+        from rich.panel import Panel
+        from rich.text import Text
+        started = time.monotonic()
+        lines = []
+        outcome = "Completed"
+        title = "Command"
         try:
             args = shlex.split(command)
             if not args:
@@ -648,9 +700,9 @@ class AwsBrowser(App):
             if name == "clear":
                 output.clear()
                 return
-            output.write("$ " + name)
+            title = name
             def emit(value):
-                output.write(redact(json.dumps(value, default=str, indent=2)) if not isinstance(value, str) else redact(value))
+                lines.append(redact(json.dumps(value, default=str, indent=2)) if not isinstance(value, str) else redact(value))
             def key(value):
                 return value if value.startswith(self.prefix) else self.prefix + value
             if name == "help":
@@ -680,13 +732,18 @@ class AwsBrowser(App):
                     argv = rest
                 # Explicit user command; no shell expansion or session-secret injection.
                 with self.suspend():
-                    subprocess.run(argv, check=False)
-                emit("External command finished; see terminal output above.")
+                    result = subprocess.run(argv, check=False)
+                outcome = f"Exit {result.returncode}"
+                emit("External command finished in the underlying terminal.")
             else:
+                outcome = "Invalid command"
                 emit("Unknown command or invalid arguments. Type help.")
         except Exception as exc:
-            output.write("Command failed: " + type(exc).__name__)
+            outcome = "Failed"
+            lines.append("Command failed: " + type(exc).__name__)
         finally:
+            if title != "Command" or lines:
+                output.write(Panel(Text("\n".join(lines) or "No output"), title=Text("❯ " + title), title_align="left", subtitle=Text(f"{outcome} · {time.monotonic()-started:.2f}s"), subtitle_align="right", border_style="cyan" if outcome in ("Completed", "Exit 0") else "yellow"))
             field.disabled = False
             if self.query_one("#s3-terminal").display:
                 field.focus()
