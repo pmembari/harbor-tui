@@ -508,12 +508,13 @@ class PlatformWorkspace(AwsBrowser):
         self._render_platform()
         self._auth_status("Connected with " + credentials.method)
         self.log_event("authentication", "succeeded", authentication_method=credentials.method)
+        self.bucket, self.prefix = "", ""
+        self.query_one("#open-bucket-name", Input).value = bucket
         if bucket:
-            self.bucket, self.prefix = "", ""
-            from .aws.app import AwsBrowser as Base
             if self.use_target():
                 await self.show_objects()
         else:
+            self.query_one("#path", Static).update("S3 / Buckets")
             await self.show_buckets()
 
     async def _connect_harbor(self):
