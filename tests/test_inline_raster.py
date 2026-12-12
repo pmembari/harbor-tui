@@ -25,7 +25,7 @@ def sample_result(**kwargs):
     return {
         "raster": Text("▀▀▀\n"),
         "legend": Text("Viridis | 2% stretch"),
-        "histogram": "▁▂▇▃▁",
+        "histogram": {"counts": [3, 5, 9, 7] * 8, "edges": [i / 32 for i in range(33)]},
         "pixels": None,
         "raster_stats": {
             "min": 0.0, "max": 1.0, "mean": 0.5,
