@@ -123,7 +123,7 @@ class RangeReader(io.RawIOBase):
         buffer[:len(data)] = data
         return len(data)
 
-def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews=True):
+def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews=True, aspect=None):
     """Geographic viewport: zoom 1 always fits the entire raster."""
     from rasterio.windows import Window
 
@@ -132,6 +132,12 @@ def viewport_window(width, height, zoom=1.0, center=(0.5, 0.5), *, has_overviews
     base_h = height
     view_w = max(1, min(width, int(round(base_w / zoom))))
     view_h = max(1, min(height, int(round(base_h / zoom))))
+    if aspect and aspect > 0:
+        view_w = max(1, round(view_h * aspect))
+        if view_w > width:
+            view_w = width
+            view_h = max(1, round(view_w / aspect))
+        view_h = min(height, view_h)
     cx = max(0., min(1., float(center[0]))) * width
     cy = max(0., min(1., float(center[1]))) * height
     x = max(0, min(width-view_w, int(round(cx-view_w/2))))
@@ -220,7 +226,7 @@ def _render_scene(scene, width, height, band, zoom, center, colormap, stretch, n
         raise ValueError("Raster band outside available range")
     source = arrays[int(band)-1]
     info = dict(infos[int(band)-1])
-    window = viewport_window(info["width"], info["height"], zoom, center)
+    window = viewport_window(info["width"], info["height"], zoom, center, aspect=(width/height if native and zoom > 1 else None))
     width, height = max(8,min(240,int(width))), max(8,min(160,int(height)))
     if native:
         width,height = min(1600,width*10),min(1600,height*10)
@@ -285,7 +291,7 @@ def _render_local(path, width, height, band, zoom, center, colormap, stretch, na
     from rasterio.windows import transform, bounds
     with rasterio.Env(GDAL_CACHEMAX=128*1024**2, GDAL_NUM_THREADS="1"):
         with rasterio.open(path) as src:
-            window = viewport_window(src.width, src.height, zoom, center)
+            window = viewport_window(src.width, src.height, zoom, center, aspect=(width/height if native and zoom > 1 else None))
             width, height = max(8,min(240,int(width))), max(8,min(160,int(height)))
             if native:
                 width,height = min(1600,width*10),min(1600,height*10)
