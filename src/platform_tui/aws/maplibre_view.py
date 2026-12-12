@@ -69,14 +69,40 @@ def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65,
         browser=p.chromium.launch(args=["--enable-webgl","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
         try:
             page=browser.new_page(viewport={"width":max(320,min(1600,w)),"height":max(240,min(1200,h))})
-            page.set_content('<style>body{margin:0}#map{width:100vw;height:100vh}</style><div id="map"></div>')
+            # Deterministic decorative starfield behind the transparent globe canvas.
+            import random
+            from PIL import ImageDraw, ImageFilter
+            rng = random.Random(42)
+            size = page.viewport_size
+            sw, sh = size["width"], size["height"]
+            sky = Image.new("RGB", (sw, sh), (5, 9, 20))
+            glow = Image.new("RGB", (sw, sh))
+            draw = ImageDraw.Draw(glow)
+            for _ in range(2400):
+                x = rng.randrange(sw)
+                y = int(sh*.35 + .35*(x-sw/2) + rng.gauss(0, sh*.12))
+                v = rng.randrange(8, 48)
+                draw.point((x,y), fill=(v, int(v*.8), int(v*.9)))
+            from PIL import ImageChops
+            sky = ImageChops.add(sky, glow.filter(ImageFilter.GaussianBlur(5)))
+            draw = ImageDraw.Draw(sky)
+            for _ in range(max(300, sw*sh//500)):
+                x,y = rng.randrange(sw),rng.randrange(sh)
+                v = rng.randrange(45, 220)
+                draw.point((x,y), fill=(v,v,min(255,v+15)))
+                if v > 210:
+                    draw.point((x+1,y), fill=(65,70,85))
+            background = io.BytesIO()
+            sky.save(background, format="PNG")
+            sky_uri = base64.b64encode(background.getvalue()).decode()
+            page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+sky_uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
               window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,pitch:a.pitch,bearing:a.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
                 satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
                 dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
                 science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}}]}});
-              map.on('style.load',()=>{map.setProjection({type:'globe'});map.setTerrain({source:'dem',exaggeration:1});});
+              map.on('style.load',()=>{map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});map.setTerrain({source:'dem',exaggeration:1});});
             }""",{"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
             page.wait_for_function("window.map && map.loaded() && map.areTilesLoaded()",timeout=45000)
             return Image.open(io.BytesIO(page.screenshot())).convert("RGB")
