@@ -724,8 +724,8 @@ class AwsBrowser(App):
                                     yield Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
                                     yield Select([(name,name) for name in ("Adaptive","Coarse","Detailed")], value="Adaptive", allow_blank=False, id="terrain-resolution")
                                     yield Input(placeholder="Optional local GeoTIFF or configured S3 URI", id="terrain-path")
-                                    yield Select([("Raster-first (default)", "raster"), ("Terrain-first", "terrain")], value="raster", allow_blank=False, id="terrain-reference")
-                                    yield Button("Apply resolution reference", id="raster-terrain-reference")
+                                    yield Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
+                                    yield Button("100% / Open 3D", id="raster-terrain-reference")
                                     with Horizontal(classes="raster-row"):
                                         yield Button("Load DEM", id="raster-terrain-load")
                                         yield Button("2D / 3D", id="raster-terrain-mode")
@@ -1720,8 +1720,13 @@ class AwsBrowser(App):
         provider = ctx.get("dem_provider","Local GeoTIFF")
         resolution = ctx.get("dem_resolution","Adaptive")
         settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",1)))
-        reference = ctx.get("terrain_reference", "raster")
+        reference = ctx.get("terrain_reference", "earth")
         def build():
+            if settings[0] == "3D":
+                from .maplibre_view import render
+                colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
+                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], ctx.get("opacity",65)/100)
+                return image, float("nan"), float("nan"), "MapLibre | " + reference + " | reference zoom"
             info = result["raster_info"]
             shape = result["pixels"].shape
             if settings[0] == "3D":
@@ -1815,6 +1820,11 @@ class AwsBrowser(App):
             action = control.removeprefix("raster-terrain-")
             if action in ("load", "mode", "reference"):
                 ctx["terrain_reference"] = str(self.query_one("#terrain-reference", Select).value)
+            if action == "reference":
+                ctx.setdefault("dem_path", "public:Auto")
+                ctx["terrain_mode"] = "3D"
+                ctx["terrain_surface"] = "Raster"
+                ctx["terrain_pitch"] = 70
             if action == "load" or (action == "mode" and not ctx.get("dem_path")):
                 provider = str(self.query_one("#terrain-provider", Select).value)
                 raw = self.query_one("#terrain-path", Input).value.strip()
