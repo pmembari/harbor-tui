@@ -105,10 +105,14 @@ if TGPImage is not None:
                 event.stop()
 
         def on_mouse_scroll_up(self, event):
+            if not event.ctrl:
+                return
             event.stop()
             self.app.queue_wheel_zoom(self, event.x, event.y, 1)
 
         def on_mouse_scroll_down(self, event):
+            if not event.ctrl:
+                return
             event.stop()
             self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
@@ -443,10 +447,14 @@ class ExplorerActions(ModalScreen):
 class RasterCanvas(Static):
     """Clickable Rich half-block raster rendered inside the explorer."""
     def on_mouse_scroll_up(self, event):
+        if not event.ctrl:
+            return
         event.stop()
         self.app.queue_wheel_zoom(self, event.x, event.y, 1)
 
     def on_mouse_scroll_down(self, event):
+        if not event.ctrl:
+            return
         event.stop()
         self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
