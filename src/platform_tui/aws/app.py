@@ -1172,14 +1172,17 @@ class AwsBrowser(App):
 
     async def load_xyz_layer(self, ctx, result):
         from .xyz import render_osm
+        self.log_event("XYZ", "started", scope="OpenStreetMap")
         try:
             image = await asyncio.to_thread(render_osm, result["raster_info"], result["pixels"].shape)
-        except Exception:
+        except Exception as exc:
+            self.log_event("XYZ", "failed", error_type=type(exc).__name__, error_code=str(exc)[:180])
             if self.raster_context is ctx and self.raster_result is result and ctx.get("osm"):
-                self.query_one("#layer-status", Static).update("OSM unavailable; raster retained")
+                self.query_one("#layer-status", Static).update("OSM failed: " + str(exc)[:180])
             return
         if self.raster_context is ctx and self.raster_result is result and ctx.get("osm"):
             ctx["_osm_result"], ctx["_osm_image"] = result, image
+            self.log_event("XYZ", "succeeded", scope="OpenStreetMap")
             self.query_one("#layer-status", Static).update("© OpenStreetMap contributors | Raster opacity " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(result, pointer_only=True)
 
@@ -1578,13 +1581,14 @@ class AwsBrowser(App):
                 return
             if control == "raster-osm-toggle":
                 ctx["osm"] = not ctx.get("osm", False)
+                self.query_one("#raster-osm-toggle", Button).label = "Disable OSM" if ctx["osm"] else "Enable OSM"
                 if ctx["osm"] and "opacity" not in ctx:
                     ctx["opacity"] = 65
             elif control == "raster-layer-toggle":
                 ctx["layer_visible"] = not ctx.get("layer_visible", True)
             else:
                 ctx["opacity"] = max(0,min(100,ctx.get("opacity",100)+(10 if control.endswith("up") else -10)))
-            self.query_one("#layer-status", Static).update(("© OpenStreetMap contributors" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
+            self.query_one("#layer-status", Static).update(("© OpenStreetMap contributors" if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading OSM…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(self.raster_result)
             return
         if control == "raster-download-original":
@@ -1945,10 +1949,18 @@ class AwsBrowser(App):
             self.run_worker(self.dispatch_control(control), group="explorer-controls")
 
     async def on_button_pressed(self, event):
+        event.stop()
         control = event.button.id
         if control and control.startswith("actions-"):
             self.open_actions(control[8:])
             return
+        if control in ("raster-osm-toggle", "raster-layer-toggle", "raster-opacity-down", "raster-opacity-up"):
+            import time
+            now = time.monotonic()
+            previous = getattr(self, "_last_layer_press", ("", 0))
+            if previous[0] == control and now - previous[1] < .25:
+                return
+            self._last_layer_press = (control, now)
         self.schedule_control(control)
 
     async def dispatch_control(self, control):
