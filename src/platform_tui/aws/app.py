@@ -1426,9 +1426,13 @@ class AwsBrowser(App):
         ctx = self.raster_context
         if not ctx or not self.raster_result:
             return
-        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" and ctx.get("terrain_surface") == "Globe":
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
             ctx["maplibre_zoom_offset"] = max(-10,min(0,ctx.get("maplibre_zoom_offset",0)+steps))
-            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            self.query_one("#terrain-zoom-percent", Input).value = f"{max(1,100+10*ctx['maplibre_zoom_offset']):g}"
+            timer = getattr(self, "_wheel_timer", None)
+            if timer is not None:
+                timer.stop()
+            self._wheel_timer = self.set_timer(.12, lambda: self.flush_wheel_zoom(ctx))
             return
         info = self.raster_result["raster_info"]
         w, h = widget.content_size
@@ -1454,7 +1458,10 @@ class AwsBrowser(App):
 
     def flush_wheel_zoom(self, ctx):
         if self.raster_context is ctx:
-            self.run_worker(self._load_inline_raster(), group="map-navigation", exclusive=True)
+            if ctx.get("terrain_mode") == "3D" and ctx.get("dem_path"):
+                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            else:
+                self.run_worker(self._load_inline_raster(), group="map-navigation", exclusive=True)
 
     async def map_drag(self, widget, dx, dy):
         ctx = self.raster_context
