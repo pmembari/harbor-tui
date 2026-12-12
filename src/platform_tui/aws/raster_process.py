@@ -10,7 +10,7 @@ from pathlib import Path
 from .cancellation import OperationStopped
 
 
-def _child(connection, bucket, key, destination):
+def _child(connection, bucket, key, destination, local_path=None):
     try:
         import boto3
         from .service import Cloud
@@ -19,8 +19,12 @@ def _child(connection, bucket, key, destination):
         session = boto3.Session(aws_access_key_id=access,
                                 aws_secret_access_key=secret,
                                 aws_session_token=token, region_name=region)
-        scene, fetched = _load_scene(Cloud(region=region, endpoint=endpoint, session=session),
-                                     bucket, key, RasterCache())
+        cloud = Cloud(region=region, endpoint=endpoint, session=session)
+        if local_path:
+            cloud.download(bucket, key, local_path)
+            scene, fetched = ("local", local_path), Path(local_path).stat().st_size
+        else:
+            scene, fetched = _load_scene(cloud, bucket, key, RasterCache())
         with open(destination, "wb") as stream:
             pickle.dump((True, scene, fetched), stream, protocol=5)
     except Exception as exc:
@@ -28,7 +32,7 @@ def _child(connection, bucket, key, destination):
             pickle.dump((False, type(exc).__name__, 0), stream)
 
 
-async def load_isolated(cloud, bucket, key, stopped):
+async def load_isolated(cloud, bucket, key, stopped, local_path=None):
     credentials = await asyncio.to_thread(cloud.session.get_credentials)
     if credentials is None:
         raise ValueError("No AWS credentials available")
@@ -45,7 +49,7 @@ async def load_isolated(cloud, bucket, key, stopped):
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         try:
-            payload = json.dumps([connection, bucket, key]).encode("utf-8")
+            payload = json.dumps([connection, bucket, key, local_path]).encode("utf-8")
             process.stdin.write(payload)
             process.stdin.close()
             while process.poll() is None:
@@ -74,5 +78,5 @@ async def load_isolated(cloud, bucket, key, stopped):
 
 
 if __name__ == "__main__":
-    connection, bucket, key = json.load(sys.stdin)
-    _child(connection, bucket, key, sys.argv[1])
+    connection, bucket, key, local_path = json.load(sys.stdin)
+    _child(connection, bucket, key, sys.argv[1], local_path)

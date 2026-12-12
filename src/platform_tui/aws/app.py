@@ -594,6 +594,7 @@ class AwsBrowser(App):
                 yield Button("Back", id="back")
                 yield Button("Refresh", id="refresh")
                 yield Button("Preview", id="preview-file", variant="primary")
+                yield Button("Full image", id="preview-full")
                 yield Button("Commands ^K", id="commands")
                 yield Button("Panel ^J", id="terminal-toggle")
                 yield Button("■ Stop", id="stop-operations", variant="error", disabled=True)
@@ -621,6 +622,7 @@ class AwsBrowser(App):
                             yield Button("Fit", id="raster-fit")
                             yield Button("Close", id="raster-close")
                         yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
+                        yield Static("", id="map-pointer", markup=False)
                         yield RasterCanvas("", id="raster-image", markup=False)
                         if TGPImage is not None:
                             yield ClickableKitty(id="native-kitty")
@@ -1199,6 +1201,14 @@ class AwsBrowser(App):
                     draw.line(line, fill="#00d9ff", width=3)
                 for x,y in vertices:
                     draw.ellipse((x-4,y-4,x+4,y+4), fill="#ffffff", outline="#00a0c0", width=2)
+                pointer = ctx.get("pointer")
+                if pointer is not None:
+                    px, py = inverse * pointer
+                    px *= image.width/info["window"][2]
+                    py *= image.height/info["window"][3]
+                    for color, thickness in (("#101820", 5), ("#00ffff", 2)):
+                        draw.line((px-12,py,px+12,py), fill=color, width=thickness)
+                        draw.line((px,py-12,px,py+12), fill=color, width=thickness)
                 widget.image = image
             else:
                 widget.image = None
@@ -1295,11 +1305,34 @@ class AwsBrowser(App):
 
     def move_aoi_pointer(self, widget, x, y, vertex=None):
         ctx = self.raster_context
-        if not ctx or not (ctx.get("drawing") or vertex is not None):
+        if not ctx or not self.raster_result:
             return
         point = self.aoi_point_at(widget,x,y)
         if point is None:
             return
+        if ctx.get("pointer") == point and vertex is None:
+            return
+        ctx["pointer"] = point
+        info = self.raster_result["raster_info"]
+        from affine import Affine
+        import numpy as np
+        px, py = (~Affine(*info["transform"])) * point
+        col, row = int(px + info["window"][0]), int(py + info["window"][1])
+        pixels = self.raster_result["pixels"]
+        sy = min(pixels.shape[0]-1,max(0,int(py*pixels.shape[0]/info["window"][3])))
+        sx = min(pixels.shape[1]-1,max(0,int(px*pixels.shape[1]/info["window"][2])))
+        value = pixels[sy,sx]
+        label = "Sampled"
+        scene = ctx["cache"].scene
+        if ctx.get("full") and isinstance(scene, tuple) and isinstance(scene[0], str):
+            import rasterio
+            from rasterio.windows import Window
+            with rasterio.Env(GDAL_CACHEMAX=128*1024**2):
+                with rasterio.open(scene[1]) as src:
+                    value = src.read(ctx["band"], window=Window(col,row,1,1), masked=True)[0,0]
+            label = "Original"
+        shown = "NoData" if np.ma.is_masked(value) else str(value)
+        self.query_one("#map-pointer", Static).update(f"Pixel col {col}, row {row} | {label}: {shown} | {point[0]:.7g}, {point[1]:.7g} ({info['crs']})")
         if vertex is not None:
             ctx["aoi"][vertex] = point
             self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], self.raster_result["raster_info"]["crs"])
@@ -1310,7 +1343,10 @@ class AwsBrowser(App):
         self._render_inline_raster(self.raster_result)
 
     def clear_aoi_pointer(self):
-        if self.raster_context and self.raster_context.pop("hover", None) is not None and self.raster_result:
+        if self.raster_context and self.raster_result:
+            self.raster_context.pop("hover", None)
+            self.raster_context.pop("pointer", None)
+            self.query_one("#map-pointer", Static).update("")
             self._render_inline_raster(self.raster_result)
 
     def inspect_native_pixel(self, widget, x, y):
@@ -1365,7 +1401,7 @@ class AwsBrowser(App):
             return
         self.raster_generation += 1
         generation = self.raster_generation
-        self.query_one("#raster-status", Static).update("Reading requested raster blocks from S3…")
+        self.query_one("#raster-status", Static).update("Downloading full original to temporary disk…" if ctx.get("full") else "Reading requested raster blocks from S3…")
         self.log_event("RasterPreview", "started", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"])
         try:
@@ -1378,7 +1414,13 @@ class AwsBrowser(App):
                 self.active_operations.add(token)
                 self.query_one("#stop-operations", Button).disabled = False
                 try:
-                    scene, fetched = await load_isolated(self.cloud, ctx["bucket"], ctx["key"], token)
+                    if ctx.get("full"):
+                        import tempfile
+                        ctx["cache"].local_directory = tempfile.TemporaryDirectory(prefix="ptui-full-")
+                        local_path = str(Path(ctx["cache"].local_directory.name) / "original.tif")
+                        scene, fetched = await load_isolated(self.cloud, ctx["bucket"], ctx["key"], token, local_path)
+                    else:
+                        scene, fetched = await load_isolated(self.cloud, ctx["bucket"], ctx["key"], token)
                     if token.is_set() or ctx is not self.raster_context or generation != self.raster_generation:
                         return
                     ctx["cache"].scene = scene
@@ -1544,7 +1586,7 @@ class AwsBrowser(App):
         else:
             await self._load_inline_raster()
 
-    async def preview_file(self):
+    async def preview_file(self, full=False):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
             return
@@ -1558,7 +1600,7 @@ class AwsBrowser(App):
             self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
             self.raster_context = dict(
                 bucket=bucket, key=key, band=1, zoom=1.0,
-                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache())
+                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache(), full=full)
             self.query_one("#raster-inspector", Vertical).display = True
             self.select_editor("raster")
             self.query_one("#metadata", Static).display = False
@@ -1793,6 +1835,9 @@ class AwsBrowser(App):
                     "bands": "all"}, indent=2))
             else:
                 self._copy(values[control.removeprefix("copy-aoi-")])
+            return
+        if control == "preview-full":
+            await self.preview_file(full=True)
             return
         if control == "preview-close":
             self.close_raster()

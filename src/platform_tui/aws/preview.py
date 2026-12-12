@@ -47,6 +47,7 @@ class RasterCache:
         self.meta = None
         self.identity = None
         self.scene = None
+        self.local_directory = None
         self.levels = OrderedDict()
         self.level_bytes = 0
         self.level_budget = 256 * 1024**2
@@ -211,6 +212,8 @@ def _load_scene(cloud, bucket, key, cache):
 def _render_scene(scene, width, height, band, zoom, center, colormap, stretch, native, fetched):
     import numpy as np
     from rasterio.windows import transform, bounds
+    if isinstance(scene[0], str) and scene[0] == "local":
+        return _render_local(scene[1], width, height, band, zoom, center, colormap, stretch, native, fetched)
     arrays, infos, affine = scene
     if not 1 <= int(band) <= len(arrays):
         raise ValueError("Raster band outside available range")
@@ -271,3 +274,38 @@ def histogram_text(histogram, stats, rows=6):
     if lo is not None and hi is not None:
         lines.append(f"Stretch limits: {lo:.5g} to {hi:.5g}")
     return "\n".join(lines)
+
+
+def _render_local(path, width, height, band, zoom, center, colormap, stretch, native, fetched):
+    """Read only a display-sized window from the complete local original."""
+    import numpy as np
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.windows import transform, bounds
+    with rasterio.Env(GDAL_CACHEMAX=128*1024**2, GDAL_NUM_THREADS="1"):
+        with rasterio.open(path) as src:
+            window = viewport_window(src.width, src.height, zoom, center)
+            width, height = max(8,min(240,int(width))), max(8,min(160,int(height)))
+            if native:
+                width,height = min(1600,width*10),min(1600,height*10)
+            aspect = window.width/window.height
+            width = min(width,max(8,round(height*aspect)))
+            height = min(height,max(8,round(width/aspect)))
+            height += height%2
+            checkpoint()
+            arr = np.ma.masked_invalid(src.read(band, window=window, out_shape=(height,width),
+                    masked=True, resampling=Resampling.nearest))
+            bh,bw = src.block_shapes[band-1]
+            info = dict(band=band,bands=src.count,dtype=src.dtypes[band-1],width=src.width,height=src.height,
+                crs=str(src.crs or "unknown"),nodata=src.nodatavals[band-1],
+                compression=str(src.compression.value) if src.compression else "unknown",
+                block=[bh,bw],overviews=src.overviews(band),file_bounds=tuple(src.bounds),
+                bounds=tuple(bounds(window,src.transform)),window=[int(window.col_off),int(window.row_off),int(window.width),int(window.height)],
+                transform=list(transform(window,src.transform))[:6],zoom=zoom,center=center)
+    rendered,legend,stats = render_raster(arr,colormap,stretch,native=native)
+    valid = arr.compressed().astype("float64")
+    stats.update(mean=float(valid.mean()) if valid.size else None,median=float(np.median(valid)) if valid.size else None,
+                 stddev=float(valid.std()) if valid.size else None)
+    return dict(raster=rendered,legend=legend,note="Full original on local disk",pixels=arr,
+                raster_stats=stats,raster_info=info,histogram=sampled_histogram(valid),
+                colormap=colormap,stretch=stretch,bytes_fetched=fetched,cache_hit=not fetched)
