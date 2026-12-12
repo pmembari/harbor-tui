@@ -197,31 +197,40 @@ def native_backend():
     return "classic"
 
 
-class LayerOrder(Static):
-    """Two existing render layers, ordered top to bottom by mouse drag."""
-    _start = None
+class LayerDragHandle(Static):
+    """Drag a layer header without intercepting its visibility checkbox."""
+    DEFAULT_CSS = "LayerDragHandle { width: 3; height: 1; color: #5eead4; }"
+    dragging = False
 
     def on_mouse_down(self, event):
-        if event.button == 1 and event.y in (0, 1):
-            self._start = event.y
-            self.capture_mouse()
-            event.stop()
+        if event.button != 1:
+            return
+        self.dragging = True
+        self.capture_mouse()
+        self.update("↕")
+        event.stop()
+
+    def on_mouse_move(self, event):
+        if not self.dragging:
+            return
+        tree = self.app.query_one("#layer-tree")
+        for row in tree.children:
+            row.set_class(row.region.y <= event.screen_y < row.region.bottom, "layer-drop-target")
+        event.stop()
 
     def on_mouse_up(self, event):
-        if self._start is None:
+        if not self.dragging:
             return
-        start = self._start
-        self._start = None
+        self.dragging = False
         self.release_mouse()
-        target = max(0, min(1, event.screen_y - self.region.y))
-        if start != target:
-            ctx = self.app.raster_context
-            if ctx and self.app.raster_result:
-                ctx["raster_top"] = not ctx.get("raster_top", False)
-                self.app.update_layer_order()
-                self.app._render_inline_raster(self.app.raster_result, pointer_only=True)
-                if ctx.get("dem_path"):
-                    self.app.run_worker(self.app.refresh_terrain(ctx, self.app.raster_result), group="terrain", exclusive=True)
+        self.update("≡")
+        tree = self.app.query_one("#layer-tree")
+        for row in tree.children:
+            row.remove_class("layer-drop-target")
+        source = self.id.removesuffix("-drag")
+        other = self.app.query_one("#base-layer-row" if source == "science" else "#science-layer-row")
+        if other.region.y <= event.screen_y < other.region.bottom:
+            self.app.schedule_control("layer-tree-reverse")
         event.stop()
 
 
@@ -661,7 +670,9 @@ class AwsBrowser(App):
     #gis-sidebar .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
     #layer-tree, #science-layer-row, #base-layer-row, #layer-tree-legend { height: auto; }
-    #layer-tree Checkbox { width: 100%; }
+    #layer-tree Checkbox { width: 1fr; }
+    .layer-header { height: auto; }
+    .layer-drop-target { background: #164e63; }
     #layer-tree-legend { margin-left: 3; }
     #gis-workspace { height: 1fr; }
     #gis-sidebar { width: 100%; height: auto; display: none; }
@@ -781,15 +792,23 @@ class AwsBrowser(App):
                     with Collapsible(title="Layers · top to bottom", collapsed=False):
                         with Vertical(id="layer-tree"):
                             with Vertical(id="science-layer-row"):
-                                control = Checkbox("Scientific raster", value=True, id="raster-layer-toggle")
-                                control.tooltip = "Show or hide the scientific raster."
-                                yield control
+                                with Horizontal(classes="layer-header"):
+                                    handle = LayerDragHandle("≡", id="science-drag")
+                                    handle.tooltip = "Drag onto another layer to change drawing order."
+                                    yield handle
+                                    control = Checkbox("Scientific raster", value=True, id="raster-layer-toggle")
+                                    control.tooltip = "Show or hide the scientific raster."
+                                    yield control
                                 with Collapsible(title="Band / legend", collapsed=False):
                                     yield Static("", id="layer-tree-legend", markup=False)
                             with Vertical(id="base-layer-row"):
-                                control = Checkbox("Basemap / OSM", value=False, id="raster-osm-toggle")
-                                control.tooltip = "Show or hide the selected basemap."
-                                yield control
+                                with Horizontal(classes="layer-header"):
+                                    handle = LayerDragHandle("≡", id="base-drag")
+                                    handle.tooltip = "Drag onto another layer to change drawing order."
+                                    yield handle
+                                    control = Checkbox("Basemap / OSM", value=False, id="raster-osm-toggle")
+                                    control.tooltip = "Show or hide the selected basemap."
+                                    yield control
                         control = Button("⇅ Reverse layer order", id="layer-tree-reverse")
                         control.tooltip = "Swap the two layers. The first layer is drawn above the second."
                         yield control
