@@ -10,15 +10,23 @@ WORLD = 20037508.342789244
 CACHE = OrderedDict()
 LOCK = Lock()
 
-def tile(z, x, y):
+# Public visualization services; no network access until explicitly selected.
+PROVIDERS = {
+    "osm": ("OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 18, "© OpenStreetMap contributors"),
+    "blue-marble": ("NASA Blue Marble", "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg", 8, "NASA EOSDIS GIBS / Blue Marble"),
+    "modis": ("MODIS Terra true color", "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/{date}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpeg", 9, "NASA EOSDIS GIBS / MODIS Terra"),
+    "viirs": ("VIIRS true color", "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/{date}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpeg", 9, "NASA EOSDIS GIBS / VIIRS SNPP"),
+}
+
+def tile(z, x, y, provider="osm", date=""):
     from PIL import Image
-    key = z,x,y
+    key = provider,date,z,x,y
     with LOCK:
         entry = CACHE.get(key)
         if entry and entry[0] > time.monotonic():
             CACHE.move_to_end(key)
             return entry[1]
-        req = Request(f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        req = Request(PROVIDERS[provider][1].format(z=z,x=x,y=y,date=date),
                       headers={"User-Agent": "harbor-tui/1.0 (https://github.com/pmembari/harbor-tui)"})
         with urlopen(req, timeout=8) as response:
             data = response.read(1024*1024+1)
@@ -36,7 +44,7 @@ def tile(z, x, y):
                 CACHE.popitem(last=False)
         return image
 
-def render_osm(info, shape):
+def render_osm(info, shape, provider="osm", date=""):
     import numpy as np
     from PIL import Image
     from affine import Affine
@@ -48,7 +56,7 @@ def render_osm(info, shape):
     right,top = min(WORLD,right),min(WORLD,top)
     if not left<right or not bottom<top:
         raise ValueError("Extent outside XYZ coverage")
-    z = max(0,min(18,int(math.log2(2*WORLD/max((right-left)/w,(top-bottom)/h)/256))))
+    z = max(0,min(PROVIDERS[provider][2],int(math.log2(2*WORLD/max((right-left)/w,(top-bottom)/h)/256))))
     while True:
         n=2**z
         step=2*WORLD/n
@@ -60,7 +68,7 @@ def render_osm(info, shape):
     mosaic=Image.new("RGB",((x1-x0+1)*256,(y1-y0+1)*256))
     for y in range(y0,y1+1):
         for x in range(x0,x1+1):
-            mosaic.paste(tile(z,x,y),((x-x0)*256,(y-y0)*256))
+            mosaic.paste(tile(z,x,y,provider,date),((x-x0)*256,(y-y0)*256))
     source=np.asarray(mosaic).transpose(2,0,1)
     dest=np.zeros((3,h,w),dtype=np.uint8)
     src_transform=from_bounds(-WORLD+x0*step,WORLD-(y1+1)*step,-WORLD+(x1+1)*step,WORLD-y0*step,mosaic.width,mosaic.height)
