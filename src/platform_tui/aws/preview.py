@@ -45,6 +45,7 @@ class RasterCache:
         self.blocks = OrderedDict()
         self.meta = None
         self.identity = None
+        self.scene = None
         self.levels = OrderedDict()
         self.level_bytes = 0
         self.level_budget = 256 * 1024**2
@@ -150,112 +151,90 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
         if cache.identity is not None and cache.identity != identity:
             raise ValueError("Raster cache belongs to another object")
         cache.identity = identity
-        # Power-of-two resolution levels; repeated viewports bypass Rasterio entirely.
-        zoom = min(64.0, max(1.0, 2.0 ** round(__import__("math").log2(max(1.0, zoom)))))
-        key_level = (int(band), zoom, tuple(center) if zoom > 1 else (0.5, 0.5),
-                     int(width), int(height), bool(native))
-        if key_level in cache.levels:
-            result, cost = cache.levels.pop(key_level)
-            cache.levels[key_level] = (result, cost)
-            result = dict(result, bytes_fetched=0, cache_hit=True)
-            rendered, legend, stats = render_raster(result["pixels"], colormap, stretch, native=native)
-            stats.update({k: result["raster_stats"][k] for k in ("mean", "median", "stddev")})
-            return dict(result, raster=rendered, legend=legend, raster_stats=stats,
-                        colormap=colormap, stretch=stretch)
-        result = _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache)
-        pixels = result["pixels"]
-        cost = pixels.nbytes + np.ma.getmaskarray(pixels).nbytes
-        if cost <= cache.level_budget:
-            while cache.levels and (cache.level_bytes + cost > cache.level_budget or len(cache.levels) >= 32):
-                _, (_, old_cost) = cache.levels.popitem(last=False)
-                cache.level_bytes -= old_cost
-            cache.levels[key_level] = (dict(result), cost)
-            cache.level_bytes += cost
-        return dict(result, cache_hit=False)
+        fetched = 0
+        if cache.scene is None:
+            cache.scene, fetched = _load_scene(cloud, bucket, key, cache)
+            cache.blocks.clear()
+        return _render_scene(cache.scene, width, height, band, zoom, center,
+                             colormap, stretch, native, fetched)
 
 
-def _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache):
-    import rasterio
+def _load_scene(cloud, bucket, key, cache):
+    """Load a bounded full-extent snapshot once, including all bands."""
+    import math
     import numpy as np
+    import rasterio
     from rasterio.enums import Resampling
-    if cache.meta is None:
-        cache.meta = cloud.request("head_object", Bucket=bucket, Key=key)
-    meta = cache.meta
+    meta = cloud.request("head_object", Bucket=bucket, Key=key)
     size, etag = meta["ContentLength"], meta.get("ETag")
     if not size or not etag:
-        raise ValueError("Raster size and ETag required for consistent range reads")
+        raise ValueError("Raster size and ETag required")
     readers = []
-
     def opener(path, mode="rb"):
         if path != "preview.tif":
             raise FileNotFoundError(path)
         reader = RangeReader(cloud, bucket, key, size, etag, cache)
         readers.append(reader)
         return reader
-
     try:
         with rasterio.Env(GDAL_CACHEMAX=128*1024*1024, GDAL_NUM_THREADS="1",
                           GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
             with rasterio.open("preview.tif", opener=opener, driver="GTiff", sharing=False) as src:
-                if not 1 <= int(band) <= src.count:
-                    raise ValueError("Raster band outside available range")
-                band = int(band)
-                bh, bw = src.block_shapes[band-1]
-                if bh*bw*np.dtype(src.dtypes[band-1]).itemsize > 128*1024*1024:
-                    raise ValueError("Raster block exceeds local decode budget")
-                overviews = src.overviews(band)
-                window = viewport_window(src.width, src.height, zoom, center, has_overviews=bool(overviews))
-                # Unicode half-blocks represent two raster rows per terminal row.
-                # Preserve aspect approximately in character space; the UI sets the
-                # maximum available columns and rows.
-                width = max(8, min(240, int(width)))
-                height = max(8, min(160, int(height)))
-                if native:
-                    width, height = min(1600, width * 10), min(1600, height * 10)
-                aspect = window.width / max(1, window.height)
-                width = min(width, max(8, round(height * aspect)))
-                height = min(height, max(8, round(width / aspect)))
-                height += height % 2
-                arr = src.read(band, window=window, out_shape=(height, width),
-                               masked=True, resampling=Resampling.nearest if native else Resampling.average)
-                arr = np.ma.masked_invalid(arr.astype("float64"))
-                rendered, legend, stats = render_raster(arr, colormap, stretch, native=native)
-                valid = np.asarray(arr.compressed(), dtype="float64")
-                valid = valid[np.isfinite(valid)]
-                histogram = sampled_histogram(valid)
-                if valid.size:
-                    stats.update({"mean": float(valid.mean()),
-                                  "median": float(np.median(valid)),
-                                  "stddev": float(valid.std())})
-                else:
-                    stats.update({"mean": None, "median": None, "stddev": None})
-                bounds = tuple(float(v) for v in src.window_bounds(window))
-                file_bounds = tuple(float(v) for v in src.bounds)
-                info = {
-                    "band": band, "bands": src.count, "dtype": src.dtypes[band-1],
-                    "width": src.width, "height": src.height,
-                    "crs": str(src.crs or "unknown"),
-                    "nodata": src.nodatavals[band-1],
-                    "compression": str(src.compression.value) if src.compression else "unknown",
-                    "block": [bh, bw], "overviews": overviews,
-                    "bounds": bounds, "file_bounds": file_bounds,
-                    "window": [int(window.col_off), int(window.row_off), int(window.width), int(window.height)],
-                    "transform": list(src.window_transform(window))[:6],
-                    "zoom": zoom,
-                    "center": center,
-                }
-                scope = ("full extent / overview" if overviews else "full extent / downsampled") if zoom == 1 else "remote window"
-                note = (f"Band {band}/{src.count} | {scope} | {src.width:,} × {src.height:,}"
-                        f" | {str(src.crs or 'unknown')}")
-        return {
-            "raster": rendered, "legend": legend, "note": note,
-            "pixels": arr, "raster_stats": stats, "raster_info": info,
-            "histogram": histogram, "colormap": colormap, "stretch": stretch,
-            "bytes_fetched": sum(r.received for r in readers),
-        }
+                # Reserve 256 MiB for persistent float32 samples and masks.
+                scale = min(1., math.sqrt(cache.level_budget / (5*src.count*src.width*src.height)))
+                w, h = max(1, int(src.width*scale)), max(1, int(src.height*scale))
+                if w*h*src.count*5 > cache.level_budget:
+                    raise ValueError("Raster scene exceeds memory budget")
+                arrays, infos = [], []
+                for i in range(1, src.count+1):
+                    bh,bw = src.block_shapes[i-1]
+                    if bh*bw*np.dtype(src.dtypes[i-1]).itemsize > 128*1024*1024:
+                        raise ValueError("Raster block exceeds local decode budget")
+                    arr = src.read(i, out_shape=(h,w), out_dtype="float32",
+                                   masked=True, resampling=Resampling.nearest)
+                    arrays.append(np.ma.masked_invalid(arr, copy=False))
+                    infos.append(dict(band=i, bands=src.count, dtype=src.dtypes[i-1],
+                        width=src.width, height=src.height, crs=str(src.crs or "unknown"),
+                        nodata=src.nodatavals[i-1], compression=str(src.compression.value) if src.compression else "unknown",
+                        block=[bh,bw], overviews=src.overviews(i), file_bounds=tuple(src.bounds)))
+                scene = (arrays, infos, src.transform)
+        return scene, sum(r.received for r in readers)
     finally:
         for reader in readers:
             reader.close()
+
+
+def _render_scene(scene, width, height, band, zoom, center, colormap, stretch, native, fetched):
+    import numpy as np
+    from rasterio.windows import transform, bounds
+    arrays, infos, affine = scene
+    if not 1 <= int(band) <= len(arrays):
+        raise ValueError("Raster band outside available range")
+    source = arrays[int(band)-1]
+    info = dict(infos[int(band)-1])
+    window = viewport_window(info["width"], info["height"], zoom, center)
+    width, height = max(8,min(240,int(width))), max(8,min(160,int(height)))
+    if native:
+        width,height = min(1600,width*10),min(1600,height*10)
+    aspect = window.width/window.height
+    width = min(width,max(8,round(height*aspect)))
+    height = min(height,max(8,round(width/aspect)))
+    height += height%2
+    sh,sw = source.shape
+    xs = np.clip(((window.col_off+(np.arange(width)+.5)*window.width/width)*sw/info["width"]).astype(int),0,sw-1)
+    ys = np.clip(((window.row_off+(np.arange(height)+.5)*window.height/height)*sh/info["height"]).astype(int),0,sh-1)
+    arr = source[np.ix_(ys,xs)].astype("float64")
+    rendered,legend,stats = render_raster(arr,colormap,stretch,native=native)
+    valid = arr.compressed()
+    stats.update(mean=float(valid.mean()) if valid.size else None,
+                 median=float(np.median(valid)) if valid.size else None,
+                 stddev=float(valid.std()) if valid.size else None)
+    info.update(bounds=tuple(bounds(window,affine)), window=[int(window.col_off),int(window.row_off),int(window.width),int(window.height)],
+                transform=list(transform(window,affine))[:6], zoom=zoom, center=center,
+                scene_shape=[sh,sw])
+    return dict(raster=rendered,legend=legend,note=f"RAM snapshot | {sw:,} × {sh:,} samples",
+                pixels=arr,raster_stats=stats,raster_info=info,histogram=sampled_histogram(valid),
+                colormap=colormap,stretch=stretch,bytes_fetched=fetched,cache_hit=not fetched)
 
 
 def sampled_histogram(values, bins=32):
