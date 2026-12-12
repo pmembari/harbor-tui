@@ -34,7 +34,7 @@ def ensure_runtime():
         if not present:
             install("playwright", "install", "chromium")
 
-def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65):
+def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None):
     ensure_runtime()
     from playwright.sync_api import sync_playwright
     from rasterio.warp import transform_bounds
@@ -73,7 +73,7 @@ def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65)
                 dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},
                 science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}}]}});
               map.on('style.load',()=>{map.setProjection({type:'globe'});map.setTerrain({source:'dem',exaggeration:1});});
-            }""",{"center":[lon,lat],"zoom":max(0,min(22,zoom)),"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
+            }""",{"center":list(center) if center is not None else [lon,lat],"zoom":max(0,min(22,zoom+zoom_offset)),"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity})
             page.wait_for_function("window.map && map.loaded() && map.areTilesLoaded()",timeout=45000)
             return Image.open(io.BytesIO(page.screenshot())).convert("RGB")
         finally:
