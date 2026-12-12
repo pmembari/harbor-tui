@@ -533,6 +533,8 @@ class AwsBrowser(App):
     #raster-inspector .raster-row { height: 3; margin: 0; }
     #raster-inspector .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
+    #raster-map-pane { layers: base inspector; }
+    #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
     #raster-status { color: #94a3b8; height: auto; }
     #native-kitty, #native-sixel { display: none; width: 100%; height: auto; }
     #raster-image { height: auto; width: auto; background: #10151c; padding: 1 0; }
@@ -638,6 +640,7 @@ class AwsBrowser(App):
                         if TGPImage is not None:
                             yield ClickableKitty(id="native-kitty")
                             yield ClickableSixel(id="native-sixel")
+                        yield Static("", id="pixel-inspector", markup=False)
                     with Vertical(id="raster-aoi-pane"):
                         with Collapsible(title="AOI workspace", collapsed=False):
                             with Horizontal(classes="raster-row"):
@@ -1167,6 +1170,7 @@ class AwsBrowser(App):
         self.raster_generation += 1
         self.preview_target = None
         self.query_one("#file-inspector", Vertical).display = False
+        self.query_one("#pixel-inspector", Static).display = False
         self.raster_context = None
         self.raster_result = None
         for widget in self.query("#native-kitty, #native-sixel"):
@@ -1335,16 +1339,78 @@ class AwsBrowser(App):
         label = "Sampled"
         shown = "NoData" if np.ma.is_masked(value) else str(value)
         self.query_one("#map-pointer", Static).update(f"Pixel col {col}, row {row} | {label}: {shown} | {point[0]:.7g}, {point[1]:.7g} ({info['crs']})")
+        self.update_pixel_inspector(ctx, info, col, row, point, value, "Sampled")
+        scene = ctx["cache"].scene
+        if ctx.get("full") and isinstance(scene, tuple) and isinstance(scene[0], str):
+            ctx["_pixel_pending"] = (info, col, row, point)
+            if not ctx.get("_pixel_running"):
+                ctx["_pixel_running"] = True
+                self.run_worker(self.read_inspector_pixels(ctx, scene[1]), group="pixel-inspection")
         if vertex is not None:
             ctx["aoi"][vertex] = point
             self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], info["crs"])
             self._render_inline_raster(self.raster_result, pointer_only=True)
+
+    def update_pixel_inspector(self, ctx, info, col, row, point, value, label):
+        import numpy as np
+        result = self.raster_result
+        if self.raster_context is not ctx or not result:
+            return
+        stats, hist = result["raster_stats"], result["histogram"]
+        counts, edges = hist["counts"], hist["edges"]
+        shown = "NoData" if np.ma.is_masked(value) else str(value)
+        detail, graph = "Percentile / Z: n/a", ""
+        if not np.ma.is_masked(value) and np.isfinite(value):
+            v = float(value)
+            mean, std = stats.get("mean"), stats.get("stddev")
+            z = (v-mean)/std if mean is not None and std else None
+            if len(counts) and sum(counts):
+                i = int(np.searchsorted(edges, v, side="right")-1)
+                i = max(0, min(len(counts)-1, i))
+                pct = 100*sum(counts[:i])/sum(counts)
+                detail = f"Percentile bin lower bound: {pct:.1f}%"
+                peak = max(counts)
+                graph = "".join("▲" if j == i else "▁▂▃▄▅▆▇█"[min(7,int(7*n/peak))] for j,n in enumerate(counts))
+            if z is not None:
+                detail += f" | Z {z:+.2f}"
+        panel = self.query_one("#pixel-inspector", Static)
+        panel.update(f"PIXEL INSPECTOR | {label}\nValue: {shown}\nCol {col} | Row {row} | Band {info['band']}\nX {point[0]:.7g} Y {point[1]:.7g}\n{info['crs']} | {info['dtype']}\n{detail}\n{graph}\nMean {stats.get('mean')}\nStd {stats.get('stddev')}\nSampled viewport statistics")
+        panel.display = True
+
+    async def read_inspector_pixels(self, ctx, path):
+        # One outstanding read per raster; latest mouse position wins.
+        import numpy as np
+        def read_block(band, col, row):
+            import rasterio
+            from rasterio.windows import Window
+            with rasterio.open(path) as src:
+                bh, bw = src.block_shapes[band-1]
+                x, y = col//bw*bw, row//bh*bh
+                if bh*bw*np.dtype(src.dtypes[band-1]).itemsize > 32*1024**2:
+                    return col, row, src.read(band, window=Window(col,row,1,1), masked=True)
+                return x, y, src.read(band, window=Window(x,y,min(bw,src.width-x),min(bh,src.height-y)), masked=True)
+        try:
+            while self.raster_context is ctx and ctx.get("_pixel_pending"):
+                info, col, row, point = ctx.pop("_pixel_pending")
+                cached = ctx.get("_pixel_block")
+                if cached is None or cached[0] != info["band"] or not (cached[1]<=col<cached[1]+cached[3].shape[1] and cached[2]<=row<cached[2]+cached[3].shape[0]):
+                    x,y,arr = await asyncio.to_thread(read_block, info["band"], col, row)
+                    cached = ctx["_pixel_block"] = (info["band"],x,y,arr)
+                if self.raster_context is ctx and ctx.get("pointer") == point and self.raster_result["raster_info"] is info:
+                    self.update_pixel_inspector(ctx, info, col, row, point, cached[3][row-cached[2],col-cached[1]], "Original")
+        except Exception:
+            # Keep the explicitly labelled sampled value on read failure.
+            pass
+        finally:
+            ctx["_pixel_running"] = False
 
     def clear_aoi_pointer(self):
         if self.raster_context and self.raster_result:
             self.raster_context.pop("hover", None)
             self.raster_context.pop("pointer", None)
             self.query_one("#map-pointer", Static).update("")
+            self.query_one("#pixel-inspector", Static).display = False
+            self.raster_context.pop("_pixel_pending", None)
 
     def inspect_native_pixel(self, widget, x, y):
         if not self.raster_result or not widget.content_size.width or not widget.content_size.height:
