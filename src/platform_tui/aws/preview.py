@@ -44,8 +44,12 @@ class RasterCache:
         self.lock = RLock()
         self.blocks = OrderedDict()
         self.meta = None
+        self.identity = None
+        self.levels = OrderedDict()
+        self.level_bytes = 0
+        self.level_budget = 256 * 1024**2
         # Reserve 512 MiB of the 2 GiB target for decoding and rendering.
-        self.max_blocks = (MEMORY_BUDGET - 512 * 1024**2) // (256 * 1024)
+        self.max_blocks = (MEMORY_BUDGET - 768 * 1024**2) // (256 * 1024)
 
 
 class RangeReader(io.RawIOBase):
@@ -142,7 +146,32 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
         raise ValueError("Install optional raster support: pip install 'harbor-tui[raster]'") from None
     cache = cache or RasterCache()
     with cache.lock:
-        return _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache)
+        identity = (id(cloud), bucket, key)
+        if cache.identity is not None and cache.identity != identity:
+            raise ValueError("Raster cache belongs to another object")
+        cache.identity = identity
+        # Power-of-two resolution levels; repeated viewports bypass Rasterio entirely.
+        zoom = min(64.0, max(1.0, 2.0 ** round(__import__("math").log2(max(1.0, zoom)))))
+        key_level = (int(band), zoom, tuple(center) if zoom > 1 else (0.5, 0.5),
+                     int(width), int(height), bool(native))
+        if key_level in cache.levels:
+            result, cost = cache.levels.pop(key_level)
+            cache.levels[key_level] = (result, cost)
+            result = dict(result, bytes_fetched=0, cache_hit=True)
+            rendered, legend, stats = render_raster(result["pixels"], colormap, stretch, native=native)
+            stats.update({k: result["raster_stats"][k] for k in ("mean", "median", "stddev")})
+            return dict(result, raster=rendered, legend=legend, raster_stats=stats,
+                        colormap=colormap, stretch=stretch)
+        result = _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache)
+        pixels = result["pixels"]
+        cost = pixels.nbytes + np.ma.getmaskarray(pixels).nbytes
+        if cost <= cache.level_budget:
+            while cache.levels and (cache.level_bytes + cost > cache.level_budget or len(cache.levels) >= 32):
+                _, (_, old_cost) = cache.levels.popitem(last=False)
+                cache.level_bytes -= old_cost
+            cache.levels[key_level] = (dict(result), cost)
+            cache.level_bytes += cost
+        return dict(result, cache_hit=False)
 
 
 def _cached_preview(cloud, bucket, key, width, height, band, zoom, center, colormap, stretch, native, cache):
