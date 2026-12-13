@@ -346,17 +346,84 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#metadata", Static).update("Connect through Authentication above. Or switch to Harbor.")
         self.query_one("#table", DataTable).add_columns("Name", "Kind", "Size", "Modified")
 
+    async def open_stac_raster(self, href, auth=None):
+        """Open an explicitly selected STAC raster in the existing GeoKit editor."""
+        from urllib.parse import urlsplit, unquote
+        from pathlib import Path
+        import tempfile
+        import httpx
+        from .stac_browser import resolve_href
+        uri = urlsplit(href)
+        key = unquote(uri.path.lstrip("/"))
+        if not key:
+            raise ValueError("Missing raster asset path")
+        directory = None
+        cloud = None
+        source = None
+        if uri.scheme == "s3":
+            # Use the configured AWS identity, never the STAC bearer token.
+            if not self.aws_connected:
+                raise ValueError("Connect an AWS profile before opening S3 assets")
+            cloud = self.cloud
+        elif uri.scheme == "https":
+            directory = tempfile.TemporaryDirectory(prefix="stac-geokit-")
+            source = str(Path(directory.name) / "asset.tif")
+            try:
+                current = href
+                async with httpx.AsyncClient(timeout=60, follow_redirects=False) as client:
+                    for _ in range(4):
+                        headers = await auth.headers(current) if auth else {}
+                        async with client.stream("GET", current, headers=headers) as response:
+                            if response.is_redirect:
+                                current = resolve_href(current, response.headers["location"])
+                                if urlsplit(current).scheme != "https":
+                                    raise ValueError("Asset redirects must use HTTPS")
+                                continue
+                            response.raise_for_status()
+                            total = 0
+                            with open(source, "wb") as stream:
+                                async for chunk in response.aiter_bytes():
+                                    total += len(chunk)
+                                    if total > 1024**3:
+                                        raise ValueError("Asset exceeds 1 GiB preview limit")
+                                    stream.write(chunk)
+                            break
+                    else:
+                        raise ValueError("Too many asset redirects")
+            except BaseException:
+                directory.cleanup()
+                raise
+        else:
+            raise ValueError("GeoKit supports HTTPS and configured S3 raster assets")
+        self.close_raster()
+        self.stac_raster_open = True
+        self._render_platform()
+        await self.open_geokit_raster(uri.hostname or "STAC", key, source=source,
+                                      directory=directory, cloud=cloud)
+
+    def close_raster(self):
+        super().close_raster()
+        if getattr(self, "stac_raster_open", False):
+            self.stac_raster_open = False
+            self._render_platform()
+
     def _render_platform(self):
         harbor = self.active_platform == "harbor"
         stac = self.active_platform == "stac"
-        self.query_one(StacBrowser).display = stac
+        editing = stac and getattr(self, "stac_raster_open", False)
+        browser = self.query_one(StacBrowser)
+        browser.display = stac
+        browser.styles.height = 9 if editing else "1fr"
+        browser.query_one("#stac-body").display = not editing
+        browser.query_one("#stac-search").display = False if editing else browser.query_one("#stac-search").display
+        self.query_one("#s3-explorer-section").display = not stac
         if stac:
             self.query_one("#bottom-panel").styles.height = 8
             self.query_one("#activity-log").display = False
             self.query_one("#s3-terminal").display = True
             self.query_one("#terminal-prompt", Static).update("❯ TUI Platform command")
         self.query_one("#toolbar").display = not harbor and not stac
-        self.query_one("#explorer-body").display = not harbor and not stac
+        self.query_one("#explorer-body").display = (not harbor and not stac) or editing
         self.query_one("#harbor-holder").display = harbor
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac, "active")
@@ -411,6 +478,8 @@ class PlatformWorkspace(AwsBrowser):
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac"):
             return
+        if target != self.active_platform and getattr(self, "stac_raster_open", False):
+            self.close_raster()
         self.active_platform = target
         self.query_one("#auth-panel").display = False
         self._render_platform()
