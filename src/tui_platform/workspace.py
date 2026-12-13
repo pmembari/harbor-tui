@@ -36,6 +36,7 @@ from .harbor.auth import docker_credentials
 from .harbor.client import Harbor
 from .harbor.support import CopyableInput, SupportBar, redact
 from .stac_browser import StacBrowser
+from .find_palette import FindPalette
 
 
 def icon_platform(name):
@@ -230,6 +231,9 @@ class PlatformWorkspace(AwsBrowser):
     """
     BINDINGS = [
         *AwsBrowser.BINDINGS,
+        Binding("ctrl+f", "find_text", "Find", priority=True),
+        Binding("ctrl+shift+f", "find_global", "Find all", priority=True),
+        Binding("ctrl+shift+p", "find_actions", "Actions", priority=True),
         Binding("ctrl+1", "harbor_platform", "Harbor"),
         Binding("ctrl+2", "aws_platform", "S3"),
         Binding("ctrl+3", "stac_platform", "STAC"),
@@ -373,6 +377,7 @@ class PlatformWorkspace(AwsBrowser):
             yield stac_button
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
+            yield Button("Find", id="global-find")
             yield Button("History", id="diagnostic-history")
             yield Button("Copy diagnostics", id="copy-diagnostics")
             yield Button("Authentication ▾", id="auth-toggle")
@@ -607,8 +612,23 @@ class PlatformWorkspace(AwsBrowser):
     def _auth_status(self, message):
         self.query_one("#auth-feedback", Static).update(message)
 
+    def action_find_text(self):
+        if not isinstance(self.screen, FindPalette):
+            self.push_screen(FindPalette(self, "text"))
+
+    def action_find_global(self):
+        if not isinstance(self.screen, FindPalette):
+            self.push_screen(FindPalette(self, "global"))
+
+    def action_find_actions(self):
+        if not isinstance(self.screen, FindPalette):
+            self.push_screen(FindPalette(self, "actions"))
+
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "global-find":
+            self.action_find_text()
+            return
         if name == "diagnostic-history":
             self._open_diagnostic_history()
             return
