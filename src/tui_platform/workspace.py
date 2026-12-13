@@ -270,7 +270,7 @@ class PlatformWorkspace(AwsBrowser):
                  "raster_open": bool(getattr(self, "stac_raster_open", False))}
         if platform == "stac" and stac is not None:
             state.update(page=stac.page_index + 1, rows=len(stac.rows),
-                         selected=len(stac.selected_items), preloading=bool(stac.loading),
+                         selected=len(stac.selected_items), preloading=bool(stac.preload_running),
                          map_mode="3D" if stac.map_mode == "3D" else "2D")
         elif platform == "harbor":
             pane = self.harbor_pane
