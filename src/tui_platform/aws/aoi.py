@@ -39,7 +39,7 @@ def polygon_overlay(result, points):
     return text
 
 
-def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, resampling="nearest"):
+def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, resampling="nearest", local_source=None):
     import numpy as np
     import rasterio
     from rasterio.features import geometry_window, geometry_mask
@@ -57,8 +57,8 @@ def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, r
     target = Path(destination).expanduser()
     if target.suffix.lower() not in (".tif", ".tiff") or target.exists():
         raise ValueError("Choose a new .tif destination")
-    meta = cloud.request("head_object", Bucket=bucket, Key=key)
-    if not meta.get("ETag"):
+    meta = {} if local_source else cloud.request("head_object", Bucket=bucket, Key=key)
+    if not local_source and not meta.get("ETag"):
         raise ValueError("Source ETag required")
     readers = []
     def opener(path, mode="rb"):
@@ -71,7 +71,7 @@ def export_aoi(cloud, bucket, key, band, points, destination, output_crs=None, r
     os.close(fd)
     try:
         with rasterio.Env(GDAL_CACHEMAX=128*1024*1024, GDAL_NUM_THREADS="1", GDAL_TIFF_INTERNAL_MASK=True):
-            with rasterio.open("aoi.tif", opener=opener, driver="GTiff", sharing=False) as src:
+            with (rasterio.open(local_source) if local_source else rasterio.open("aoi.tif", opener=opener, driver="GTiff", sharing=False)) as src:
                 if not src.crs:
                     raise ValueError("Source CRS required")
                 bands = list(range(1, src.count+1)) if band is None else [band]
