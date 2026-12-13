@@ -22,7 +22,7 @@ def mercator(lon, lat):
 def inverse(x, y):
     if not 0 <= y <= 1:
         return None
-    return [(x*360+180)%360-180, math.degrees(math.atan(math.sinh(math.pi*(1-2*y))))]
+    return [(x % 1)*360-180, math.degrees(math.atan(math.sinh(math.pi*(1-2*y))))]
 
 
 def tile(z, x, y):
