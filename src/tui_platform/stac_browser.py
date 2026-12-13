@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import sys
 from urllib.parse import urlencode, urlunsplit, parse_qsl
 from rich.text import Text
 import os
@@ -249,11 +250,14 @@ class StacBrowser(Vertical):
     #stac-search Horizontal, #stac-map-controls { height: 3; }
     #stac-search Input { width: 1fr; }
     #stac-map { width: 2fr; height: 1fr; display: none; }
-    #stac-map-image { width: 100%; height: 1fr; }
+    
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-left { width: 3fr; height: 1fr; }
+    #stac-left { width: 1fr; height: 1fr; }
     #stac-table { width: 100%; height: 1fr; }
-    #stac-map { width: 100%; height: 2fr; }
+    #stac-map { width: 100%; height: 3fr; border: round #526777; overflow: hidden hidden; }
+    #stac-map-frame { height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
+    #stac-list-title { height: 1; color: #5eead4; }
+    #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
     #stac-inspector { width: 2fr; }
     #stac-actions { height: 3; }
     #stac-actions Button { width: 1fr; min-width: 8; }
@@ -282,6 +286,7 @@ class StacBrowser(Vertical):
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
+        self.map_fit = True
         self.map_bearing = 0
         self.map_center = [0, 0]
         self.inspected = {}
@@ -310,17 +315,19 @@ class StacBrowser(Vertical):
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
-                    yield DataTable(id="stac-table", cursor_type="row")
                     with Vertical(id="stac-map"):
                         with Horizontal(id="stac-map-controls"):
                             for label, key in [("2D","2d"),("3D","3d"),("+","plus"),("-","minus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate")]:
                                 yield Button(label, id="stac-map-"+key)
-                        from .aws.app import TGPImage, SixelImage, native_backend
-                        image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
-                        if image_type is not None:
-                            yield image_type(id="stac-map-image")
-                        else:
-                            yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
+                        with Vertical(id="stac-map-frame"):
+                            from .aws.app import TGPImage, SixelImage, native_backend
+                            image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
+                            if image_type is not None:
+                                yield image_type(id="stac-map-image")
+                            else:
+                                yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
+                    yield Static("Datasets / Assets", id="stac-list-title")
+                    yield DataTable(id="stac-table", cursor_type="row")
                 with VerticalScroll(id="stac-inspector"):
                     with Horizontal(id="stac-actions"):
                         yield Button("Copy URL", id="stac-copy")
@@ -387,7 +394,10 @@ class StacBrowser(Vertical):
         self.inspected = document
         view = Text()
         view.append(str(document.get("title") or document.get("id") or "Metadata")+"\n", style="bold cyan")
-        for key, value in document.items():
+        order = ("description", "collection", "providers", "license", "extent", "properties", "summaries", "assets", "links")
+        keys = list(dict.fromkeys([k for k in order if k in document] + list(document)))
+        for key in keys:
+            value = document[key]
             if key == "properties" and isinstance(value, dict):
                 groups = {}
                 for prop, val in value.items():
@@ -431,17 +441,20 @@ class StacBrowser(Vertical):
             panel.display = not panel.display
             if not panel.display:
                 return
+            self.call_after_refresh(self._map_action, "fit")
+            return
         elif action in ("2d","3d"):
             self.map_mode = action.upper()
         elif action == "plus":
-            self.map_zoom = min(20,self.map_zoom+1)
+            self.map_zoom = min(20,self.map_zoom+0.5)
         elif action == "minus":
-            self.map_zoom = max(0,self.map_zoom-1)
+            self.map_zoom = max(0,self.map_zoom-0.5)
         elif action == "rotate":
             self.map_bearing = (self.map_bearing+30)%360
         elif action == "fit":
             self.map_center = [0,0]
             self.map_zoom = 1
+            self.map_fit = True
             box = self.map_doc.get("bbox")
             if not box:
                 boxes = self.map_doc.get("extent",{}).get("spatial",{}).get("bbox",[])
@@ -455,6 +468,8 @@ class StacBrowser(Vertical):
             step = 60/(2**self.map_zoom)
             self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
             self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
+        if action != "fit":
+            self.map_fit = False
         if panel.display:
             self.run_worker(self._render_map(), group="stac-map", exclusive=True)
 
@@ -466,7 +481,26 @@ class StacBrowser(Vertical):
         status.update("Rendering optional GeoKit map…")
         try:
             from .stac_map import footprints, render
-            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), (max(160,min(1200,widget.size.width*8)),max(120,min(900,widget.size.height*16))))
+            frame = self.query_one("#stac-map-frame")
+            w, h = frame.content_size.width, frame.content_size.height
+            if w < 4 or h < 3:
+                return
+            ratio = 0.5
+            try:
+                import fcntl, termios, struct
+                rows, cols, pxw, pxh = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\x00"*8))
+                if rows and cols and pxw and pxh:
+                    ratio = (pxw/cols)/(pxh/rows)
+            except (OSError, ValueError, ImportError):
+                pass
+            scale = min(16, 1200/max(1,w*ratio), 900/h)
+            size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
+            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit)
+            aspect = image.width / max(1,image.height)
+            fit_w = min(w,max(1,int(h*aspect/ratio)))
+            fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
+            widget.styles.width = fit_w
+            widget.styles.height = fit_h
             widget.image = image
             status.update("STAC footprints · EOX satellite basemap")
         except Exception:
@@ -545,8 +579,8 @@ class StacBrowser(Vertical):
         for index, row in enumerate(self.rows):
             table.add_row(row["kind"], row["title"][:90], key=str(index))
         self._inspect(document)
-        if self.query_one("#stac-map").display:
-            self._map_action("fit")
+        self.query_one("#stac-map").display = True
+        self.call_after_refresh(self._map_action, "fit")
         self.query_one("#stac-status", Static).update(
             str(len(self.rows)) + " entries. Select a row to inspect; Enter to open."
             if self.rows else "No browsable links or assets in this document."
@@ -565,7 +599,7 @@ class StacBrowser(Vertical):
         row = self._selected(event)
         if row is not None:
             self.selected_href = row["href"]
-            self._inspect(row["details"])
+            # Keep document metadata visible while moving the table cursor.
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
@@ -575,4 +609,5 @@ class StacBrowser(Vertical):
         elif row is not None and row["navigate"]:
             self.run_worker(self._navigate(row["href"]), group="stac-navigation", exclusive=True)
         elif row is not None:
+            self._inspect(row["details"])
             self.query_one("#stac-status", Static).update("Asset URL selected. Use Copy URL to reuse it.")
