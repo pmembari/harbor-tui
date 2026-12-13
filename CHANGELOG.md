@@ -10,6 +10,9 @@
 - Unified Harbor and AWS/S3 workspace, authentication, object browsing, terminal and logs, cancellation and resizable panels.
 - Image double-click preview, metadata tooltips and collapsible Explorer/GeoKit sidebar.
 
+### STAC
+- Added a lightweight, read-only native Textual STAC browser for static catalogs, STAC API collections, items and asset links. No Node/Vue or extra GIS dependencies.
+
 ### GeoKit
 - Raster preview, band inspection, colormaps, stretch, thresholds, AOI polygon tools and sampled pixel statistics.
 - Isolated raster loading and persistent local COG caching: first load downloads and converts the source to `<source-stem>_rendered.tif`; unchanged objects reuse the cached file after HEAD validation.
