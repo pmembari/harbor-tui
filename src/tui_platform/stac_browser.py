@@ -608,10 +608,11 @@ class StacDateCalendar(ModalScreen):
 
 
 class StacHoverMenu(Vertical):
-    """Hover or keyboard-activate a compact action category."""
+    """Click-open category; close after two seconds outside the entire menu."""
     def __init__(self, label, **kwargs):
         super().__init__(**kwargs)
         self.menu_label = label
+        self._close_timer = None
 
     def compose(self):
         yield Button(self.menu_label + " ▾", classes="stac-menu-trigger")
@@ -621,17 +622,42 @@ class StacHoverMenu(Vertical):
         self.move_child(trigger, before=0)
         self._set_open(False)
 
+    def _cancel_close(self):
+        if self._close_timer is not None:
+            self._close_timer.stop()
+            self._close_timer = None
+
     def _set_open(self, opened):
+        self._cancel_close()
+        if opened and self.parent is not None:
+            for sibling in self.parent.children:
+                if isinstance(sibling, StacHoverMenu) and sibling is not self:
+                    sibling._set_open(False)
         self.set_class(opened, "menu-open")
         for child in self.children:
             if not child.has_class("stac-menu-trigger"):
                 child.display = opened
+        self.query_one(".stac-menu-trigger", Button).label = self.menu_label + (" ▴" if opened else " ▾")
 
     def on_enter(self, event):
-        self._set_open(True)
+        self._cancel_close()
 
     def on_leave(self, event):
-        self._set_open(False)
+        if self.has_class("menu-open"):
+            self._cancel_close()
+            self._close_timer = self.set_timer(2.0, self._close_if_outside)
+
+    def _close_if_outside(self):
+        self._close_timer = None
+        mouse = self.app.mouse_position
+        if not self.region.contains(mouse.x, mouse.y):
+            self._set_open(False)
+
+    def on_key(self, event):
+        if event.key == "escape" and self.has_class("menu-open"):
+            event.stop()
+            self._set_open(False)
+            self.query_one(".stac-menu-trigger").focus()
 
     def on_button_pressed(self, event):
         if event.button.has_class("stac-menu-trigger"):
