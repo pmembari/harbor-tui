@@ -45,19 +45,19 @@ def footprints(doc):
     return {"type":"FeatureCollection","features":result}
 
 
-def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2):
+def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
     # Mercator cannot represent the poles. Use a local geographic footprint
     # diagram there, and whenever the remote basemap fails.
     points = coordinates(data)
     if any(abs(y) > 85 for x, y in points):
         mode = "3D"
     try:
-        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration).result()
+        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi).result()
     except Exception:
         return local_footprint(data, size, zoom, fit, center, fraction)
 
 
-def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2):
+def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
     # A separate page avoids modifying the S3 raster camera or layers.
     maplibre_view.ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -80,13 +80,26 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 }
                 map.jumpTo({zoom:Math.max(-2,map.getZoom()+Math.log2(a.fraction))});
                 if(a.mode==='3D' && map.getZoom()>=5)map.setTerrain({source:'dem',exaggeration:a.exaggeration});
+                const pts=a.aoi||[];
+                const features=pts.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}}));
+                if(pts.length>=2)features.push({type:'Feature',properties:{},geometry:pts.length>=3?{type:'Polygon',coordinates:[[...pts,pts[0]]]}:{type:'LineString',coordinates:pts}});
+                map.addSource('aoi',{type:'geojson',data:{type:'FeatureCollection',features}});
+                map.addLayer({id:'aoi-fill',type:'fill',source:'aoi',filter:['==','$type','Polygon'],paint:{'fill-color':'#ffb347','fill-opacity':0.2}});
+                map.addLayer({id:'aoi-line',type:'line',source:'aoi',paint:{'line-color':'#ffb347','line-width':3}});
+                map.addLayer({id:'aoi-point',type:'circle',source:'aoi',filter:['==','$type','Point'],paint:{'circle-color':'#ffb347','circle-radius':4}});
                 window.stacReady=true;
               });
-            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction,"pitch":pitch,"exaggeration":exaggeration})
+            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction,"pitch":pitch,"exaggeration":exaggeration,"aoi":aoi or []})
             page.wait_for_function("window.stacReady && map.loaded()",timeout=45000)
             from PIL import Image
             from io import BytesIO
-            return Image.open(BytesIO(page.screenshot())).convert("RGB")
+            image = Image.open(BytesIO(page.screenshot())).convert("RGB")
+            if mode == "2D":
+                image.info["aoi_grid"] = page.evaluate("""() => Array.from({length:101},(_,y)=>Array.from({length:101},(_,x)=>{
+                    const c=map.getCanvas(), p=map.unproject([x*c.clientWidth/100,y*c.clientHeight/100]);
+                    return Number.isFinite(p.lng)&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90?[p.lng,p.lat]:null;
+                }))""")
+            return image
         finally:
             browser.close()
 
