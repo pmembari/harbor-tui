@@ -220,7 +220,7 @@ STAC_TOOLTIPS = {
     "stac-map-draw": "Start drawing an area of interest (AOI). Click at least three map vertices, then Finish. Repeat Draw AOI to add another polygon. Use From drawing to export all polygons.",
     "stac-map-undo": "Remove the last draft vertex, or the last completed polygon when not drawing.",
     "stac-map-clear": "Remove all completed polygons and draft vertices. Ctrl+Z restores them.",
-    "stac-zoom-label": "Current map zoom percentage. Use + / - or Ctrl + mouse wheel to change it.",
+    "stac-zoom-label": "Click or drag the zoom slider from 1 to 100%. Release to apply. Arrow keys adjust by 1%; Ctrl+Z undoes the change.",
     "stac-map-image": "View STAC footprints. Drag to pan, Ctrl + wheel to zoom, or click vertices while drawing an AOI.",
     "stac-map-up": "Pan the map north.",
     "stac-map-down": "Pan the map south.",
@@ -434,6 +434,73 @@ class StacProfiles(Vertical):
             self.query_one("#stac-profile-status", Static).update("Cannot load/save profile. Check fields, HTTPS endpoints and file permissions.")
 
 
+class StacZoomSlider(Static):
+    """Volume-style zoom control; render the map only on release."""
+    can_focus = True
+
+    def sync(self, value):
+        self.value = value
+        self.refresh()
+
+    def render(self):
+        value = getattr(self, "value", 50)
+        width = max(1, self.content_size.width - 6)
+        filled = round(width * (value - 1) / 99)
+        return Text("━" * filled, style="bold cyan") + Text("─" * (width-filled), style="dim") + Text(f" {value:3d}%")
+
+    def _select(self, event):
+        width = max(1, self.content_size.width - 6)
+        self.sync(max(1, min(100, 1 + round(99 * (event.screen_x-self.content_region.x) / max(1,width-1)))))
+
+    def on_mouse_down(self, event):
+        if event.button != 1:
+            return
+        event.stop()
+        self.focus()
+        self._dragging = True
+        self.capture_mouse()
+        self._select(event)
+
+    def on_mouse_move(self, event):
+        if getattr(self, "_dragging", False):
+            event.stop()
+            self._select(event)
+
+    def on_mouse_up(self, event):
+        if getattr(self, "_dragging", False):
+            event.stop()
+            self._dragging = False
+            self.release_mouse()
+            self._select(event)
+            self._commit()
+
+    def _commit(self):
+        browser = self.parent
+        while browser is not None and not isinstance(browser, StacBrowser):
+            browser = browser.parent
+        if browser is not None and browser.map_percent != self.value:
+            browser._remember()
+            browser.map_percent = self.value
+            browser._refresh_map_view()
+
+    def on_key(self, event):
+        if event.key in ("left", "right", "home", "end"):
+            event.stop()
+            event.prevent_default()
+            value = getattr(self, "value", 50)
+            self.sync({"left":max(1,value-1),"right":min(100,value+1),"home":1,"end":100}[event.key])
+            self._commit()
+        elif event.key == "escape" and getattr(self, "_dragging", False):
+            event.stop()
+            self._dragging = False
+            self.release_mouse()
+            browser = self.parent
+            while browser is not None and not isinstance(browser, StacBrowser):
+                browser = browser.parent
+            if browser is not None:
+                self.sync(browser.map_percent)
+
+
 class StacBrowser(Vertical):
     """Minimal STAC explorer with explicit HTTP loading and no extra dependencies."""
 
@@ -483,7 +550,7 @@ class StacBrowser(Vertical):
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
     #stac-map-controls { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
-    #stac-zoom-label { width: 6; height: 3; content-align: center middle; }
+    #stac-zoom-label { width: 22; min-width: 14; height: 3; content-align: left middle; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { width: 3fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
@@ -575,7 +642,7 @@ class StacBrowser(Vertical):
                         with Horizontal(id="stac-map-controls"):
                             for label, key in [("2D","2d"),("3D","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height"),("Draw AOI","draw"),("Undo","undo"),("Clear","clear")]:
                                 yield Button(label, id="stac-map-"+key)
-                            yield Static("50%", id="stac-zoom-label")
+                            yield StacZoomSlider(id="stac-zoom-label")
                         with Vertical(id="stac-map-frame"):
                             from .aws.app import TGPImage, SixelImage, native_backend
                             image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
@@ -722,7 +789,7 @@ class StacBrowser(Vertical):
         self._inspector_tab(panels["stac-info-panel"], panels["stac-aoi-panel"])
         self.query_one("#stac-focus-map", Button).label = "Focus" if panels["stac-inspector"] else "Restore"
         self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
-        self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
+        self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
         if page != self.page_index:
             self.page_index = page
             self._show_page()
@@ -1029,7 +1096,7 @@ class StacBrowser(Vertical):
             return
         if action not in ("fit", "plus", "minus", "2d", "3d", "rotate", "pitch", "height", "draw", "undo", "clear"):
             self.map_fit = False
-        self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
+        self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
         if panel.display:
             self.run_worker(self._render_map(), group="stac-map", exclusive=True)
 
@@ -1048,7 +1115,7 @@ class StacBrowser(Vertical):
         event.stop()
         self._remember()
         self.map_percent = max(1, min(100, self.map_percent + 10 * steps))
-        self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
+        self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
         timer = getattr(self, "_wheel_timer", None)
         if timer is not None:
             timer.stop()
