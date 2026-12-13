@@ -302,6 +302,55 @@ class PlatformWorkspace(AwsBrowser):
         events = getattr(self, "_diagnostic_events", [])
         self._diagnostic_events = (events + [entry])[-1000:]
 
+    def _open_diagnostic_history(self):
+        from datetime import datetime
+        from textual.screen import ModalScreen
+        from textual.widgets import TextArea
+        root = Path(os.environ.get("XDG_STATE_HOME") or Path.home()/".local/state") / "tui-platform" / "diagnostics"
+        class HistoryScreen(ModalScreen):
+            CSS = "HistoryScreen { align: center middle; } HistoryScreen > Vertical { width: 90%; height: 85%; background: $surface; padding: 1; }"
+            def compose(self):
+                days = sorted((p.stem for p in root.glob("*.jsonl") if len(p.stem)==10 and p.stem.replace("-", "").isdigit()), reverse=True)
+                today = datetime.now().date().isoformat()
+                days = sorted(set(days + [today]), reverse=True)
+                with Vertical():
+                    yield Static("Daily sanitized activity history")
+                    yield Select([(day, day) for day in days], value=days[0], allow_blank=False, id="history-day")
+                    yield TextArea("", read_only=True, id="history-content")
+                    yield Button("Close", id="history-close")
+            def on_mount(self):
+                self.load_day(self.query_one("#history-day", Select).value)
+            def on_select_changed(self, event):
+                if event.select.id == "history-day":
+                    self.load_day(event.value)
+            def load_day(self, day):
+                if not isinstance(day, str) or len(day)!=10 or not day.replace("-", "").isdigit():
+                    return
+                lines = []
+                try:
+                    fd = os.open(root / (day + ".jsonl"), os.O_RDONLY | os.O_NOFOLLOW)
+                    with os.fdopen(fd, encoding="utf-8") as stream:
+                        for line in stream:
+                            try:
+                                entry = json.loads(line)
+                                ui = entry.get("ui", {})
+                                safe = {k:v for k,v in ui.items() if k in ("page","rows","selected","preloading","raster_open","connected") and type(v) in (int,bool)}
+                                for k, allowed in (("workspace",("aws","harbor","stac","other")),("map_mode",("2D","3D")),("view",("buckets","objects","instances","other"))):
+                                    if ui.get(k) in allowed:
+                                        safe[k] = ui[k]
+                                stamp = datetime.fromisoformat(entry["timestamp"]).isoformat()
+                                action = entry.get("action")
+                                lines.append(json.dumps({"timestamp":stamp,"action":action if action in ("state","button","session","copy") else "other","ui":safe}))
+                            except (ValueError, TypeError, KeyError, AttributeError):
+                                continue
+                except OSError:
+                    pass
+                self.query_one("#history-content", TextArea).load_text("\n".join(lines[-2000:]) or "No recorded activity.")
+            def on_button_pressed(self, event):
+                if event.button.id == "history-close":
+                    self.dismiss()
+        self.push_screen(HistoryScreen())
+
     def _copy_diagnostics(self):
         self._diagnostic_tick("copy")
         self.copy_to_clipboard(json.dumps({"ui": self._diagnostic_snapshot(),
@@ -324,6 +373,7 @@ class PlatformWorkspace(AwsBrowser):
             yield stac_button
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
+            yield Button("History", id="diagnostic-history")
             yield Button("Copy diagnostics", id="copy-diagnostics")
             yield Button("Authentication ▾", id="auth-toggle")
         with VerticalScroll(id="auth-panel"):
@@ -559,6 +609,9 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "diagnostic-history":
+            self._open_diagnostic_history()
+            return
         if name == "copy-diagnostics":
             self._copy_diagnostics()
             return
