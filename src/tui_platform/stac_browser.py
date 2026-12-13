@@ -524,6 +524,12 @@ class StacBrowser(Vertical):
                 editor.text = geo.to_wkt(geom)
                 source.value = "4326"
                 message.update("Loaded drawn AOI in EPSG:4326.")
+            elif control == "stac-aoi-copy-result":
+                content = result.text.strip() or editor.text.strip()
+                if not content:
+                    raise ValueError("No converted geometry to copy")
+                self.app.copy_to_clipboard(content)
+                message.update("Geometry copied to clipboard.")
             else:
                 geom = geo.parse_wkt(editor.text)
                 if control == "stac-aoi-reproject":
@@ -548,12 +554,6 @@ class StacBrowser(Vertical):
                     self.query_one("#stac-map-draw", Button).label = "Draw AOI"
                     self._paint_aoi()
                     message.update("WKT AOI applied to the map without re-rendering the basemap.")
-                elif control == "stac-aoi-copy-result":
-                    content = result.text.strip() or editor.text.strip()
-                    if not content:
-                        raise ValueError("No converted geometry to copy")
-                    self.app.copy_to_clipboard(content)
-                    message.update("Geometry copied to clipboard.")
         except (ValueError, TypeError) as exc:
             message.update(str(exc)[:180])
         except Exception as exc:
