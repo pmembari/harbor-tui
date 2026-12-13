@@ -18,7 +18,7 @@ import httpx
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, DataTable, Input, Static
+from textual.widgets import Button, DataTable, Input, Static, TextArea
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
 MAX_BYTES = 2 * 1024 * 1024
@@ -280,6 +280,14 @@ class StacBrowser(Vertical):
     #stac-inspector-tabs Button { width: 1fr; min-width: 0; }
     #stac-list-panel, #stac-info-panel, #stac-info-scroll { height: 1fr; }
     #stac-info-panel { display: none; }
+    #stac-aoi-panel { display: none; height: 1fr; }
+    #stac-aoi-scroll { height: 1fr; }
+    #stac-aoi-input, #stac-aoi-result { height: 7; min-height: 5; }
+    #stac-aoi-import, #stac-aoi-transform, #stac-aoi-export, #stac-aoi-crs { height: 3; }
+    #stac-aoi-import Button, #stac-aoi-transform Button, #stac-aoi-export Button { width: 1fr; min-width: 0; }
+    #stac-aoi-crs Input { width: 1fr; }
+    #stac-aoi-description { height: auto; color: #94a3b8; }
+    #stac-aoi-message { height: auto; color: #5eead4; }
     #stac-open-selected { width: 100%; }
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
@@ -359,6 +367,7 @@ class StacBrowser(Vertical):
                     with Horizontal(id="stac-inspector-tabs"):
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
+                        yield Button("AOI / WKT", id="stac-aoi-tab")
                     with Vertical(id="stac-list-panel"):
                         yield Static("Collections / STAC items / Assets", id="stac-list-title")
                         with Horizontal(id="stac-tables"):
@@ -376,6 +385,27 @@ class StacBrowser(Vertical):
                             yield Button("Raw JSON", id="stac-document-json")
                         with VerticalScroll(id="stac-info-scroll"):
                             yield Static("Item and asset metadata", id="stac-details", markup=False)
+                    with Vertical(id="stac-aoi-panel"):
+                        with VerticalScroll(id="stac-aoi-scroll"):
+                            yield Static("GEO-WKT: extract, convert and reproject geometries locally.", id="stac-aoi-description")
+                            with Horizontal(id="stac-aoi-import"):
+                                yield Button("From STAC", id="stac-aoi-from-stac")
+                                yield Button("From drawing", id="stac-aoi-from-drawing")
+                            yield Static("WKT geometry (source coordinates)")
+                            yield TextArea(id="stac-aoi-input")
+                            with Horizontal(id="stac-aoi-crs"):
+                                yield Input(value="4326", placeholder="Source EPSG", id="stac-aoi-source-epsg")
+                                yield Input(value="3857", placeholder="Target EPSG", id="stac-aoi-target-epsg")
+                            with Horizontal(id="stac-aoi-transform"):
+                                yield Button("Reproject WKT", id="stac-aoi-reproject")
+                                yield Button("To GeoJSON", id="stac-aoi-to-geojson")
+                            with Horizontal(id="stac-aoi-export"):
+                                yield Button("On map", id="stac-aoi-on-map")
+                                yield Button("Search bbox", id="stac-aoi-search-bbox")
+                                yield Button("Copy result", id="stac-aoi-copy-result")
+                            yield Static("Conversion result")
+                            yield TextArea(id="stac-aoi-result")
+                            yield Static("Ready. Draw an AOI or open a STAC Item.", id="stac-aoi-message", markup=False)
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
