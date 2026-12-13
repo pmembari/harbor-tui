@@ -336,6 +336,9 @@ class PlatformWorkspace(AwsBrowser):
         yield Footer()
 
     async def on_mount(self):
+        main = self.query_one("#workspace-main")
+        main.move_child(self.query_one("#split-y"), after=self.query_one(StacBrowser))
+        main.move_child(self.query_one("#bottom-panel"), after=self.query_one("#split-y"))
         self.harbor_pane = self.query_one(HarborPane)
         self._render_platform()
         self.log_event("session", "opened", authentication_method="not_connected")
@@ -347,6 +350,8 @@ class PlatformWorkspace(AwsBrowser):
         harbor = self.active_platform == "harbor"
         stac = self.active_platform == "stac"
         self.query_one(StacBrowser).display = stac
+        if stac:
+            self.query_one("#bottom-panel").styles.height = 6
         self.query_one("#toolbar").display = not harbor and not stac
         self.query_one("#explorer-body").display = not harbor and not stac
         self.query_one("#harbor-holder").display = harbor
