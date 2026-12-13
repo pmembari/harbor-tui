@@ -105,6 +105,10 @@ HTTP S3 endpoints are permitted only on localhost. Live cloud access and
 terminal-specific graphics still require validation in your environment.
 
 
+## STAC catalog browsing
+
+Click **STAC** in the top toolbar to browse static STAC catalogs and public STAC APIs. View collections, items and asset links without downloading imagery or installing an additional frontend. See the [lightweight STAC guide](docs/tutorials/stac-browser.md).
+
 ## GeoKit mapping
 
 Install `python -m pip install -e '.[raster]'` and double-click a GeoTIFF in S3 Storage. See the [GeoKit guide](docs/tutorials/geokit.md) for 2D/3D navigation, layer ordering, opacity, COG caching and geographic vectors. See [release history](CHANGELOG.md).
