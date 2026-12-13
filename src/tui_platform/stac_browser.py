@@ -1066,7 +1066,7 @@ class StacBrowser(Vertical):
             self.preview_href = None
             self.selection_anchor = None
             self._update_selection_marks()
-            self._zoom_selection()
+            self._zoom_selection(clear=True)
         elif control == "stac-zoom-footprint":
             if self.selected_items and self._zoom_selection():
                 return
@@ -1600,6 +1600,7 @@ class StacBrowser(Vertical):
                         if self.current_url:
                             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
                         self._show(target, partial)
+                        self.loading = True
                         displayed = partial
                     elif self.document is displayed:
                         # Keep existing row order and selection stable during preload.
@@ -1640,7 +1641,8 @@ class StacBrowser(Vertical):
                 count = len(document.get("features", document.get("collections", [])))
                 status.update(f"Preload: {count}/{BATCH_SIZE} · complete")
                 selected, href = self.selected_index, self.selected_href
-                self._show_page()
+                if (self.page_index + 1) * display_page_size(self.document) > len(self.rows):
+                    self._show_page()
                 self.selected_index, self.selected_href = selected, href
             return
         if self.current_url:
@@ -1754,7 +1756,7 @@ class StacBrowser(Vertical):
             self._inspect(row["details"])
             if row["kind"] == "Item":
                 self.preview_href = row["href"]
-                self._zoom_selection(include_preview=True)
+                self._zoom_selection(include_preview=True, preview_row=row)
 
     def _sort_nearby(self):
         from .stac_map import footprints, coordinates
@@ -1774,19 +1776,23 @@ class StacBrowser(Vertical):
         self.rows.sort(key=distance)
         self.selection_anchor = None
 
-    def _zoom_selection(self, include_preview=False):
+    def _zoom_selection(self, include_preview=False, preview_row=None, clear=False):
         from .stac_map import footprints, coordinates
+        rows = [row for row in self.rows
+                if row["kind"] == "Item" and row["href"] in self.selected_items]
+        if include_preview and preview_row is not None:
+            if not any(row["href"] == preview_row["href"] for row in rows):
+                rows.append(preview_row)
         features = []
-        visible = set(self.selected_items)
-        if include_preview and getattr(self, "preview_href", None):
-            visible.add(self.preview_href)
-        for row in self.rows:
-            if row["kind"] == "Item" and row["href"] in visible:
-                features.extend(footprints(row.get("inline") or row["details"])["features"])
+        for row in rows:
+            features.extend(footprints(row.get("inline") or row["details"])["features"])
         target = {"type": "FeatureCollection", "features": features}
         if not coordinates(target):
-            self.map_doc = target
-            self._map_action("refresh")
+            if clear:
+                self.map_doc = target
+                self._map_action("refresh")
+            else:
+                self.query_one("#stac-status", Static).update("No geometry for highlighted item; previous map retained.")
             return False
         self.map_doc = target
         self.query_one("#stac-map").display = True
@@ -1831,7 +1837,7 @@ class StacBrowser(Vertical):
             self._update_selection_marks()
             self.selected_index = index
             self.selected_href = row["href"]
-            self._zoom_selection()
+            self._zoom_selection(clear=not self.selected_items)
         elif row["kind"] == "Asset" and self._is_raster_asset(row):
             self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
         else:
