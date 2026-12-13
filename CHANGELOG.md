@@ -11,6 +11,7 @@
 - Image double-click preview, metadata tooltips and collapsible Explorer/GeoKit sidebar.
 
 ### STAC
+- Added GET item search by collections, bbox, datetime and limit, full JSON inspection and optional 2D/3D footprint map controls.
 - Embedded STAC and its authentication dropdown in the persistent workspace; switching tools retains catalog state.
 - Named STAC authentication profiles, environment import, IAM password-grant and bearer tokens, private local INI files and HTTPS origin-scoped authorization.
 - Added a lightweight, read-only native Textual STAC browser for static catalogs, STAC API collections, items and asset links. No Node/Vue or extra GIS dependencies.
