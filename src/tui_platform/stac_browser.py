@@ -263,7 +263,10 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls Button { min-width: 3; }
+    #stac-map-controls { dock: right; width: 15; height: auto; }
+    #stac-map-controls Horizontal { height: 3; }
+    #stac-map-controls Button { min-width: 3; width: 1fr; }
+    #stac-zoom-label { height: 1; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { width: 1fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
@@ -286,6 +289,7 @@ class StacBrowser(Vertical):
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
+        self.map_percent = 50
         self.map_fit = True
         self.map_bearing = 0
         self.map_center = [0, 0]
@@ -316,9 +320,12 @@ class StacBrowser(Vertical):
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
                     with Vertical(id="stac-map"):
-                        with Horizontal(id="stac-map-controls"):
-                            for label, key in [("2D","2d"),("3D","3d"),("+","plus"),("-","minus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate")]:
-                                yield Button(label, id="stac-map-"+key)
+                        with Vertical(id="stac-map-controls"):
+                            for controls in [[("2D","2d"),("3D","3d")],[("↑","up")],[("←","left"),("⊙","fit"),("→","right")],[("↓","down")],[("-","minus"),("+","plus")],[("Rotate","rotate")]]:
+                                with Horizontal():
+                                    for label, key in controls:
+                                        yield Button(label, id="stac-map-"+key)
+                            yield Static("50%", id="stac-zoom-label")
                         with Vertical(id="stac-map-frame"):
                             from .aws.app import TGPImage, SixelImage, native_backend
                             image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
@@ -446,15 +453,16 @@ class StacBrowser(Vertical):
         elif action in ("2d","3d"):
             self.map_mode = action.upper()
         elif action == "plus":
-            self.map_zoom = min(20,self.map_zoom+0.5)
+            self.map_percent = min(400,self.map_percent+10)
         elif action == "minus":
-            self.map_zoom = max(0,self.map_zoom-0.5)
+            self.map_percent = max(10,self.map_percent-10)
         elif action == "rotate":
             self.map_bearing = (self.map_bearing+30)%360
         elif action == "fit":
             self.map_center = [0,0]
             self.map_zoom = 1
             self.map_fit = True
+            self.map_percent = 50
             box = self.map_doc.get("bbox")
             if not box:
                 boxes = self.map_doc.get("extent",{}).get("spatial",{}).get("bbox",[])
@@ -468,8 +476,9 @@ class StacBrowser(Vertical):
             step = 60/(2**self.map_zoom)
             self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
             self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
-        if action != "fit":
+        if action not in ("fit", "plus", "minus", "2d", "3d", "rotate"):
             self.map_fit = False
+        self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
         if panel.display:
             self.run_worker(self._render_map(), group="stac-map", exclusive=True)
 
@@ -495,7 +504,7 @@ class StacBrowser(Vertical):
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
-            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit)
+            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100)
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
