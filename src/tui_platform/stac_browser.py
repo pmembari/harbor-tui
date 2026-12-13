@@ -252,9 +252,9 @@ class StacBrowser(Vertical):
     #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-left { width: 1fr; height: 1fr; }
+    #stac-left { width: 3fr; height: 1fr; }
     #stac-table { width: 100%; height: 1fr; min-height: 5; }
-    #stac-map { width: 100%; height: 5fr; border: round #526777; overflow: hidden hidden; }
+    #stac-map { width: 100%; height: 8fr; layers: base controller; border: round #526777; overflow: hidden hidden; }
     #stac-map-frame { height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
@@ -263,9 +263,9 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { dock: right; width: 15; height: auto; }
-    #stac-map-controls Horizontal { height: 3; }
-    #stac-map-controls Button { min-width: 3; width: 1fr; }
+    #stac-map-controls { layer: controller; dock: right; width: 15; height: auto; max-height: 100%; overflow-y: auto; background: #202a34; border: round #526777; padding: 0; }
+    #stac-map-controls Horizontal { height: 1; }
+    #stac-map-controls Button { min-width: 0; width: 1fr; height: 1; min-height: 1; border: none; padding: 0; margin: 0; }
     #stac-zoom-label { height: 1; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
@@ -292,6 +292,8 @@ class StacBrowser(Vertical):
         self.map_percent = 50
         self.map_fit = True
         self.map_bearing = 0
+        self.map_pitch = 55
+        self.map_height = 2
         self.map_center = [0, 0]
         self.inspected = {}
 
@@ -321,8 +323,8 @@ class StacBrowser(Vertical):
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
                     with Vertical(id="stac-map"):
-                        with Vertical(id="stac-map-controls"):
-                            for controls in [[("2D","2d"),("3D","3d")],[("↑","up")],[("←","left"),("⊙","fit"),("→","right")],[("↓","down")],[("-","minus"),("+","plus")],[("Rotate","rotate")]]:
+                        with VerticalScroll(id="stac-map-controls"):
+                            for controls in [[("2D","2d"),("3D","3d")],[("↑","up")],[("←","left"),("⊙","fit"),("→","right")],[("↓","down")],[("-","minus"),("+","plus")],[("Rotate","rotate"),("Pitch","pitch")],[("Height","height")]]:
                                 with Horizontal():
                                     for label, key in controls:
                                         yield Button(label, id="stac-map-"+key)
@@ -479,6 +481,10 @@ class StacBrowser(Vertical):
             self.map_percent = min(400,self.map_percent+10)
         elif action == "minus":
             self.map_percent = max(10,self.map_percent-10)
+        elif action == "pitch":
+            self.map_pitch = {30:45,45:55,55:70,70:30}.get(self.map_pitch,55)
+        elif action == "height":
+            self.map_height = {1:2,2:4,4:1}.get(self.map_height,2)
         elif action == "rotate":
             self.map_bearing = (self.map_bearing+30)%360
         elif action == "fit":
@@ -499,10 +505,27 @@ class StacBrowser(Vertical):
             step = 60/(2**self.map_zoom)
             self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
             self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
-        if action not in ("fit", "plus", "minus", "2d", "3d", "rotate"):
+        if action not in ("fit", "plus", "minus", "2d", "3d", "rotate", "pitch", "height"):
             self.map_fit = False
         self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
         if panel.display:
+            self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+
+    def on_key(self, event):
+        if not self.query_one("#stac-map").display or isinstance(self.app.focused, (Input, DataTable)):
+            return
+        action = {"left":"left","right":"right","up":"up","down":"down",
+                  "plus":"plus","minus":"minus","ctrl+home":"fit"}.get(event.key)
+        if action:
+            event.stop()
+            self._map_action(action)
+
+    def on_resize(self, event):
+        if self.is_mounted and self.display and self.query_one("#stac-map").display:
+            self.call_after_refresh(self._refresh_map_view)
+
+    def _refresh_map_view(self):
+        if self.display and self.query_one("#stac-map").display:
             self.run_worker(self._render_map(), group="stac-map", exclusive=True)
 
     async def _render_map(self):
@@ -527,7 +550,7 @@ class StacBrowser(Vertical):
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
-            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100)
+            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height)
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
