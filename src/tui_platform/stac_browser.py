@@ -182,6 +182,85 @@ def summary(document: dict) -> str:
     return "\n".join(lines)[:3600]
 
 
+STAC_TOOLTIPS = {
+    "stac-title": "STAC (SpatioTemporal Asset Catalog) organizes satellite imagery and other geospatial datasets into catalogs, collections, items and assets.",
+    "stac-url": "Enter the HTTP(S) URL of a STAC API, catalog, collection or item JSON. Open loads its metadata.",
+    "stac-open-url": "Load the STAC document at the URL using the active authentication profile.",
+    "stac-auth": "Show or hide authentication profiles for public or protected STAC services.",
+    "stac-search-toggle": "Show or hide filters for searching STAC items by location, time and collection.",
+    "stac-geokit": "Open the selected GeoTIFF or COG asset in GeoKit, or close the current raster preview.",
+    "stac-map-toggle": "Show or hide the geographic footprint map.",
+    "stac-back": "Return to the previous STAC document without fetching it again.",
+    "stac-close": "Leave STAC and return to the AWS/S3 workspace.",
+    "stac-search-url": "GET search endpoint advertised by the STAC API. Example: https://earth-search.aws.element84.com/v1/search",
+    "stac-collections": "Restrict results to collection IDs, separated by commas. Example: sentinel-2-l2a.",
+    "stac-bbox": "Geographic search rectangle in WGS84: west,south,east,north. Example: 12,41,13,42. Use AOI / WKT to fill it from a polygon.",
+    "stac-datetime": "Filter acquisition time using an ISO date or interval. Example: 2026-01-01/2026-01-31.",
+    "stac-limit": "Maximum requested items per search page, from 1 to 150.",
+    "stac-search-run": "Send the current filters to the STAC GET search endpoint and display matching items.",
+    "stac-current": "The currently opened STAC document and its URL.",
+    "stac-map-2d": "Switch to a flat geographic map.",
+    "stac-map-3d": "Switch to the interactive globe-style 3D map view.",
+    "stac-map-rotate": "Rotate the map bearing by 30 degrees.",
+    "stac-map-pitch": "Cycle the viewing tilt for the 3D map.",
+    "stac-map-height": "Cycle terrain exaggeration between 1x, 2x and 4x.",
+    "stac-map-draw": "Start drawing an area of interest (AOI). Click at least three map vertices, then choose Finish. Use From drawing to export it.",
+    "stac-map-undo": "Remove the last drawn AOI vertex.",
+    "stac-map-clear": "Remove all drawn AOI vertices from the map.",
+    "stac-zoom-label": "Current map zoom percentage. Use + / - or Ctrl + mouse wheel to change it.",
+    "stac-map-image": "View STAC footprints. Drag to pan, Ctrl + wheel to zoom, or click vertices while drawing an AOI.",
+    "stac-map-up": "Pan the map north.",
+    "stac-map-down": "Pan the map south.",
+    "stac-map-left": "Pan the map west.",
+    "stac-map-right": "Pan the map east.",
+    "stac-map-fit": "Fit the map to the current STAC document's extent when available.",
+    "stac-map-minus": "Zoom out by 10 percentage points.",
+    "stac-map-plus": "Zoom in by 10 percentage points.",
+    "stac-list-tab": "Browse collections (datasets), items (individual scenes) and assets (files).",
+    "stac-info-tab": "Inspect metadata and JSON for the current selection.",
+    "stac-aoi-tab": "Convert, reproject, copy and reuse geographic geometry for map AOIs and STAC searches.",
+    "stac-list-title": "Collections group related items; items describe individual observations; assets link to data files.",
+    "stac-table": "Select a row to inspect metadata. Press Enter to open a collection, item or asset.",
+    "stac-table-right": "Additional entries on this page. Select a row to inspect it; Enter opens it.",
+    "stac-page-prev": "Show the previous page of loaded entries.",
+    "stac-page-next": "Show the next page of loaded entries.",
+    "stac-page-label": "Current page and total pages of loaded entries.",
+    "stac-open-selected": "Open the highlighted collection or item, or inspect the selected asset.",
+    "stac-copy": "Copy the selected document or asset URL to the clipboard.",
+    "stac-copy-json": "Copy the inspected object's complete JSON.",
+    "stac-document-json": "Show the full JSON of the currently opened STAC document.",
+    "stac-details": "Metadata for the inspected object, including properties, geometry, links and assets when present.",
+    "stac-aoi-description": "Geometry tools inspired by GEO-WKT. Conversions run locally without downloading imagery.",
+    "stac-aoi-from-stac": "Extract the inspected STAC geometry as WKT in EPSG:4326. If unavailable, try the current document or its spatial extent.",
+    "stac-aoi-from-drawing": "Convert the map-drawn AOI to WKT. Draw at least three non-collinear vertices first.",
+    "stac-aoi-input": "WKT (Well-Known Text) describes geometry as text. Paste or edit a geometry, e.g. POINT (12.5 41.9), or import a polygon.",
+    "stac-aoi-source-epsg": "Coordinate reference system of the input WKT. 4326 means WGS84 longitude/latitude in degrees.",
+    "stac-aoi-target-epsg": "Desired output coordinate reference system for Reproject WKT. Example: 3857 (Web Mercator) or 32633 (UTM zone 33N).",
+    "stac-aoi-reproject": "Transform input WKT coordinates from Source EPSG to Target EPSG. The original input stays unchanged.",
+    "stac-aoi-to-geojson": "Convert input WKT into GeoJSON with WGS84 longitude/latitude coordinates (EPSG:4326).",
+    "stac-aoi-on-map": "Transform input WKT to WGS84 and display it as the AOI. Supports one polygon without holes; does not reload the basemap.",
+    "stac-aoi-search-bbox": "Calculate the input geometry's WGS84 bounding rectangle and fill the search filter. Click Search separately to query; this is not exact polygon intersection.",
+    "stac-aoi-copy-result": "Copy the conversion result, or the input WKT if no result exists.",
+    "stac-aoi-result": "Output of the last WKT reprojection or GeoJSON conversion. Reprojected WKT uses Target EPSG; GeoJSON uses EPSG:4326.",
+    "stac-aoi-message": "Feedback from the latest geometry operation, including validation errors.",
+    "stac-status": "Status of catalog loading, search, map rendering and other STAC actions.",
+    "stac-profile-name": "Name of the local authentication profile to load or save.",
+    "stac-profile-load": "Read the named saved profile into the authentication fields.",
+    "stac-profile-env": "Populate fields from matching environment variables.",
+    "stac-profile-save": "Save the profile locally and select it for subsequent STAC requests. Credentials are stored in owner-only plaintext files.",
+    "stac-profile-anonymous": "Clear active authentication and browse public catalogs without credentials.",
+    "stac-profile-cancel": "Close authentication settings without saving changes.",
+    "stac-profile-status": "Authentication profile loading or saving feedback.",
+    "field-stac-endpoint-main": "Primary STAC API or catalog URL for this profile.",
+    "field-stac-endpoint-results": "Alternative STAC results endpoint for this profile.",
+    "field-iam-url": "Full HTTPS token endpoint of the identity provider.",
+    "field-iam-client-id": "OAuth client identifier registered with the identity provider.",
+    "field-iam-client-secret": "OAuth client secret, if required. Keep this value private.",
+    "field-iam-username": "Account username for IAM password-grant authentication.",
+    "field-iam-password": "Account password for IAM authentication. Keep this value private.",
+    "field-stac-bearer-token": "Existing bearer access token, if available, instead of requesting an IAM token. Keep it private.",
+}
+
 class StacProfiles(Vertical):
     DEFAULT_CSS = """
     StacProfiles { height: auto; max-height: 55%; display: none; }
@@ -409,6 +488,9 @@ class StacBrowser(Vertical):
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
+        for widget in self.query("*"):
+            if widget.id in STAC_TOOLTIPS:
+                widget.tooltip = Text(STAC_TOOLTIPS[widget.id])
         for name in ("stac-table", "stac-table-right"):
             self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
