@@ -61,7 +61,7 @@ def test_reject_unsupported_fetch_urls(href):
             resolve_href("https://example.org/catalog.json", href)
 
 
-def test_stac_dialog_renders_without_network():
+def test_stac_pane_renders_without_network():
     from textual.widgets import DataTable, Input
     from tui_platform.workspace import PlatformWorkspace
 
@@ -70,12 +70,12 @@ def test_stac_dialog_renders_without_network():
         async with app.run_test() as pilot:
             await pilot.click("#stac-open")
             await pilot.pause()
-            assert isinstance(app.screen, StacBrowser)
-            assert app.screen.query_one("#stac-table", DataTable).row_count == 0
-            assert app.screen.query_one("#stac-url", Input).value.startswith("https://")
+            assert app.query_one(StacBrowser).display
+            assert app.query_one(StacBrowser).query_one("#stac-table", DataTable).row_count == 0
+            assert app.query_one(StacBrowser).query_one("#stac-url", Input).value.startswith("https://")
             await pilot.click("#stac-close")
             await pilot.pause()
-            assert not isinstance(app.screen, StacBrowser)
+            assert not app.query_one(StacBrowser).display
     asyncio.run(scenario())
 
 
@@ -89,7 +89,7 @@ def test_catalog_feature_can_open_inline_without_http():
         async with app.run_test() as pilot:
             await pilot.click("#stac-open")
             await pilot.pause()
-            screen = app.screen
+            screen = app.query_one(StacBrowser)
             doc = {"type": "FeatureCollection", "features": [
                 {"type": "Feature", "id": "test-item",
                  "assets": {"data": {"href": "https://example.org/data.tif"}}}
