@@ -63,10 +63,12 @@ def render(data, zoom, bearing, center, size, fit, fraction, points):
     angle = math.radians(bearing)
     c,s = math.cos(angle),math.sin(angle)
     polar = bool(points) and all(abs(p[1]) > 85.05112878 for p in points)
-    if fit and polar:
-        cx,cy = mercator(0, 70 if points[0][1] > 0 else -70)
-        zoom = max(-2, min(2, math.log2(min(w,h)/512)))
-    elif fit and points:
+    if polar:
+        # Web Mercator collapses polar polygons to a line. Render their
+        # actual geometry in a local polar projection instead.
+        from .stac_map import local_footprint
+        return local_footprint(data, size, zoom=1, fit=True, fraction=fraction)
+    if fit and points:
         coords = [mercator(*p) for p in points]
         xs,ys = zip(*coords)
         cx,cy = (min(xs)+max(xs))/2,(min(ys)+max(ys))/2
@@ -116,7 +118,7 @@ def render(data, zoom, bearing, center, size, fit, fraction, points):
             draw.ellipse((x-4,y-4,x+4,y+4),fill=(255,206,84,255))
         elif kind=="MultiPoint":
             for p in coords: shape("Point",p)
-    for feature in ([] if polar else data.get("features",[])):
+    for feature in data.get("features",[]):
         g=feature.get("geometry") or {}
         shape(g.get("type"),g.get("coordinates",[]))
     if polar:
