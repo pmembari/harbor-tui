@@ -45,19 +45,19 @@ def footprints(doc):
     return {"type":"FeatureCollection","features":result}
 
 
-def render(data, mode, zoom, bearing, center, size, fit=False):
+def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0):
     # Mercator cannot represent the poles. Use a local geographic footprint
     # diagram there, and whenever the remote basemap fails.
     points = coordinates(data)
     if any(abs(y) > 85 for x, y in points):
         mode = "3D"
     try:
-        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit).result()
+        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction).result()
     except Exception:
-        return local_footprint(data, size, zoom, fit, center)
+        return local_footprint(data, size, zoom, fit, center, fraction)
 
 
-def _render(data, mode, zoom, bearing, center, size, fit=False):
+def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0):
     # A separate page avoids modifying the S3 raster camera or layers.
     maplibre_view.ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -78,9 +78,10 @@ def _render(data, mode, zoom, bearing, center, size, fit=False):
                   a.data.features.forEach(f=>walk(f.geometry.coordinates));
                   if(!bounds.isEmpty()){if(bounds.getEast()-bounds.getWest()>359 && bounds.getNorth()-bounds.getSouth()>170)map.jumpTo({center:[0,0],zoom:0});else map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});}
                 }
+                map.jumpTo({zoom:Math.max(0,map.getZoom()+Math.log2(a.fraction))});
                 window.stacReady=true;
               });
-            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit})
+            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction})
             page.wait_for_function("window.stacReady && map.loaded()",timeout=45000)
             from PIL import Image
             from io import BytesIO
@@ -101,7 +102,7 @@ def coordinates(data):
     return [p for f in data.get("features", []) for p in walk(f.get("geometry", {}).get("coordinates", []))]
 
 
-def local_footprint(data, size, zoom=1, fit=True, center=(0, 0)):
+def local_footprint(data, size, zoom=1, fit=True, center=(0, 0), fraction=1.0):
     from PIL import Image, ImageDraw
     image = Image.new("RGB", size, "#263d50")
     draw = ImageDraw.Draw(image)
@@ -128,6 +129,7 @@ def local_footprint(data, size, zoom=1, fit=True, center=(0, 0)):
     cx, cy = (min(xs)+max(xs))/2, (min(ys)+max(ys))/2
     w,h = size
     scale = min(max(1,w-48)/max(max(xs)-min(xs),0.001),max(1,h-64)/max(max(ys)-min(ys),0.001))
+    scale *= fraction
     if not fit:
         scale *= 2**max(-4,min(4,zoom-1))
     def pixel(p):
