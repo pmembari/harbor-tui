@@ -31,6 +31,11 @@ MAX_ROWS = 1020
 BATCH_SIZE = 1000
 PAGE_SIZE = 50
 COLUMN_ROWS = PAGE_SIZE // 2
+COLLECTION_PAGE_SIZE = 10
+
+
+def display_page_size(document):
+    return COLLECTION_PAGE_SIZE if isinstance(document.get("collections"), list) else PAGE_SIZE
 
 
 def resolve_href(base: str, href: str) -> str:
@@ -278,7 +283,7 @@ STAC_TOOLTIPS = {
     "stac-collections": "Restrict results to collection IDs, separated by commas. Example: sentinel-2-l2a.",
     "stac-bbox": "Geographic search rectangle in WGS84: west,south,east,north. Example: 12,41,13,42. Use AOI / WKT to fill it from a polygon.",
     "stac-datetime": "Filter acquisition time using an ISO date or interval. Example: 2026-01-01/2026-01-31.",
-    "stac-limit": "STAC server request size (1–1000), independent of 50 visible records per browser page and 1000-record preloading.",
+    "stac-limit": "STAC server request size (1–1000), independent of browser display pagination and 1000-record preloading.",
     "stac-search-run": "Send the current filters to the STAC GET search endpoint and display matching items.",
     "stac-current": "The currently opened STAC document and its URL.",
     "stac-map-2d": "Switch to a flat geographic map.",
@@ -305,7 +310,7 @@ STAC_TOOLTIPS = {
     "stac-table": "Single click: item zooms to footprint, collection opens, raster asset opens GeoKit, other assets show metadata. Open selected opens item contents.",
     "stac-table-right": "Single click: item zooms to footprint, collection opens, raster asset opens GeoKit, other assets show metadata. Open selected opens item contents.",
     "stac-page-prev": "Show the previous page of loaded entries.",
-    "stac-page-next": "Show the next 50 cached entries, or explicitly fetch the next 1000-record batch when needed.",
+    "stac-page-next": "Show the next cached page (10 collections or 50 items), or explicitly fetch the next 1000-record batch when needed.",
     "stac-page-label": "Current page and total pages of loaded entries.",
     "stac-open-selected": "Open the highlighted collection or item, or inspect the selected asset.",
     "stac-copy": "Copy the selected document or asset URL to the clipboard.",
@@ -915,9 +920,11 @@ class StacBrowser(Vertical):
         self.page_index = page
         self._show_page()
         if selected is not None and 0 <= selected < len(self.rows):
-            offset = selected % PAGE_SIZE
-            table = self.query_one("#stac-table" if offset < COLUMN_ROWS else "#stac-table-right", DataTable)
-            table.move_cursor(row=offset % COLUMN_ROWS)
+            page_size = display_page_size(self.document)
+            column_rows = page_size // 2
+            offset = selected % page_size
+            table = self.query_one("#stac-table" if offset < column_rows else "#stac-table-right", DataTable)
+            table.move_cursor(row=offset % column_rows)
             self.selected_index = selected
             self.selected_href = self.rows[selected]["href"]
             self._inspect(self.rows[selected]["details"])
@@ -1041,7 +1048,7 @@ class StacBrowser(Vertical):
         elif control in ("stac-page-prev", "stac-page-next"):
             if control.endswith("prev"):
                 self.page_index = max(0, self.page_index-1)
-            elif (self.page_index+1)*PAGE_SIZE < len(self.rows):
+            elif (self.page_index+1)*display_page_size(self.document) < len(self.rows):
                 self.page_index += 1
             elif self.next_batch_url and not self.loading:
                 # Fetch the next batch only when the user explicitly requests it.
@@ -1602,7 +1609,7 @@ class StacBrowser(Vertical):
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
         self.query_one("#stac-status", Static).update(
-            f"{len(self.rows)} entries preloaded · 50 per page. "
+            f"{len(self.rows)} entries preloaded · {display_page_size(self.document)} per page. "
             + ("Use Next batch after the last page." if self.next_batch_url
                else "All available entries loaded.")
             if self.rows else "No browsable links or assets in this document."
@@ -1611,11 +1618,13 @@ class StacBrowser(Vertical):
     def _show_page(self):
         self.selected_index = None
         self.selected_href = self.current_url
-        start = self.page_index * PAGE_SIZE
-        for offset, name in ((0, "stac-table"), (COLUMN_ROWS, "stac-table-right")):
+        page_size = display_page_size(self.document)
+        column_rows = page_size // 2
+        start = self.page_index * page_size
+        for offset, name in ((0, "stac-table"), (column_rows, "stac-table-right")):
             table = self.query_one("#"+name, DataTable)
             table.clear()
-            for index in range(start+offset, min(start+offset+COLUMN_ROWS, len(self.rows))):
+            for index in range(start+offset, min(start+offset+column_rows, len(self.rows))):
                 row = self.rows[index]
                 details = row["details"]
                 label = details.get("id") or row["title"]
@@ -1623,7 +1632,7 @@ class StacBrowser(Vertical):
                     label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
                 prefix = "✓ " if row["href"] in self.selected_items else "  "
                 table.add_row(prefix + str(label), key=str(index))
-        pages = max(1, (len(self.rows)+PAGE_SIZE-1)//PAGE_SIZE)
+        pages = max(1, (len(self.rows)+page_size-1)//page_size)
         self.query_one("#stac-page-label", Static).update(
             f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded"
         )
