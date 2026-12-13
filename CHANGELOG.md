@@ -11,6 +11,7 @@
 - Image double-click preview, metadata tooltips and collapsible Explorer/GeoKit sidebar.
 
 ### STAC
+- Added a GEO-WKT-inspired AOI/WKT tab: STAC Item and drawn AOI extraction, WKT/GeoJSON conversion, EPSG reprojection, local map AOI editing and bounding-box search input.
 - Added GET item search by collections, bbox, datetime and limit, full JSON inspection and optional 2D/3D footprint map controls.
 - Embedded STAC and its authentication dropdown in the persistent workspace; switching tools retains catalog state.
 - Named STAC authentication profiles, environment import, IAM password-grant and bearer tokens, private local INI files and HTTPS origin-scoped authorization.
