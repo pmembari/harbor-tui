@@ -4,6 +4,7 @@ This intentionally does not embed the Vue STAC Browser. It uses only httpx
 (already a core dependency) and Textual widgets. No raster or browser runtime.
 """
 from __future__ import annotations
+from textual.coordinate import Coordinate
 
 import json
 import math
@@ -611,7 +612,7 @@ class StacEntryTable(DataTable):
         if isinstance(row, int) and 0 <= row < self.row_count:
             event.stop()
             self.move_cursor(row=row)
-            message = DataTable.RowSelected(self, row, self.coordinate_to_cell_key(self.cursor_coordinate).row_key)
+            message = DataTable.RowSelected(self, row, self.coordinate_to_cell_key(Coordinate(row, 0)).row_key)
             message.stac_ctrl = event.ctrl
             message.stac_shift = event.shift
             self.post_message(message)
@@ -1062,8 +1063,9 @@ class StacBrowser(Vertical):
             self._show_page()
         elif control == "stac-clear-selection":
             self.selected_items.clear()
+            self.preview_href = None
             self.selection_anchor = None
-            self._show_page()
+            self._update_selection_marks()
             self._zoom_selection()
         elif control == "stac-zoom-footprint":
             if self.selected_items and self._zoom_selection():
@@ -1512,7 +1514,11 @@ class StacBrowser(Vertical):
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
-            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [])
+            source = self.map_doc
+            geometry = footprints(source)
+            image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [])
+            if self.map_doc is not source:
+                return
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
@@ -1525,7 +1531,7 @@ class StacBrowser(Vertical):
             self._map_base_image = image
             self.aoi_grid = image.info.get("aoi_grid")
             self._paint_aoi()
-            status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints · {self.map_mode} · {self.map_percent}%")
+            status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints: {len(geometry['features'])} · {self.map_mode} · {self.map_percent}%")
         except Exception as exc:
             status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
 
@@ -1713,6 +1719,22 @@ class StacBrowser(Vertical):
         next_button.disabled = self.page_index+1 >= pages and not self.next_batch_url
         next_button.label = "Next batch" if self.page_index+1 >= pages and self.next_batch_url else "Next"
 
+    def _update_selection_marks(self):
+        # Updating cells in place preserves the cursor and avoids synthetic
+        # highlight events caused by clearing and recreating the tables.
+        page_size = display_page_size(self.document)
+        start = self.page_index * page_size
+        for offset, name in ((0, "stac-table"), (page_size // 2, "stac-table-right")):
+            table = self.query_one("#" + name, DataTable)
+            for local in range(table.row_count):
+                index = start + offset + local
+                if index >= len(self.rows):
+                    break
+                row = self.rows[index]
+                label = row["details"].get("id") or row["title"]
+                prefix = "✓ " if row["href"] in self.selected_items else "  "
+                table.update_cell_at(Coordinate(local, 0), prefix + str(label))
+
     def _selected(self, event) -> dict | None:
         if event.data_table.id not in ("stac-table", "stac-table-right"):
             return None
@@ -1806,7 +1828,7 @@ class StacBrowser(Vertical):
                     self.selected_items.add(row["href"])
                 self.selection_anchor = index
             self.preview_href = None
-            self._show_page()
+            self._update_selection_marks()
             self.selected_index = index
             self.selected_href = row["href"]
             self._zoom_selection()
