@@ -12,9 +12,9 @@ No additional dependencies, Node.js, Chromium, raster libraries, or map renderer
 3. Select **Open**.
 4. Choose a Catalog, Collection, Items endpoint, or Item and press Enter to browse.
 5. Select an Asset to see its URL and metadata, then choose **Copy URL**.
-6. Use **Back** to return without another HTTP request; **Escape** closes the browser.
+6. Use **Back** to return without another HTTP request; **Close** returns to S3.
 
-The STAC dialog does **not** require a Harbor or AWS login. Opening it does not switch or close the main workspace.
+The STAC pane does **not** require a Harbor or AWS login. Switching tabs preserves the catalog and other workspace state. Authentication expands inline.
 
 ## Scope
 
