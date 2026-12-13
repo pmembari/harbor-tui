@@ -23,8 +23,9 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Input, Static, TextArea
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
-MAX_BYTES = 2 * 1024 * 1024
-MAX_ROWS = 150
+MAX_BYTES = 32 * 1024 * 1024
+MAX_ROWS = 1020
+BATCH_SIZE = 1000
 
 
 def resolve_href(base: str, href: str) -> str:
@@ -62,7 +63,7 @@ async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None) -> dict
                 async for chunk in response.aiter_bytes():
                     raw.extend(chunk)
                     if len(raw) > max_bytes:
-                        raise ValueError("STAC document exceeds the 2 MiB preview limit")
+                        raise ValueError("STAC document exceeds the 32 MiB preview limit")
                 try:
                     document = json.loads(raw)
                 except (ValueError, UnicodeDecodeError) as exc:
@@ -73,6 +74,45 @@ async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None) -> dict
                     raise ValueError("Response does not look like a STAC document")
                 return document
     raise ValueError("Too many STAC redirects")
+
+
+async def fetch_batch(url, auth=None, limit=BATCH_SIZE):
+    """Follow advertised GET pagination, retaining up to one batch."""
+    document = await fetch_stac(url, auth=auth)
+    key = next((k for k in ("features", "collections") if isinstance(document.get(k), list)), None)
+    if key is None:
+        return document
+    entries = list(document[key])
+    page = document
+    current = url
+    seen = {url}
+    while len(entries) < limit:
+        link = next((l for l in page.get("links", []) if l.get("rel") == "next" and l.get("method", "GET").upper() == "GET"), None)
+        if not link:
+            break
+        target = resolve_href(current, link["href"])
+        if target in seen:
+            break
+        seen.add(target)
+        try:
+            following = await fetch_stac(target, auth=auth)
+        except (ValueError, httpx.HTTPError):
+            break
+        extra = following.get(key, [])
+        if not extra:
+            break
+        # Do not discard entries from a server page that crosses the batch boundary.
+        if len(entries) + len(extra) > limit:
+            break
+        entries.extend(extra)
+        page, current = following, target
+    result = dict(document)
+    result[key] = entries
+    result["links"] = [l for l in document.get("links", []) if l.get("rel") != "next"]
+    for link in page.get("links", []):
+        if link.get("rel") == "next":
+            result["links"].append(dict(link, href=resolve_href(current, link["href"])))
+    return result
 
 
 def _self_url(entry: dict, base: str, fallback: str) -> str:
@@ -103,7 +143,7 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
     rows: list[dict] = []
     collections = document.get("collections")
     if isinstance(collections, list):
-        for collection in collections[:MAX_ROWS]:
+        for collection in collections[:BATCH_SIZE]:
             if not isinstance(collection, dict):
                 continue
             name = str(collection.get("id") or collection.get("title") or "Collection")
@@ -115,7 +155,7 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
             })
     features = document.get("features")
     if isinstance(features, list):
-        for feature in features[: max(0, MAX_ROWS - len(rows) - 1)]:
+        for feature in features[:BATCH_SIZE]:
             if not isinstance(feature, dict):
                 continue
             name = str(feature.get("id") or "Item")
@@ -215,7 +255,7 @@ STAC_TOOLTIPS = {
     "stac-collections": "Restrict results to collection IDs, separated by commas. Example: sentinel-2-l2a.",
     "stac-bbox": "Geographic search rectangle in WGS84: west,south,east,north. Example: 12,41,13,42. Use AOI / WKT to fill it from a polygon.",
     "stac-datetime": "Filter acquisition time using an ISO date or interval. Example: 2026-01-01/2026-01-31.",
-    "stac-limit": "Maximum requested items per search page, from 1 to 150.",
+    "stac-limit": "Maximum requested items per search page, from 1 to 1000.",
     "stac-search-run": "Send the current filters to the STAC GET search endpoint and display matching items.",
     "stac-current": "The currently opened STAC document and its URL.",
     "stac-map-2d": "Switch to a flat geographic map.",
@@ -659,7 +699,7 @@ class StacBrowser(Vertical):
                 with Horizontal():
                     yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
                     yield Input(placeholder="Datetime or start/end", id="stac-datetime")
-                    yield Input(value="20", id="stac-limit")
+                    yield Input(value="1000", id="stac-limit")
                     yield Button("Search", id="stac-search-run")
                     yield Button("Advanced", id="stac-advanced-toggle")
                 with Vertical(id="stac-advanced"):
@@ -1071,14 +1111,14 @@ class StacBrowser(Vertical):
                 params[key] = value(key)
         try:
             limit = int(value("limit"))
-            if not 1 <= limit <= 150:
+            if not 1 <= limit <= 1000:
                 raise ValueError()
             if value("bbox"):
                 bbox = [float(v) for v in value("bbox").split(",")]
                 if len(bbox)!=4 or not all(-180<=v<=180 for v in bbox) or not -90<=bbox[1]<=bbox[3]<=90:
                     raise ValueError()
         except ValueError:
-            raise ValueError("Use limit 1–150 and valid west,south,east,north bbox") from None
+            raise ValueError("Use limit 1–1000 and valid west,south,east,north bbox") from None
         params["limit"] = str(limit)
         from .stac_queries import advanced_parameters
         for key in ("ids", "query", "filter", "filter-lang", "sortby"):
@@ -1373,10 +1413,10 @@ class StacBrowser(Vertical):
     async def _navigate(self, url: str) -> None:
         self.loading = True
         status = self.query_one("#stac-status", Static)
-        status.update("Reading STAC JSON (up to 2 MiB)…")
+        status.update("Reading STAC batch… (workspace remains available)")
         try:
             target = resolve_href(url, url)
-            document = await fetch_stac(target, auth=self.auth)
+            document = await fetch_batch(target, auth=self.auth)
         except (ValueError, httpx.HTTPError) as exc:
             if isinstance(exc, httpx.HTTPStatusError):
                 reason = "HTTP " + str(exc.response.status_code)
