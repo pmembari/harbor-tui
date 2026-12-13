@@ -184,6 +184,7 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-zoom-footprint": "Fit the selected item or collection footprint without opening its document. Ctrl+Z restores the previous map.",
     "stac-pan-step": "2D arrow movement in geographic degrees, greater than 0 and at most 5. Left/down subtract; right/up add. Zoom is unchanged.",
     "stac-pan-label": "Geographic distance per arrow press in 2D.",
     "stac-list-back": "Return to the previous catalog, collection or item, restoring its list page.",
@@ -223,7 +224,7 @@ STAC_TOOLTIPS = {
     "stac-map-undo": "Remove the last draft vertex, or the last completed polygon when not drawing.",
     "stac-map-clear": "Remove all completed polygons and draft vertices. Ctrl+Z restores them.",
     "stac-zoom-label": "Drag upward to zoom in or downward to zoom out (1–100%). Release to apply. Arrow keys adjust by 1%; Ctrl+Z undoes the change.",
-    "stac-map-image": "View STAC footprints. Drag to pan, Ctrl + wheel to zoom, or click vertices while drawing an AOI.",
+    "stac-map-image": "View STAC footprints. Drag to pan, Wheel to zoom in 2D (Ctrl + wheel in 3D), or click vertices while drawing an AOI.",
     "stac-map-up": "Pan the map north.",
     "stac-map-down": "Pan the map south.",
     "stac-map-left": "Pan the map west.",
@@ -277,6 +278,7 @@ STAC_TOOLTIPS = {
 }
 
 STAC_PREREQUISITES = {
+    "stac-zoom-footprint": "Select an item or collection with loaded geometry or bounds.",
     "stac-pan-step": "Select 2D and open a map.",
     "stac-pan-label": "Select 2D.",
     "stac-list-back": "Open a child document or search results first.",
@@ -688,6 +690,7 @@ class StacBrowser(Vertical):
                         with Horizontal(id="stac-list-navigation"):
                             yield Button("Back", id="stac-list-back")
                             yield Button("Open selected", id="stac-open-selected")
+                        yield Button("Zoom to footprint", id="stac-zoom-footprint")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
                             yield Button("Back", id="stac-info-back")
@@ -766,7 +769,7 @@ class StacBrowser(Vertical):
 
     _undo_fields = ("map_mode", "map_zoom", "map_percent", "map_fit",
                     "map_bearing", "map_pitch", "map_height", "map_center",
-                    "aoi_points", "aoi_polygons", "aoi_drawing")
+                    "aoi_points", "aoi_polygons", "aoi_drawing", "map_doc")
     _undo_panels = ("stac-search", "stac-advanced", "stac-map", "stac-inspector",
                     "stac-list-panel", "stac-info-panel", "stac-aoi-panel")
     _undo_inputs = ("stac-search-url", "stac-collections", "stac-bbox",
@@ -857,6 +860,17 @@ class StacBrowser(Vertical):
             self._inspector_tab(False, aoi=True)
         elif control and control.startswith("stac-aoi-"):
             self._aoi_operation(control)
+        elif control == "stac-zoom-footprint":
+            from .stac_map import footprints, coordinates
+            index = self.selected_index
+            row = self.rows[index] if index is not None and 0 <= index < len(self.rows) else None
+            target = (row.get("inline") or row["details"]) if row else self.document
+            if not coordinates(footprints(target)):
+                self.query_one("#stac-status", Static).update("No loaded footprint. Open the selected item or collection first.")
+                return
+            self.map_doc = target
+            self.query_one("#stac-map").display = True
+            self._map_action("fit")
         elif control == "stac-open-selected":
             if self.selected_index is not None and 0 <= self.selected_index < len(self.rows):
                 self._open_row(self.rows[self.selected_index])
@@ -1092,7 +1106,7 @@ class StacBrowser(Vertical):
             self.map_center = [0,0]
             self.map_zoom = 1
             self.map_fit = True
-            self.map_percent = 50
+            self.map_percent = 100
             box = self.map_doc.get("bbox")
             if not box:
                 boxes = self.map_doc.get("extent",{}).get("spatial",{}).get("bbox",[])
@@ -1130,7 +1144,7 @@ class StacBrowser(Vertical):
         self._wheel_zoom(event, -1)
 
     def _wheel_zoom(self, event, steps):
-        if not event.ctrl or not self.query_one("#stac-map").display:
+        if (self.map_mode != "2D" and not event.ctrl) or not self.query_one("#stac-map").display:
             return
         widget = self.query_one("#stac-map-image")
         if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
@@ -1293,6 +1307,7 @@ class StacBrowser(Vertical):
             if image.info.get("camera_center") is not None:
                 self.map_center = image.info["camera_center"]
                 self.map_zoom = image.info["camera_zoom"]
+                self.map_fit = False
             self._map_base_image = image
             self.aoi_grid = image.info.get("aoi_grid")
             self._paint_aoi()
@@ -1428,7 +1443,7 @@ class StacBrowser(Vertical):
 
     def _open_row(self, row):
         if row.get("inline") is not None:
-            self.back_stack.append((self.current_url, self.document))
+            self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
             self._show(row["href"], row["inline"])
         elif row is not None and row["navigate"]:
             self.run_worker(self._navigate(row["href"]), group="stac-navigation", exclusive=True)
