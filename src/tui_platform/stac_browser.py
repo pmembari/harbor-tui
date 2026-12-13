@@ -215,9 +215,9 @@ STAC_TOOLTIPS = {
     "stac-map-rotate": "Rotate the map bearing by 30 degrees.",
     "stac-map-pitch": "Cycle the viewing tilt for the 3D map.",
     "stac-map-height": "Cycle terrain exaggeration between 1x, 2x and 4x.",
-    "stac-map-draw": "Start drawing an area of interest (AOI). Click at least three map vertices, then choose Finish. Use From drawing to export it.",
-    "stac-map-undo": "Remove the last drawn AOI vertex.",
-    "stac-map-clear": "Remove all drawn AOI vertices from the map.",
+    "stac-map-draw": "Start drawing an area of interest (AOI). Click at least three map vertices, then Finish. Repeat Draw AOI to add another polygon. Use From drawing to export all polygons.",
+    "stac-map-undo": "Remove the last draft vertex, or the last completed polygon when not drawing.",
+    "stac-map-clear": "Remove all completed polygons and draft vertices. Ctrl+Z restores them.",
     "stac-zoom-label": "Current map zoom percentage. Use + / - or Ctrl + mouse wheel to change it.",
     "stac-map-image": "View STAC footprints. Drag to pan, Ctrl + wheel to zoom, or click vertices while drawing an AOI.",
     "stac-map-up": "Pan the map north.",
@@ -249,7 +249,7 @@ STAC_TOOLTIPS = {
     "stac-aoi-target-epsg": "Desired output coordinate reference system for Reproject WKT. Example: 3857 (Web Mercator) or 32633 (UTM zone 33N).",
     "stac-aoi-reproject": "Transform input WKT coordinates from Source EPSG to Target EPSG. The original input stays unchanged.",
     "stac-aoi-to-geojson": "Convert input WKT into GeoJSON with WGS84 longitude/latitude coordinates (EPSG:4326).",
-    "stac-aoi-on-map": "Transform input WKT to WGS84 and display it as the AOI. Supports one polygon without holes; does not reload the basemap.",
+    "stac-aoi-on-map": "Transform input WKT to WGS84 and display it as the AOI. Supports polygons and multipolygons without holes; does not reload the basemap.",
     "stac-aoi-search-bbox": "Calculate the input geometry's WGS84 bounding rectangle and fill the search filter. Click Search separately to query; this is not exact polygon intersection.",
     "stac-aoi-copy-result": "Copy the conversion result, or the input WKT if no result exists.",
     "stac-aoi-result": "Output of the last WKT reprojection or GeoJSON conversion. Reprojected WKT uses Target EPSG; GeoJSON uses EPSG:4326.",
@@ -338,7 +338,7 @@ STAC_PREREQUISITES = {
     "stac-aoi-target-epsg": "Choose the desired output CRS before Reproject WKT.",
     "stac-aoi-reproject": "Import or paste valid WKT > set Source EPSG > set Target EPSG.",
     "stac-aoi-to-geojson": "Import or paste valid WKT and set Source EPSG. Reproject WKT is not required.",
-    "stac-aoi-on-map": "Load a 2D map; import or paste a valid single polygon without holes and set Source EPSG.",
+    "stac-aoi-on-map": "Load a 2D map; import or paste a valid polygon or multipolygon without holes and set Source EPSG.",
     "stac-aoi-search-bbox": "Import or paste valid WKT and set Source EPSG. Reproject WKT is not required.",
     "stac-aoi-copy-result": "Import/paste WKT or generate a conversion result first.",
     "stac-aoi-result": "Run Reproject WKT or To GeoJSON to populate this field.",
@@ -518,6 +518,7 @@ class StacBrowser(Vertical):
         self.map_percent = 50
         self.map_fit = True
         self.aoi_points = []
+        self.aoi_polygons = []
         self.aoi_drawing = False
         self.map_bearing = 0
         self.map_pitch = 55
@@ -665,7 +666,7 @@ class StacBrowser(Vertical):
 
     _undo_fields = ("map_mode", "map_zoom", "map_percent", "map_fit",
                     "map_bearing", "map_pitch", "map_height", "map_center",
-                    "aoi_points", "aoi_drawing")
+                    "aoi_points", "aoi_polygons", "aoi_drawing")
     _undo_panels = ("stac-search", "stac-advanced", "stac-map", "stac-inspector",
                     "stac-list-panel", "stac-info-panel", "stac-aoi-panel")
     _undo_inputs = ("stac-search-url", "stac-collections", "stac-bbox",
@@ -720,7 +721,7 @@ class StacBrowser(Vertical):
             self.workers.cancel_group(self, "stac-navigation")
             self.loading = False
         elif self.aoi_drawing:
-            self.aoi_points = deepcopy(getattr(self, "_drawing_start", []))
+            self.aoi_points = []
             self.aoi_drawing = False
             self.query_one("#stac-map-draw", Button).label = "Draw AOI"
             self._paint_aoi()
@@ -841,7 +842,7 @@ class StacBrowser(Vertical):
                 source.value = "4326"
                 message.update("Loaded STAC geometry in EPSG:4326.")
             elif control == "stac-aoi-from-drawing":
-                geom = geo.drawn_polygon(self.aoi_points)
+                geom = geo.drawn_multipolygon(self.aoi_polygons + ([self.aoi_points] if self.aoi_points else []))
                 editor.text = geo.to_wkt(geom)
                 source.value = "4326"
                 message.update("Loaded drawn AOI in EPSG:4326.")
@@ -868,9 +869,11 @@ class StacBrowser(Vertical):
                     message.update("Search bbox populated in EPSG:4326. Select Search to query STAC.")
                 elif control == "stac-aoi-on-map":
                     projected = geo.reproject(geom, source.value, 4326)
-                    if projected.geom_type != "Polygon" or len(projected.interiors):
-                        raise ValueError("Map AOI supports a single polygon without holes")
-                    self.aoi_points = [list(pair[:2]) for pair in list(projected.exterior.coords)[:-1]]
+                    polygons = [projected] if projected.geom_type == "Polygon" else list(projected.geoms) if projected.geom_type == "MultiPolygon" else []
+                    if not polygons or any(p.interiors for p in polygons):
+                        raise ValueError("Map AOI supports Polygon or MultiPolygon without holes")
+                    self.aoi_polygons = [[list(pair[:2]) for pair in list(p.exterior.coords)[:-1]] for p in polygons]
+                    self.aoi_points = []
                     self.aoi_drawing = False
                     self.query_one("#stac-map-draw", Button).label = "Draw AOI"
                     self._paint_aoi()
@@ -950,15 +953,27 @@ class StacBrowser(Vertical):
             self.call_after_refresh(self._map_action, "fit")
             return
         elif action == "draw":
-            if not self.aoi_drawing:
-                self._drawing_start = deepcopy(self.aoi_points)
+            if self.aoi_drawing:
+                from .geo_operations import drawn_multipolygon
+                try:
+                    drawn_multipolygon(self.aoi_polygons + [self.aoi_points])
+                except ValueError as exc:
+                    self.query_one("#stac-status", Static).update(str(exc))
+                    return
+                self.aoi_polygons.append(self.aoi_points)
+                self.aoi_points = []
+            else:
+                self.aoi_points = []
             self.aoi_drawing = not self.aoi_drawing
             self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
         elif action == "undo":
             if self.aoi_points:
                 self.aoi_points.pop()
+            elif self.aoi_polygons and not self.aoi_drawing:
+                self.aoi_polygons.pop()
         elif action == "clear":
             self.aoi_points.clear()
+            self.aoi_polygons.clear()
         elif action in ("2d","3d"):
             self.map_mode = action.upper()
         elif action == "plus":
@@ -1062,9 +1077,9 @@ class StacBrowser(Vertical):
             return
         from PIL import ImageDraw
         image = base.copy()
-        if grid and self.aoi_points:
+        for ring in (self.aoi_polygons + [self.aoi_points]) if grid else []:
             pixels = []
-            for lon, lat in self.aoi_points:
+            for lon, lat in ring:
                 def distance(entry):
                     x,y,p = entry
                     return ((p[0]-lon+180)%360-180)**2 + (p[1]-lat)**2
