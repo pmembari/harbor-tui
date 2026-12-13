@@ -45,11 +45,8 @@ def footprints(doc):
 
 
 def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
-    # Mercator cannot represent the poles. Use a local geographic footprint
-    # diagram there, and whenever the remote basemap fails.
+    # Keep the OSM context visible for polar items; Web Mercator ends at 85.05 degrees.
     points = coordinates(data)
-    if mode == "2D" and points and all(abs(y) > 85 for x, y in points):
-        return local_footprint(data, size, zoom, fit, center, fraction)
     try:
         if mode == "2D":
             from .stac_tiles import render as render_tiles
