@@ -48,7 +48,7 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
     # Mercator cannot represent the poles. Use a local geographic footprint
     # diagram there, and whenever the remote basemap fails.
     points = coordinates(data)
-    if mode == "2D" and any(abs(y) > 85 for x, y in points):
+    if mode == "2D" and points and all(abs(y) > 85 for x, y in points):
         return local_footprint(data, size, zoom, fit, center, fraction)
     try:
         args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi)
@@ -57,7 +57,7 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
         return maplibre_view._executor.submit(_cached_render, *args).result()
     except Exception as exc:
         image = local_footprint(data, size, zoom, fit, center, fraction)
-        image.info["render_error"] = type(exc).__name__
+        image.info["render_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
         return image
 
 
@@ -113,12 +113,12 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
             page.add_style_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css")
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
-              window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,center:a.center,zoom:a.zoom,bearing:a.bearing,minZoom:-2,pitch:a.mode==='3D'?a.pitch:0,style:{version:8,sources:{dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
+              window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,center:a.center,zoom:a.zoom,bearing:a.bearing,minZoom:-2,pitch:a.mode==='3D'?a.pitch:0,style:{version:8,sources:{dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},sat:{type:'raster',tiles:[a.mode==='2D'?'https://tile.openstreetmap.org/{z}/{x}/{y}.png':'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:a.mode==='2D'?19:14,attribution:a.mode==='2D'?'© OpenStreetMap contributors':'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
               map.on('load',()=>{
                 if(a.mode==='3D'){map.setProjection({type:'globe'});if(typeof map.setSky==='function')map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});}
                 if(a.fit && a.data.features.length){
                   const bounds=new maplibregl.LngLatBounds();
-                  function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],c[1]]);else c.forEach(walk);}
+                  function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],Math.max(-85.05112878,Math.min(85.05112878,c[1]))]);else c.forEach(walk);}
                   a.data.features.forEach(f=>walk(f.geometry.coordinates));
                   if(!bounds.isEmpty()){if(bounds.getEast()-bounds.getWest()>359 && bounds.getNorth()-bounds.getSouth()>170)map.jumpTo({center:[0,0],zoom:0});else map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});}
                 }
@@ -129,7 +129,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 if(pts.length>=2)features.push({type:'Feature',properties:{},geometry:pts.length>=3?{type:'Polygon',coordinates:[[...pts,pts[0]]]}:{type:'LineString',coordinates:pts}});
                 map.addSource('aoi',{type:'geojson',data:{type:'FeatureCollection',features}});
                 map.addLayer({id:'aoi-fill',type:'fill',source:'aoi',filter:['==','$type','Polygon'],paint:{'fill-color':'#ffb347','fill-opacity':0.2}});
-                map.addLayer({id:'aoi-line',type:'line',source:'aoi',paint:{'line-color':'#ffb347','line-width':3}});
+                map.addLayer({id:'aoi-line',type:'line',source:'aoi',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#ffb347','line-width':3}});
                 map.addLayer({id:'aoi-point',type:'circle',source:'aoi',filter:['==','$type','Point'],paint:{'circle-color':'#ffb347','circle-radius':4}});
                 window.stacReady=true;
               });
