@@ -77,3 +77,29 @@ def test_stac_dialog_renders_without_network():
             await pilot.pause()
             assert not isinstance(app.screen, StacBrowser)
     asyncio.run(scenario())
+
+
+def test_catalog_feature_can_open_inline_without_http():
+    from types import SimpleNamespace
+    from textual.widgets import DataTable
+    from tui_platform.workspace import PlatformWorkspace
+
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test() as pilot:
+            await pilot.click("#stac-open")
+            await pilot.pause()
+            screen = app.screen
+            doc = {"type": "FeatureCollection", "features": [
+                {"type": "Feature", "id": "test-item",
+                 "assets": {"data": {"href": "https://example.org/data.tif"}}}
+            ]}
+            screen._show("https://example.org/collections/example/items", doc)
+            table = screen.query_one("#stac-table", DataTable)
+            screen.on_data_table_row_selected(SimpleNamespace(
+                data_table=table, row_key=SimpleNamespace(value="0")))
+            assert screen.document["id"] == "test-item"
+            assert screen.rows[0]["kind"] == "Asset"
+            screen.action_back()
+            assert screen.document["type"] == "FeatureCollection"
+    asyncio.run(scenario())
