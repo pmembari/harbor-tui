@@ -35,6 +35,7 @@ from .harbor.app import Browser as HarborBrowser, SupportHandler, log as harbor_
 from .harbor.auth import docker_credentials
 from .harbor.client import Harbor
 from .harbor.support import CopyableInput, SupportBar, redact
+from .stac_browser import StacBrowser
 
 
 def icon_platform(name):
@@ -269,6 +270,9 @@ class PlatformWorkspace(AwsBrowser):
                 if image_type is not None:
                     yield image_type(icon_platform(name), id="icon-" + name + "-platform")
                 yield Button(("⚓ " if name == "harbor" else "▣ ") + title, id=name + "-platform")
+            stac_button = Button("◉ STAC", id="stac-open")
+            stac_button.tooltip = "Browse STAC catalogs and APIs without installing a web application."
+            yield stac_button
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Authentication ▾", id="auth-toggle")
@@ -405,6 +409,9 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "stac-open":
+            self.push_screen(StacBrowser())
+            return
         if name == "harbor-platform":
             self.switch_platform("harbor")
         elif name == "aws-platform":
