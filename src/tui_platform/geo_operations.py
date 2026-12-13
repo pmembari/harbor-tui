@@ -110,4 +110,7 @@ def search_bbox(geometry, source_epsg: int | str = 4326) -> str:
     west, south, east, north = geographical.bounds
     if not (-180 <= west <= east <= 180 and -90 <= south <= north <= 90):
         raise ValueError("AOI exceeds the WGS84 geographic bounding range")
-    return ",".join(f"{coordinate:.8f}".rstrip("0").rstrip(".") for coordinate in (west, south, east, north))
+    def format_coordinate(value):
+        text = f"{value:.8f}".rstrip("0").rstrip(".")
+        return "0" if text in ("", "-0") else text
+    return ",".join(format_coordinate(value) for value in (west, south, east, north))
