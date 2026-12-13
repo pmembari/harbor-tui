@@ -52,8 +52,6 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
         return local_footprint(data, size, zoom, fit, center, fraction)
     try:
         args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi)
-        if mode != "3D":
-            return maplibre_view._executor.submit(_render, *args).result()
         return maplibre_view._executor.submit(_cached_render, *args).result()
     except Exception as exc:
         image = local_footprint(data, size, zoom, fit, center, fraction)
@@ -63,30 +61,29 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
 
 def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi):
     from PIL import Image
-    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache") / "tui-platform" / "stac-3d"
-    key = hashlib.sha256(json.dumps([2,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi], sort_keys=True).encode()).hexdigest()
-    path = root / (key + ".png")
-    try:
+    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache") / "tui-platform" / "stac-frames"
+    key = hashlib.sha256(json.dumps([3,data,mode,zoom,bearing,center,size,fit,pitch,exaggeration,aoi], sort_keys=True).encode()).hexdigest()
+    directory = root / key
+    percent = max(1,min(100,round(fraction*100)))
+    path = directory / f"{percent:03d}.png"
+    def read():
         with Image.open(path) as cached:
-            return cached.convert("RGB")
+            image = cached.convert("RGB")
+        grid = path.with_suffix(".json")
+        if grid.exists():
+            image.info["aoi_grid"] = json.loads(grid.read_text())
+        return image
+    try:
+        return read()
     except (OSError, ValueError):
         pass
-    image = _render(data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi)
-    try:
-        root.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=root, suffix=".png", delete=False) as tmp:
-            temporary = Path(tmp.name)
-        try:
-            image.save(temporary, format="PNG")
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
-    except OSError:
-        pass
-    return image
+    directory.mkdir(parents=True, exist_ok=True)
+    return _render(data,mode,zoom,bearing,center,size,fit,percent/100,pitch,exaggeration,aoi,cache_dir=directory)
 
 
-def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
+
+
+def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None, cache_dir=None):
     # A separate page avoids modifying the S3 raster camera or layers.
     maplibre_view.ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -122,7 +119,8 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                   a.data.features.forEach(f=>walk(f.geometry.coordinates));
                   if(!bounds.isEmpty()){if(bounds.getEast()-bounds.getWest()>359 && bounds.getNorth()-bounds.getSouth()>170)map.jumpTo({center:[0,0],zoom:0});else map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});}
                 }
-                map.jumpTo({zoom:Math.max(-2,map.getZoom()+Math.log2(a.fraction))});
+                window.baseZoom=map.getZoom();
+                map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.fraction))});
                 if(a.mode==='3D' && map.getZoom()>=5)map.setTerrain({source:'dem',exaggeration:a.exaggeration});
                 const pts=a.aoi||[];
                 const features=pts.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}}));
@@ -137,13 +135,37 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
             page.wait_for_function("window.stacReady && map.loaded()",timeout=45000)
             from PIL import Image
             from io import BytesIO
-            image = Image.open(BytesIO(page.screenshot())).convert("RGB")
-            if mode == "2D":
-                image.info["aoi_grid"] = page.evaluate("""() => Array.from({length:101},(_,y)=>Array.from({length:101},(_,x)=>{
-                    const c=map.getCanvas(), p=map.unproject([x*c.clientWidth/100,y*c.clientHeight/100]);
-                    return Number.isFinite(p.lng)&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90?[p.lng,p.lat]:null;
-                }))""")
-            return image
+            def capture():
+                image = Image.open(BytesIO(page.screenshot())).convert("RGB")
+                if mode == "2D":
+                    image.info["aoi_grid"] = page.evaluate("""() => Array.from({length:101},(_,y)=>Array.from({length:101},(_,x)=>{
+                        const c=map.getCanvas(), p=map.unproject([x*c.clientWidth/100,y*c.clientHeight/100]);
+                        return Number.isFinite(p.lng)&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90?[p.lng,p.lat]:null;
+                    }))""")
+                return image
+            if cache_dir is None:
+                return capture()
+            requested = max(1,min(100,round(fraction*100)))
+            selected = None
+            for percent in [requested]+[n for n in range(1,101) if n != requested]:
+                path = cache_dir / f"{percent:03d}.png"
+                if path.exists() and percent != requested:
+                    continue
+                page.evaluate("""a => {
+                    map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.percent/100))});
+                    if(a.mode==='3D')map.setTerrain(map.getZoom()>=5?{source:'dem',exaggeration:a.height}:null);
+                }""", {"percent":percent,"mode":mode,"height":exaggeration})
+                page.wait_for_function("map.loaded() && map.areTilesLoaded()",timeout=45000)
+                page.wait_for_timeout(150)
+                image = capture()
+                if "aoi_grid" in image.info:
+                    path.with_suffix(".json").write_text(json.dumps(image.info["aoi_grid"]))
+                temporary = path.with_suffix(".tmp")
+                image.save(temporary, format="PNG")
+                temporary.replace(path)
+                if percent == requested:
+                    selected = image
+            return selected
         finally:
             browser.close()
 
