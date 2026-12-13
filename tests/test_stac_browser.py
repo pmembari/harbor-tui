@@ -33,8 +33,9 @@ def test_feature_collection_and_read_only_assets():
             {"rel": "self", "href": "https://example.org/items/scene-1"}]}
     ], "links": [{"rel": "next", "href": "?page=2"}]}
     rows = catalog_rows(listing, url)
-    assert [row["kind"] for row in rows] == ["Item", "Next page"]
-    assert rows[1]["href"] == "https://example.org/collections/demo/items?page=2"
+    assert [row["kind"] for row in rows] == ["Item"]
+    from tui_platform.stac_browser import next_batch_url
+    assert next_batch_url(listing, url) == "https://example.org/collections/demo/items?page=2"
 
     item = {"type": "Feature", "id": "scene-1", "properties": {"datetime": "2025-01-02T00:00:00Z"},
             "assets": {"thumbnail": {"href": "./thumbnail.png", "title": "Preview image"}}}
@@ -103,3 +104,38 @@ def test_catalog_feature_can_open_inline_without_http():
             screen.action_back()
             assert screen.document["type"] == "FeatureCollection"
     asyncio.run(scenario())
+
+
+def test_stac_display_pages_are_independent_of_preloaded_batch():
+    from tui_platform.stac_browser import PAGE_SIZE, COLUMN_ROWS, BATCH_SIZE, next_batch_url
+    assert PAGE_SIZE == 50
+    assert COLUMN_ROWS == 25
+    assert BATCH_SIZE == 1000
+    url = "https://example.org/collections/demo/items"
+    listing = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "id": f"scene-{i:04d}"} for i in range(1000)
+    ], "links": [{"rel": "next", "href": "?page=21", "method": "GET"}]}
+    assert len(catalog_rows(listing, url)) == 1000
+    assert next_batch_url(listing, url) == url + "?page=21"
+
+
+def test_fetch_batch_follows_server_pagination(monkeypatch):
+    from tui_platform import stac_browser
+    seen = []
+
+    async def fake_fetch(url, **kwargs):
+        seen.append(url)
+        page = len(seen)
+        return {
+            "type": "FeatureCollection",
+            "features": [{"id": f"item-{page}-{i}"} for i in range(50)],
+            "links": [{"rel": "next", "href": f"?page={page+1}"}],
+        }
+
+    monkeypatch.setattr(stac_browser, "fetch_stac", fake_fetch)
+    result = asyncio.run(stac_browser.fetch_batch("https://example.org/items?page=1"))
+    assert len(result["features"]) == 1000
+    assert len(seen) == 20
+    assert stac_browser.next_batch_url(result, "https://example.org/items?page=1") == (
+        "https://example.org/items?page=21"
+    )
