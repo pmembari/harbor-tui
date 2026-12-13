@@ -2339,7 +2339,7 @@ class AwsBrowser(App):
                 self.query_one("#aoi-output", Input).value = target
             self.log_event("AOIExport", "started", bands="all", destination=target)
             try:
-                result = await self.cancellable_call(export_aoi, ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
+                result = await self.cancellable_call(export_aoi, ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip(), local_source=ctx["cache"].scene[1] if ctx.get("stac_local") else None)
                 self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels | {result['bands']} bands | {target}")
                 self.log_event("AOIExport", "succeeded", **result)
             except Exception as exc:
@@ -2442,6 +2442,7 @@ class AwsBrowser(App):
             bucket=bucket, key=key, band=1, zoom=1.0,
             center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache(), full=full)
         if source is not None:
+            self.raster_context["stac_local"] = True
             self.raster_context["cache"].scene = ("local", source)
             self.raster_context["cache"].local_directory = directory
         if cloud is not None:
