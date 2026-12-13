@@ -501,6 +501,63 @@ class StacBrowser(Vertical):
                 self.app.copy_to_clipboard(self.selected_href)
                 self.query_one("#stac-status", Static).update("Copied selected URL.")
 
+    def _aoi_operation(self, control: str) -> None:
+        """Run GEO-WKT-style operations without fetching or rendering map tiles."""
+        from . import geo_operations as geo
+        source = self.query_one("#stac-aoi-source-epsg", Input)
+        target = self.query_one("#stac-aoi-target-epsg", Input)
+        editor = self.query_one("#stac-aoi-input", TextArea)
+        result = self.query_one("#stac-aoi-result", TextArea)
+        message = self.query_one("#stac-aoi-message", Static)
+        try:
+            if control == "stac-aoi-from-stac":
+                document = self.inspected if isinstance(self.inspected, dict) else {}
+                try:
+                    geom = geo.stac_geometry(document)
+                except ValueError:
+                    geom = geo.stac_geometry(self.document)
+                editor.text = geo.to_wkt(geom)
+                source.value = "4326"
+                message.update("Loaded STAC geometry in EPSG:4326.")
+            elif control == "stac-aoi-from-drawing":
+                geom = geo.drawn_polygon(self.aoi_points)
+                editor.text = geo.to_wkt(geom)
+                source.value = "4326"
+                message.update("Loaded drawn AOI in EPSG:4326.")
+            else:
+                geom = geo.parse_wkt(editor.text)
+                if control == "stac-aoi-reproject":
+                    converted = geo.reproject(geom, source.value, target.value)
+                    result.text = geo.to_wkt(converted)
+                    message.update(f"Reprojected EPSG:{geo.epsg_crs(source.value).to_epsg()} to EPSG:{geo.epsg_crs(target.value).to_epsg()}.")
+                elif control == "stac-aoi-to-geojson":
+                    result.text = geo.as_geojson(geom)
+                    message.update("Converted WKT to GeoJSON (same CRS as the input).")
+                elif control == "stac-aoi-search-bbox":
+                    bbox = geo.search_bbox(geom, source.value)
+                    self.query_one("#stac-bbox", Input).value = bbox
+                    self.query_one("#stac-search").display = True
+                    message.update("Search bbox populated in EPSG:4326. Select Search to query STAC.")
+                elif control == "stac-aoi-on-map":
+                    projected = geo.reproject(geom, source.value, 4326)
+                    if projected.geom_type != "Polygon" or len(projected.interiors):
+                        raise ValueError("Map AOI supports a single polygon without holes")
+                    self.aoi_points = [list(pair[:2]) for pair in list(projected.exterior.coords)[:-1]]
+                    self.aoi_drawing = False
+                    self.query_one("#stac-map-draw", Button).label = "Draw AOI"
+                    self._paint_aoi()
+                    message.update("WKT AOI applied to the map without re-rendering the basemap.")
+                elif control == "stac-aoi-copy-result":
+                    content = result.text.strip() or editor.text.strip()
+                    if not content:
+                        raise ValueError("No converted geometry to copy")
+                    self.app.copy_to_clipboard(content)
+                    message.update("Geometry copied to clipboard.")
+        except (ValueError, TypeError) as exc:
+            message.update(str(exc)[:180])
+        except Exception as exc:
+            message.update("Geometry operation failed: " + type(exc).__name__)
+
     async def _open_geokit(self, row):
         href = row["href"]
         media = str(row.get("details", {}).get("type", "")).lower()
