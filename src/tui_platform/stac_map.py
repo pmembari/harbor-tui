@@ -52,7 +52,7 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
         return local_footprint(data, size, zoom, fit, center, fraction)
     try:
         args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi)
-        return maplibre_view._executor.submit(_cached_render, *args).result()
+        return _cached_render(*args)
     except Exception as exc:
         image = local_footprint(data, size, zoom, fit, center, fraction)
         image.info["render_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
@@ -78,7 +78,7 @@ def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch
     except (OSError, ValueError):
         pass
     directory.mkdir(parents=True, exist_ok=True)
-    return _render(data,mode,zoom,bearing,center,size,fit,percent/100,pitch,exaggeration,aoi,cache_dir=directory)
+    return maplibre_view._executor.submit(_render, data,mode,zoom,bearing,center,size,fit,percent/100,pitch,exaggeration,aoi,directory).result()
 
 
 
@@ -132,7 +132,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 window.stacReady=true;
               });
             }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction,"pitch":pitch,"exaggeration":exaggeration,"aoi":aoi or []})
-            page.wait_for_function("window.stacReady && map.loaded()",timeout=45000)
+            page.wait_for_function("window.stacReady",timeout=15000)
             from PIL import Image
             from io import BytesIO
             def capture():
@@ -147,7 +147,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 return capture()
             requested = max(1,min(100,round(fraction*100)))
             selected = None
-            for percent in [requested]+[n for n in range(1,101) if n != requested]:
+            for percent in [requested]:
                 path = cache_dir / f"{percent:03d}.png"
                 if path.exists() and percent != requested:
                     continue
@@ -155,7 +155,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                     map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.percent/100))});
                     if(a.mode==='3D')map.setTerrain(map.getZoom()>=5?{source:'dem',exaggeration:a.height}:null);
                 }""", {"percent":percent,"mode":mode,"height":exaggeration})
-                page.wait_for_function("map.loaded() && map.areTilesLoaded()",timeout=45000)
+                page.wait_for_function("map.loaded() && map.areTilesLoaded()",timeout=12000)
                 page.wait_for_timeout(150)
                 image = capture()
                 if "aoi_grid" in image.info:
