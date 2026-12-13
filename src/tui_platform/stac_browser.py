@@ -183,6 +183,13 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-sort": "Sort fields, e.g. -datetime,+eo:cloud_cover.",
+    "stac-filter": "Custom CQL2 text filter, e.g. eo:cloud_cover < 10 AND platform = 'sentinel-2a'.",
+    "stac-query": "JSON STAC Query object, e.g. {\"sar:instrument_mode\":{\"eq\":\"IW\"}}. Operators include eq, neq, lt, lte, gt, gte, in.",
+    "stac-platform": "Exact platform property, e.g. sentinel-2a.",
+    "stac-cloud": "Maximum cloud cover percentage (eo:cloud_cover), 0–100.",
+    "stac-ids": "Comma-separated exact STAC Item IDs.",
+    "stac-advanced-toggle": "Show optional item property filters and custom queries.",
     "stac-title": "STAC (SpatioTemporal Asset Catalog) organizes satellite imagery and other geospatial datasets into catalogs, collections, items and assets.",
     "stac-url": "Enter the HTTP(S) URL of a STAC API, catalog, collection or item JSON. Open loads its metadata.",
     "stac-open-url": "Load the STAC document at the URL using the active authentication profile.",
@@ -262,6 +269,13 @@ STAC_TOOLTIPS = {
 }
 
 STAC_PREREQUISITES = {
+    "stac-sort": "Optional; requires STAC Sort extension.",
+    "stac-filter": "Optional; requires server support for Filter extension and CQL2 text GET.",
+    "stac-query": "Optional; requires STAC Query extension.",
+    "stac-platform": "Optional; requires STAC Query extension.",
+    "stac-cloud": "Optional; requires server support for STAC Query extension.",
+    "stac-ids": "Optional; open Advanced search.",
+    "stac-advanced-toggle": "Open Search first.",
     "stac-title": "None.",
     "stac-url": "None.",
     "stac-open-url": "Enter a STAC URL; configure Auth first only for protected services.",
@@ -429,6 +443,7 @@ class StacBrowser(Vertical):
     #stac-search { height: auto; display: none; }
     #stac-search Horizontal, #stac-map-controls { height: 3; }
     #stac-search Input { width: 1fr; }
+    #stac-advanced { height: auto; display: none; }
     #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
@@ -522,6 +537,16 @@ class StacBrowser(Vertical):
                     yield Input(placeholder="Datetime or start/end", id="stac-datetime")
                     yield Input(value="20", id="stac-limit")
                     yield Button("Search", id="stac-search-run")
+                    yield Button("Advanced", id="stac-advanced-toggle")
+                with Vertical(id="stac-advanced"):
+                    with Horizontal():
+                        yield Input(placeholder="Item IDs, comma separated", id="stac-ids")
+                        yield Input(placeholder="Max cloud %", id="stac-cloud")
+                        yield Input(placeholder="Platform (e.g. sentinel-2a)", id="stac-platform")
+                    with Horizontal():
+                        yield Input(placeholder="Custom STAC Query JSON", id="stac-query")
+                        yield Input(placeholder="Sort: -datetime", id="stac-sort")
+                    yield Input(placeholder="CQL2 text filter (optional)", id="stac-filter")
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
@@ -652,6 +677,9 @@ class StacBrowser(Vertical):
                 panel.display = not panel.display
         elif control == "stac-search-toggle":
             panel = self.query_one("#stac-search")
+            panel.display = not panel.display
+        elif control == "stac-advanced-toggle":
+            panel = self.query_one("#stac-advanced")
             panel.display = not panel.display
         elif control == "stac-search-run":
             try:
@@ -796,6 +824,10 @@ class StacBrowser(Vertical):
         except ValueError:
             raise ValueError("Use limit 1–150 and valid west,south,east,north bbox") from None
         params["limit"] = str(limit)
+        from .stac_queries import advanced_parameters
+        for key in ("ids", "query", "filter", "filter-lang", "sortby"):
+            params.pop(key, None)
+        params.update(advanced_parameters(**{key: value(key) for key in ("ids", "cloud", "platform", "query", "filter", "sort")}))
         p = urlsplit(url)
         return urlunsplit((p.scheme,p.netloc,p.path,urlencode(params), ""))
 
