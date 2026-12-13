@@ -26,7 +26,15 @@ def footprints(doc):
 
 
 def render(data, mode, zoom, bearing, center, size, fit=False):
-    return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit).result()
+    # Mercator cannot represent the poles. Use a local geographic footprint
+    # diagram there, and whenever the remote basemap fails.
+    points = coordinates(data)
+    if any(abs(y) > 85 for x, y in points):
+        return local_footprint(data, size, zoom, fit, center)
+    try:
+        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit).result()
+    except Exception:
+        return local_footprint(data, size, zoom, fit, center)
 
 
 def _render(data, mode, zoom, bearing, center, size, fit=False):
@@ -38,9 +46,10 @@ def _render(data, mode, zoom, bearing, center, size, fit=False):
         try:
             page = browser.new_page(viewport={"width":size[0],"height":size[1]})
             page.set_content('<style>body{margin:0}#map{width:100vw;height:100vh}</style><div id="map"></div>')
+            page.add_style_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css")
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
-              window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,bearing:a.bearing,pitch:a.mode==='3D'?55:0,style:{version:8,sources:{sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
+              window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,bearing:a.bearing,pitch:a.mode==='3D'?55:0,style:{version:8,sources:{sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'background',type:'background',paint:{'background-color':'#263d50'}},{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
               map.on('load',()=>{
                 if(a.mode==='3D')map.setProjection({type:'globe'});
                 if(a.fit && a.data.features.length){
@@ -58,3 +67,68 @@ def _render(data, mode, zoom, bearing, center, size, fit=False):
             return Image.open(BytesIO(page.screenshot())).convert("RGB")
         finally:
             browser.close()
+
+
+def coordinates(data):
+    def walk(value):
+        if isinstance(value, (list, tuple)):
+            if len(value) >= 2 and all(isinstance(v, (int, float)) for v in value[:2]):
+                if all(math.isfinite(v) for v in value[:2]):
+                    yield tuple(value[:2])
+            else:
+                for child in value:
+                    yield from walk(child)
+    return [p for f in data.get("features", []) for p in walk(f.get("geometry", {}).get("coordinates", []))]
+
+
+def local_footprint(data, size, zoom=1, fit=True, center=(0, 0)):
+    from PIL import Image, ImageDraw
+    image = Image.new("RGB", size, "#263d50")
+    draw = ImageDraw.Draw(image)
+    points = coordinates(data)
+    if not points:
+        draw.text((12, 12), "No geographic footprint", fill="white")
+        return image
+    # Unwrap longitudes around the first coordinate, including the dateline.
+    anchor = points[0][0]
+    def unwrap(x):
+        return anchor + (x-anchor+180)%360-180
+    polar = any(abs(y)>85 for x,y in points)
+    sign = -1 if sum(y for x,y in points)<0 else 1
+    def project(p):
+        x,y = p[:2]
+        if polar:
+            radius = 90-sign*y
+            angle = math.radians(x-anchor)
+            return radius*math.sin(angle), -sign*radius*math.cos(angle)
+        return unwrap(x), y
+    projected = [project(p) for p in points]
+    xs, ys = zip(*projected)
+    cx, cy = (min(xs)+max(xs))/2, (min(ys)+max(ys))/2
+    w,h = size
+    scale = min(max(1,w-48)/max(max(xs)-min(xs),0.001),max(1,h-64)/max(max(ys)-min(ys),0.001))
+    if not fit:
+        scale *= 2**max(-4,min(4,zoom-1))
+    def pixel(p):
+        x,y = project(p)
+        return (w/2+(x-cx)*scale,h/2-(y-cy)*scale)
+    def shape(kind, coords):
+        if kind == "Polygon":
+            for ring in coords:
+                if len(ring)>=3:
+                    draw.polygon([pixel(p) for p in ring],fill="#316d80",outline="#55eaff",width=3)
+        elif kind == "MultiPolygon":
+            for polygon in coords:
+                shape("Polygon",polygon)
+        elif kind == "LineString":
+            if len(coords)>1:
+                draw.line([pixel(p) for p in coords],fill="#55eaff",width=3)
+        elif kind == "Point":
+            x,y=pixel(coords)
+            draw.ellipse((x-4,y-4,x+4,y+4),fill="#ffce54")
+    for f in data.get("features",[]):
+        g=f.get("geometry") or {}
+        shape(g.get("type"),g.get("coordinates",[]))
+    draw.text((10,8),"Polar footprint (local projection)" if polar else "Footprint (offline basemap fallback)",fill="white")
+    draw.text((10,h-18),"STAC geometry | no satellite imagery",fill="white")
+    return image
