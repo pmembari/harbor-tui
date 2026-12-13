@@ -29,6 +29,8 @@ DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_ROWS = 1020
 BATCH_SIZE = 1000
+PAGE_SIZE = 50
+COLUMN_ROWS = PAGE_SIZE // 2
 
 
 def resolve_href(base: str, href: str) -> str:
@@ -141,6 +143,20 @@ def asset_href(base: str, href: str) -> str:
     return url
 
 
+def next_batch_url(document: dict, base: str) -> str | None:
+    """Return a server-provided GET pagination URL, if available."""
+    for link in document.get("links", []) or []:
+        if not isinstance(link, dict) or link.get("rel") != "next":
+            continue
+        if str(link.get("method", "GET")).upper() != "GET":
+            continue
+        try:
+            return resolve_href(base, link.get("href", ""))
+        except ValueError:
+            continue
+    return None
+
+
 def catalog_rows(document: dict, url: str) -> list[dict]:
     """Build bounded, navigable rows for common STAC catalogs and API responses."""
     rows: list[dict] = []
@@ -168,9 +184,13 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
                 "href": _self_url(feature, url, fallback),
                 "details": feature, "navigate": True, "inline": feature,
             })
-    # The catalog's advertised links are authoritative; never invent a POST search.
+    # Listings handle their continuation link with the Next button rather
+    # than showing a fake extra entry on a 21st results page.
+    has_entries = isinstance(collections, list) or isinstance(features, list)
     rels = {"child": "Catalog", "item": "Item", "collection": "Collection",
-            "data": "Collections", "items": "Items", "next": "Next page"}
+            "data": "Collections", "items": "Items"}
+    if not has_entries:
+        rels["next"] = "Next page"
     used = {(r["href"], r["kind"]) for r in rows}
     for link in document.get("links", []) or []:
         if len(rows) >= MAX_ROWS:
@@ -258,7 +278,7 @@ STAC_TOOLTIPS = {
     "stac-collections": "Restrict results to collection IDs, separated by commas. Example: sentinel-2-l2a.",
     "stac-bbox": "Geographic search rectangle in WGS84: west,south,east,north. Example: 12,41,13,42. Use AOI / WKT to fill it from a polygon.",
     "stac-datetime": "Filter acquisition time using an ISO date or interval. Example: 2026-01-01/2026-01-31.",
-    "stac-limit": "Maximum requested items per search page, from 1 to 1000.",
+    "stac-limit": "STAC server request size (1–1000), independent of 50 visible records per browser page and 1000-record preloading.",
     "stac-search-run": "Send the current filters to the STAC GET search endpoint and display matching items.",
     "stac-current": "The currently opened STAC document and its URL.",
     "stac-map-2d": "Switch to a flat geographic map.",
@@ -285,7 +305,7 @@ STAC_TOOLTIPS = {
     "stac-table": "Single click: item zooms to footprint, collection opens, raster asset opens GeoKit, other assets show metadata. Open selected opens item contents.",
     "stac-table-right": "Single click: item zooms to footprint, collection opens, raster asset opens GeoKit, other assets show metadata. Open selected opens item contents.",
     "stac-page-prev": "Show the previous page of loaded entries.",
-    "stac-page-next": "Show the next page of loaded entries.",
+    "stac-page-next": "Show the next 50 cached entries, or explicitly fetch the next 1000-record batch when needed.",
     "stac-page-label": "Current page and total pages of loaded entries.",
     "stac-open-selected": "Open the highlighted collection or item, or inspect the selected asset.",
     "stac-copy": "Copy the selected document or asset URL to the clipboard.",
@@ -730,6 +750,7 @@ class StacBrowser(Vertical):
         self.selected_items = set()
         self.selection_anchor = None
         self.page_index = 0
+        self.next_batch_url = None
         self.selected_index = None
         self.back_stack: list[tuple[str, dict]] = []
         self.selected_href = ""
@@ -775,7 +796,7 @@ class StacBrowser(Vertical):
                     yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
                     yield Input(placeholder="Datetime or start/end", id="stac-datetime")
                     yield Button("Calendar", id="stac-calendar")
-                    yield Input(value="1000", id="stac-limit")
+                    yield Input(value="50", id="stac-limit")
                     yield Button("Search", id="stac-search-run")
                     yield Button("Advanced", id="stac-advanced-toggle")
                 with Vertical(id="stac-advanced"):
@@ -894,9 +915,9 @@ class StacBrowser(Vertical):
         self.page_index = page
         self._show_page()
         if selected is not None and 0 <= selected < len(self.rows):
-            offset = selected % 20
-            table = self.query_one("#stac-table" if offset < 10 else "#stac-table-right", DataTable)
-            table.move_cursor(row=offset % 10)
+            offset = selected % PAGE_SIZE
+            table = self.query_one("#stac-table" if offset < COLUMN_ROWS else "#stac-table-right", DataTable)
+            table.move_cursor(row=offset % COLUMN_ROWS)
             self.selected_index = selected
             self.selected_href = self.rows[selected]["href"]
             self._inspect(self.rows[selected]["details"])
@@ -1020,8 +1041,13 @@ class StacBrowser(Vertical):
         elif control in ("stac-page-prev", "stac-page-next"):
             if control.endswith("prev"):
                 self.page_index = max(0, self.page_index-1)
-            elif (self.page_index+1)*20 < len(self.rows):
+            elif (self.page_index+1)*PAGE_SIZE < len(self.rows):
                 self.page_index += 1
+            elif self.next_batch_url and not self.loading:
+                # Fetch the next batch only when the user explicitly requests it.
+                self.run_worker(self._navigate(self.next_batch_url),
+                                group="stac-navigation", exclusive=True)
+                return
             self._show_page()
         elif control == "stac-auth":
             if not self.loading:
@@ -1481,6 +1507,7 @@ class StacBrowser(Vertical):
             self.current_url = ""
             self.document = {}
             self.rows = []
+            self.next_batch_url = None
             self.selected_items.clear()
             self.selection_anchor = None
             self.selected_href = ""
@@ -1555,6 +1582,10 @@ class StacBrowser(Vertical):
                 except ValueError:
                     pass
         self.rows = catalog_rows(document, url)
+        self.next_batch_url = next_batch_url(document, url) if (
+            isinstance(document.get("features"), list)
+            or isinstance(document.get("collections"), list)
+        ) else None
         self.selected_items.clear()
         self.selection_anchor = None
         self._sort_nearby()
@@ -1571,18 +1602,20 @@ class StacBrowser(Vertical):
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
         self.query_one("#stac-status", Static).update(
-            str(len(self.rows)) + " entries. Select a row to inspect; Enter to open."
+            f"{len(self.rows)} entries preloaded · 50 per page. "
+            + ("Use Next batch after the last page." if self.next_batch_url
+               else "All available entries loaded.")
             if self.rows else "No browsable links or assets in this document."
         )
 
     def _show_page(self):
         self.selected_index = None
         self.selected_href = self.current_url
-        start = self.page_index * 20
-        for offset, name in ((0, "stac-table"), (10, "stac-table-right")):
+        start = self.page_index * PAGE_SIZE
+        for offset, name in ((0, "stac-table"), (COLUMN_ROWS, "stac-table-right")):
             table = self.query_one("#"+name, DataTable)
             table.clear()
-            for index in range(start+offset, min(start+offset+10, len(self.rows))):
+            for index in range(start+offset, min(start+offset+COLUMN_ROWS, len(self.rows))):
                 row = self.rows[index]
                 details = row["details"]
                 label = details.get("id") or row["title"]
@@ -1590,11 +1623,15 @@ class StacBrowser(Vertical):
                     label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
                 prefix = "✓ " if row["href"] in self.selected_items else "  "
                 table.add_row(prefix + str(label), key=str(index))
-        pages = max(1, (len(self.rows)+19)//20)
-        self.query_one("#stac-page-label", Static).update(f"Page {self.page_index+1}/{pages}")
+        pages = max(1, (len(self.rows)+PAGE_SIZE-1)//PAGE_SIZE)
+        self.query_one("#stac-page-label", Static).update(
+            f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded"
+        )
         self.query_one("#stac-list-back", Button).disabled = not self.back_stack
         self.query_one("#stac-page-prev", Button).disabled = self.page_index == 0
-        self.query_one("#stac-page-next", Button).disabled = self.page_index+1 >= pages
+        next_button = self.query_one("#stac-page-next", Button)
+        next_button.disabled = self.page_index+1 >= pages and not self.next_batch_url
+        next_button.label = "Next batch" if self.page_index+1 >= pages and self.next_batch_url else "Next"
 
     def _selected(self, event) -> dict | None:
         if event.data_table.id not in ("stac-table", "stac-table-right"):
