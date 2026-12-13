@@ -2,7 +2,7 @@
 
 TUI Platform includes a small **read-only STAC browser** for public static catalogs and basic STAC API endpoints. It is inspired by the discovery experience in [Radiant Earth's STAC Browser](https://github.com/radiantearth/stac-browser), but **does not embed, bundle, or install** that Vue application.
 
-No additional dependencies, Node.js, Chromium, raster libraries, or map renderer are required for browsing metadata.
+Browsing STAC metadata does not require Node.js or Chromium. AOI/WKT operations use the lightweight Python geometry libraries Shapely and PyProj. The optional 2D/3D map uses the existing GeoKit renderer.
 
 ## Open a catalog
 
@@ -23,9 +23,9 @@ The STAC pane does **not** require a Harbor or AWS login. Switching tabs preserv
 - Displays item metadata and HTTP(S), S3 and GCS asset links for copying, without downloading imagery. Only HTTP(S) links can be followed for STAC JSON.
 - Uses an existing core dependency (`httpx`), with HTTP timeouts, a 2 MiB response limit and at most 150 visible rows.
 - HTTPS is recommended. URL-embedded credentials and non-HTTP(S) STAC documents are not supported.
-- The browser is intentionally simple: **no POST search or automatic asset import into GeoKit**.
+- The native browser stays lightweight; POST-based STAC search is not supported. Selecting a compatible GeoTIFF/COG asset allows you to open the shared GeoKit raster editor.
 
-For richer catalog search, map previews and search filters, use the [full STAC Browser](https://github.com/radiantearth/stac-browser) separately in a web browser. STAC asset URLs can be copied into an appropriate downstream application; they are not opened or fetched automatically.
+The native interface includes collection/item browsing, GET search filters, footprints and an optional raster editor. For functionality not implemented here, the full [STAC Browser](https://github.com/radiantearth/stac-browser) remains an alternative.
 
 ## Authentication profiles
 
@@ -39,4 +39,37 @@ Config fields: STAC_ENDPOINT_MAIN, STAC_ENDPOINT_RESULTS, IAM_URL, IAM_CLIENT_ID
 
 Expand Search, use the advertised GET search URL (or enter it manually), and enter comma-separated collection IDs, bbox west,south,east,north, datetime or interval, and limit 1–150. Search uses the active authentication profile. Static catalogs without a search endpoint can still be browsed. Select a row to inspect its complete JSON; Document JSON returns to the current document and Copy JSON copies the inspected object.
 
-Select Map to enable the optional GeoKit MapLibre footprint view. Choose 2D or 3D, pan, zoom, rotate or Fit. Kitty or Sixel and the existing optional Chromium runtime are required. The map uses EOX satellite tiles and displays footprints, not asset imagery. Rendering currently starts a separate browser page per update; terrain and direct raster asset previews are not included.
+Select Map to enable the optional GeoKit MapLibre footprint view. Choose 2D or 3D, pan, zoom, rotate or Fit. Kitty or Sixel and the existing optional Chromium runtime are required. The 2D footprint map uses OpenStreetMap; the 3D view uses satellite imagery. Use **GeoKit** on a selected compatible raster asset for raster visualization. The map uses cached frames when available.
+
+## AOI / WKT operations (GEO-WKT workflow)
+
+The **AOI / WKT** tab is inside the right-hand STAC inspector, next to **Collections / Items** and **Information**. It follows the geometry recipes in [GEO-WKT](https://github.com/pmembari/GEO-WKT) without opening a new application.
+
+1. Open a STAC Item, then select **AOI / WKT** and **From STAC** to extract its geometry as WKT. For collections without item geometry, the spatial extent is converted to a rectangular geometry.
+2. Alternatively, select **Draw AOI** above the map, click at least three vertices, choose **Finish**, and click **From drawing** in the AOI/WKT tab.
+3. Review or paste WKT in the editor. Its **Source EPSG** defaults to **4326** because STAC Item and drawn AOI geographic geometry uses WGS84.
+4. Enter a **Target EPSG** (for example **3857** or **32622**) and select **Reproject WKT**. The result is displayed separately so the source geometry is preserved.
+5. Select **To GeoJSON** to produce WGS84 (EPSG:4326) GeoJSON, or **Copy result** to copy the converted geometry.
+6. Select **On map** to apply a single Polygon without holes as the AOI layer; this redraws locally without loading another map frame.
+7. Select **Search bbox** to populate the STAC GET search bounding-box field from your AOI. Click the main **Search** button to run the query; the operation does not automatically transmit the AOI.
+
+These operations run locally and do not send WKT/GeoJSON to any external service. **Search bbox** uses the geometry bounds, not an exact polygon intersection filter. Uploaded/pasted WKT is treated as data, and EPSG transformations use explicit coordinate reference systems. Feature-based STAC Items use their geometry; catalogs with no geometry or extent cannot be converted.
+
+### Example: Sentinel-2 item to UTM WKT
+
+Open a Sentinel-2 Item, click **AOI / WKT → From STAC**, set Source EPSG to `4326` and Target EPSG to the appropriate UTM zone (for example `32622` for UTM zone 22N), then click **Reproject WKT**. **Copy result** copies the projected WKT. Choose **To GeoJSON** instead to obtain a WGS84 GeoJSON geometry.
+
+### Run locally
+
+```bash
+git switch develop
+git pull origin develop
+python -m pip install -e '.[raster]'
+kitty --hold tui-platform
+```
+
+Unit tests for local geometry operations:
+
+```bash
+python -m pytest tests/test_geo_operations.py -v
+```
