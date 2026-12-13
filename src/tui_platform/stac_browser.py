@@ -736,7 +736,7 @@ class StacBrowser(Vertical):
     #stac-toolbar Input { width: 1fr; }
     #stac-toolbar Button { width: auto; min-width: 8; margin-left: 1; }
     #stac-current { height: 1; color: #94a3b8; }
-    #stac-body { height: 1fr; min-height: 5; }
+    #stac-body { height: 1fr; min-height: 5; layers: base inspector; }
     #stac-search { height: auto; display: none; }
     #stac-search Horizontal, #stac-map-controls { height: 3; }
     #stac-search Input { width: 1fr; min-width: 0; }
@@ -747,7 +747,7 @@ class StacBrowser(Vertical):
     #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-left { width: 1fr; height: 1fr; }
+    #stac-left { layer: base; width: 100%; height: 1fr; }
     #stac-tables { height: 1fr; min-height: 4; }
     #stac-table, #stac-table-right { width: 1fr; height: 100%; }
     #stac-list-navigation { height: 3; }
@@ -767,7 +767,7 @@ class StacBrowser(Vertical):
     #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
-    #stac-inspector { width: 3fr; }
+    #stac-inspector { width: 48%; }
     #stac-actions { height: 3; }
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
@@ -781,9 +781,10 @@ class StacBrowser(Vertical):
     #stac-zoom-label { width: 100%; height: 10; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
-    #stac-inspector { width: 3fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
+    #stac-inspector { layer: inspector; dock: right; width: 48%; min-width: 32; height: 85%; margin: 4 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
     #stac-inspector-tabs { height: 3; }
     #stac-inspector-tabs Button { width: 1fr; min-width: 0; }
+    #stac-inspector-close { width: 5; min-width: 3; }
     #stac-list-panel, #stac-info-panel, #stac-info-scroll { height: 1fr; }
     #stac-info-panel { display: none; }
     #stac-aoi-panel { display: none; height: 1fr; }
@@ -908,6 +909,7 @@ class StacBrowser(Vertical):
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
                         yield Button("AOI / WKT", id="stac-aoi-tab")
+                        yield Button("×", id="stac-inspector-close")
                     with Vertical(id="stac-list-panel"):
                         yield Static("Collections / STAC items / Assets", id="stac-list-title")
                         with Horizontal(id="stac-tables"):
@@ -1088,6 +1090,11 @@ class StacBrowser(Vertical):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         control = event.button.id
+        if control == "stac-inspector-close":
+            self.query_one("#stac-inspector").display = False
+            self.query_one("#stac-focus-map", Button).label = "Restore"
+            self.call_after_refresh(self._refresh_map_view)
+            return
         if control in ("stac-menu-browse", "stac-menu-details", "stac-menu-aoi-panel"):
             self.query_one("#stac-inspector").display = True
             self.query_one("#stac-focus-map", Button).label = "Focus"
@@ -1705,6 +1712,8 @@ class StacBrowser(Vertical):
         self._show_page()
         self._inspect(document)
         self._inspector_tab(False)
+        self.query_one("#stac-inspector").display = True
+        self.query_one("#stac-focus-map", Button).label = "Focus"
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
         self.query_one("#stac-status", Static).update(
