@@ -19,6 +19,7 @@ nav:
       - Harbor and AWS workspaces: tutorials/workspaces-platform.md
       - Unified workspace: tutorials/unified-workspace.md
       - GeoKit mapping: tutorials/geokit.md
+      - STAC browser: tutorials/stac-browser.md
       - Artifact workflows: tutorials/artifact-workflows.md
       - Platform engineering workflows: tutorials/workflows-platform.md
   - How-to guides:
