@@ -4,17 +4,11 @@ from .aws import maplibre_view
 
 
 def footprints(doc):
-    import pystac
     features = doc.get("features", doc.get("collections", [doc]))
     result = []
     for item in features[:150]:
-        try:
-            if item.get("type") == "Feature":
-                item = pystac.Item.from_dict(item).to_dict()
-            elif item.get("type") == "Collection":
-                item = pystac.Collection.from_dict(item).to_dict()
-        except (ValueError, KeyError, TypeError, pystac.STACError):
-            pass
+        if not isinstance(item, dict):
+            continue
         geometry = item.get("geometry")
         if geometry:
             result.append({"type": "Feature", "geometry": geometry, "properties": {}})
@@ -53,8 +47,10 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
         mode = "3D"
     try:
         return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi).result()
-    except Exception:
-        return local_footprint(data, size, zoom, fit, center, fraction)
+    except Exception as exc:
+        image = local_footprint(data, size, zoom, fit, center, fraction)
+        image.info["render_error"] = type(exc).__name__
+        return image
 
 
 def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
@@ -71,7 +67,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
             page.evaluate("""a => {
               window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,center:a.center,zoom:a.zoom,bearing:a.bearing,minZoom:-2,pitch:a.mode==='3D'?a.pitch:0,style:{version:8,sources:{dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
               map.on('load',()=>{
-                if(a.mode==='3D'){map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});}
+                if(a.mode==='3D'){map.setProjection({type:'globe'});if(typeof map.setSky==='function')map.setSky({'sky-color':'#050914','horizon-color':'#050914','fog-color':'#050914','atmosphere-blend':0});}
                 if(a.fit && a.data.features.length){
                   const bounds=new maplibregl.LngLatBounds();
                   function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],c[1]]);else c.forEach(walk);}
