@@ -1,5 +1,10 @@
 """Optional footprint map using the existing GeoKit browser runtime."""
 import math
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
 from .aws import maplibre_view
 
 
@@ -43,14 +48,42 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
     # Mercator cannot represent the poles. Use a local geographic footprint
     # diagram there, and whenever the remote basemap fails.
     points = coordinates(data)
-    if any(abs(y) > 85 for x, y in points):
-        mode = "3D"
+    if mode == "2D" and any(abs(y) > 85 for x, y in points):
+        return local_footprint(data, size, zoom, fit, center, fraction)
     try:
-        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi).result()
+        args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi)
+        if mode != "3D":
+            return maplibre_view._executor.submit(_render, *args).result()
+        return maplibre_view._executor.submit(_cached_render, *args).result()
     except Exception as exc:
         image = local_footprint(data, size, zoom, fit, center, fraction)
         image.info["render_error"] = type(exc).__name__
         return image
+
+
+def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi):
+    from PIL import Image
+    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache") / "tui-platform" / "stac-3d"
+    key = hashlib.sha256(json.dumps([2,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi], sort_keys=True).encode()).hexdigest()
+    path = root / (key + ".png")
+    try:
+        with Image.open(path) as cached:
+            return cached.convert("RGB")
+    except (OSError, ValueError):
+        pass
+    image = _render(data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration,aoi)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=root, suffix=".png", delete=False) as tmp:
+            temporary = Path(tmp.name)
+        try:
+            image.save(temporary, format="PNG")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return image
 
 
 def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
@@ -61,13 +94,28 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
         browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
         try:
             page = browser.new_page(viewport={"width":size[0],"height":size[1]})
-            page.set_content('<style>body{margin:0;background:#050914}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
+            import random
+            import base64
+            from PIL import Image, ImageDraw
+            from io import BytesIO
+            sky = Image.new("RGB", tuple(size), "#050914")
+            if mode == "3D":
+                rng = random.Random(42)
+                draw = ImageDraw.Draw(sky)
+                for _ in range(max(100, size[0]*size[1]//1200)):
+                    x,y = rng.randrange(size[0]),rng.randrange(size[1])
+                    shade = rng.randint(90,230)
+                    draw.point((x,y), fill=(shade,shade, min(255,shade+20)))
+            buffer = BytesIO()
+            sky.save(buffer, format="PNG")
+            uri = base64.b64encode(buffer.getvalue()).decode()
+            page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_style_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css")
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
               window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,center:a.center,zoom:a.zoom,bearing:a.bearing,minZoom:-2,pitch:a.mode==='3D'?a.pitch:0,style:{version:8,sources:{dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
               map.on('load',()=>{
-                if(a.mode==='3D'){map.setProjection({type:'globe'});if(typeof map.setSky==='function')map.setSky({'sky-color':'#050914','horizon-color':'#050914','fog-color':'#050914','atmosphere-blend':0});}
+                if(a.mode==='3D'){map.setProjection({type:'globe'});if(typeof map.setSky==='function')map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});}
                 if(a.fit && a.data.features.length){
                   const bounds=new maplibregl.LngLatBounds();
                   function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],c[1]]);else c.forEach(walk);}
