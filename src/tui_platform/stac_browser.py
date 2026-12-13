@@ -714,12 +714,15 @@ class StacBrowser(Vertical):
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
     #stac-left { width: 7fr; height: 1fr; }
-    #stac-tables { height: 11; min-height: 11; }
-    #stac-table, #stac-table-right { width: 1fr; height: 11; }
+    #stac-tables { height: 1fr; min-height: 4; }
+    #stac-table, #stac-table-right { width: 1fr; height: 100%; }
     #stac-list-navigation { height: 3; }
     #stac-list-navigation Button { width: 1fr; min-width: 0; }
     #stac-pages { height: 3; }
-    #stac-pages Button { width: 1fr; }
+    #stac-pages Button { width: 1fr; min-width: 0; }
+    #stac-selection-actions { height: 3; }
+    #stac-selection-actions Button { width: 1fr; min-width: 0; padding: 0; }
+    #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
     #stac-navigation { layer: navigation; dock: right; width: 15; height: auto; max-height: 100%; background: #202a34; }
@@ -753,7 +756,7 @@ class StacBrowser(Vertical):
     #stac-aoi-crs Input { width: 1fr; }
     #stac-aoi-description { height: auto; color: #94a3b8; }
     #stac-aoi-message { height: auto; color: #5eead4; }
-    #stac-open-selected { width: 100%; }
+    #stac-open-selected { width: 1fr; }
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
     #stac-status { height: 1; color: #fbbf24; }
@@ -860,15 +863,16 @@ class StacBrowser(Vertical):
                             yield StacEntryTable(id="stac-table", cursor_type="row")
                             yield StacEntryTable(id="stac-table-right", cursor_type="row")
                         with Horizontal(id="stac-pages"):
-                            yield Button("Previous", id="stac-page-prev")
+                            yield Button("‹ Previous", id="stac-page-prev")
                             yield Static("Page 1", id="stac-page-label")
                             yield Button("Next", id="stac-page-next")
                         with Horizontal(id="stac-list-navigation"):
                             yield Button("Back", id="stac-list-back")
-                            yield Button("Item contents", id="stac-open-selected")
-                        yield Button("Zoom to footprints", id="stac-zoom-footprint")
-                        yield Button("Sort nearby", id="stac-sort-nearby")
-                        yield Button("Clear selection", id="stac-clear-selection")
+                            yield Button("Open item", id="stac-open-selected")
+                        with Horizontal(id="stac-selection-actions"):
+                            yield Button("Fit map", id="stac-zoom-footprint")
+                            yield Button("Sort nearby", id="stac-sort-nearby")
+                            yield Button("Clear", id="stac-clear-selection")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
                             yield Button("Back", id="stac-info-back")
@@ -1567,6 +1571,12 @@ class StacBrowser(Vertical):
             target = resolve_href(url, url)
             parts = urlsplit(target)
             params = dict(parse_qsl(parts.query))
+            if parts.path.rstrip("/").endswith(("/items", "/search")) and "limit" not in params:
+                params["limit"] = str(PAGE_SIZE)
+                target = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), ""))
+            elif parts.path.rstrip("/").endswith("/collections") and "limit" not in params:
+                params["limit"] = str(COLLECTION_PAGE_SIZE)
+                target = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), ""))
             dates = params.get("datetime", "").split(",")
             if len(dates) > 1:
                 if len(dates) > 31:
