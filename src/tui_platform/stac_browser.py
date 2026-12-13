@@ -1174,6 +1174,9 @@ class StacBrowser(Vertical):
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
             widget.styles.width = fit_w
             widget.styles.height = fit_h
+            if image.info.get("camera_center") is not None:
+                self.map_center = image.info["camera_center"]
+                self.map_zoom = image.info["camera_zoom"]
             self._map_base_image = image
             self.aoi_grid = image.info.get("aoi_grid")
             self._paint_aoi()
