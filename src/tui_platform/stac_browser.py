@@ -51,10 +51,13 @@ def resolve_href(base: str, href: str) -> str:
     return url
 
 
-async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None) -> dict:
+async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None, client=None) -> dict:
     """Fetch bounded JSON with explicit redirect limits; never fetch assets."""
     current = resolve_href(url, url)
-    async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+    if client is None:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as owned:
+            return await fetch_stac(url, max_bytes=max_bytes, auth=auth, client=owned)
+    if client is not None:
         for _ in range(4):
             headers = {"Accept": "application/geo+json, application/json"}
             if auth is not None:
@@ -86,9 +89,14 @@ async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None) -> dict
     raise ValueError("Too many STAC redirects")
 
 
-async def fetch_batch(url, auth=None, limit=BATCH_SIZE):
+async def fetch_batch(url, auth=None, limit=BATCH_SIZE, on_progress=None):
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+        return await _fetch_batch(url, auth, limit, on_progress, client)
+
+
+async def _fetch_batch(url, auth, limit, on_progress, client):
     """Follow advertised GET pagination, retaining up to one batch."""
-    document = await fetch_stac(url, auth=auth)
+    document = await fetch_stac(url, auth=auth, client=client)
     key = next((k for k in ("features", "collections") if isinstance(document.get(k), list)), None)
     if key is None:
         return document
@@ -96,6 +104,16 @@ async def fetch_batch(url, auth=None, limit=BATCH_SIZE):
     page = document
     current = url
     seen = {url}
+    def snapshot():
+        result = dict(document)
+        result[key] = list(entries)
+        result["links"] = [l for l in document.get("links", []) if l.get("rel") != "next"]
+        for link in page.get("links", []):
+            if link.get("rel") == "next":
+                result["links"].append(dict(link, href=resolve_href(current, link["href"])))
+        return result
+    if on_progress:
+        on_progress(snapshot())
     while len(entries) < limit:
         link = next((l for l in page.get("links", []) if l.get("rel") == "next" and l.get("method", "GET").upper() == "GET"), None)
         if not link:
@@ -105,7 +123,7 @@ async def fetch_batch(url, auth=None, limit=BATCH_SIZE):
             break
         seen.add(target)
         try:
-            following = await fetch_stac(target, auth=auth)
+            following = await fetch_stac(target, auth=auth, client=client)
         except (ValueError, httpx.HTTPError):
             break
         extra = following.get(key, [])
@@ -116,6 +134,8 @@ async def fetch_batch(url, auth=None, limit=BATCH_SIZE):
             break
         entries.extend(extra)
         page, current = following, target
+        if on_progress:
+            on_progress(snapshot())
     result = dict(document)
     result[key] = entries
     result["links"] = [l for l in document.get("links", []) if l.get("rel") != "next"]
@@ -801,7 +821,7 @@ class StacBrowser(Vertical):
                     yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
                     yield Input(placeholder="Datetime or start/end", id="stac-datetime")
                     yield Button("Calendar", id="stac-calendar")
-                    yield Input(value="50", id="stac-limit")
+                    yield Input(value="250", id="stac-limit")
                     yield Button("Search", id="stac-search-run")
                     yield Button("Advanced", id="stac-advanced-toggle")
                 with Vertical(id="stac-advanced"):
@@ -1531,6 +1551,7 @@ class StacBrowser(Vertical):
 
     async def _navigate(self, url: str) -> None:
         self.loading = True
+        displayed = None
         status = self.query_one("#stac-status", Static)
         status.update("Reading STAC batch… (workspace remains available)")
         try:
@@ -1555,7 +1576,27 @@ class StacBrowser(Vertical):
                 document["features"] = list(merged.values())[:BATCH_SIZE]
                 document["links"] = [l for l in document.get("links",[]) if l.get("rel") != "next"]
             else:
-                document = await fetch_batch(target, auth=self.auth)
+                def progress(partial):
+                    nonlocal displayed
+                    if displayed is None:
+                        if self.current_url:
+                            self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
+                        self._show(target, partial)
+                        displayed = partial
+                    elif self.document is displayed:
+                        # Keep existing row order and selection stable during preload.
+                        old = {(row['kind'], row['href']) for row in self.rows}
+                        self.rows.extend(row for row in catalog_rows(partial, target)
+                                         if (row['kind'], row['href']) not in old)
+                        self.document = self.map_doc = displayed = partial
+                        self.next_batch_url = next_batch_url(partial, target)
+                        selected = self.selected_index
+                        href = self.selected_href
+                        self._show_page()
+                        self.selected_index, self.selected_href = selected, href
+                    if self.document is displayed:
+                        status.update(f"Preloading: {len(self.rows)}/{BATCH_SIZE} · browse cached pages")
+                document = await fetch_batch(target, auth=self.auth, on_progress=progress)
         except (ValueError, httpx.HTTPError) as exc:
             if isinstance(exc, httpx.HTTPStatusError):
                 reason = "HTTP " + str(exc.response.status_code)
@@ -1570,6 +1611,11 @@ class StacBrowser(Vertical):
             return
         finally:
             self.loading = False
+        if displayed is not None:
+            if self.document is displayed:
+                status.update(f"{len(self.rows)} entries cached · {display_page_size(self.document)} per page")
+                self._show_page()
+            return
         if self.current_url:
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
         self._show(target, document)
@@ -1710,7 +1756,7 @@ class StacBrowser(Vertical):
             self._activate_row(row, getattr(event, "stac_ctrl", False), getattr(event, "stac_shift", False))
 
     def _activate_row(self, row, ctrl=False, shift=False):
-        if self.loading:
+        if self.loading and not self.rows:
             return
         self.selected_href = row["href"]
         self._inspect(row["details"])
@@ -1750,6 +1796,9 @@ class StacBrowser(Vertical):
 
     def _open_row(self, row):
         if row.get("inline") is not None:
+            if self.loading:
+                self.workers.cancel_group(self, "stac-navigation")
+                self.loading = False
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
             self._show(row["href"], row["inline"])
         elif row is not None and row["navigate"]:
