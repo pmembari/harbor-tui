@@ -607,6 +607,40 @@ class StacDateCalendar(ModalScreen):
             self.dismiss(None)
 
 
+class StacHoverMenu(Vertical):
+    """Hover or keyboard-activate a compact action category."""
+    def __init__(self, label, **kwargs):
+        super().__init__(**kwargs)
+        self.menu_label = label
+
+    def compose(self):
+        yield Button(self.menu_label + " ▾", classes="stac-menu-trigger")
+
+    def on_mount(self):
+        trigger = self.query_one(".stac-menu-trigger")
+        self.move_child(trigger, before=0)
+        self._set_open(False)
+
+    def _set_open(self, opened):
+        self.set_class(opened, "menu-open")
+        for child in self.children:
+            if not child.has_class("stac-menu-trigger"):
+                child.display = opened
+
+    def on_enter(self, event):
+        self._set_open(True)
+
+    def on_leave(self, event):
+        self._set_open(False)
+
+    def on_button_pressed(self, event):
+        if event.button.has_class("stac-menu-trigger"):
+            event.stop()
+            self._set_open(not self.has_class("menu-open"))
+        else:
+            self._set_open(False)
+
+
 class StacEntryTable(DataTable):
     """Use Textual's native row selection dispatch for mouse and keyboard."""
     pass
@@ -713,7 +747,7 @@ class StacBrowser(Vertical):
     #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-left { width: 7fr; height: 1fr; }
+    #stac-left { width: 1fr; height: 1fr; }
     #stac-tables { height: 1fr; min-height: 4; }
     #stac-table, #stac-table-right { width: 1fr; height: 100%; }
     #stac-list-navigation { height: 3; }
@@ -725,12 +759,12 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: right; width: 15; height: auto; max-height: 100%; background: #202a34; }
+    #stac-navigation { layer: navigation; dock: right; width: 9; height: auto; max-height: 100%; background: #202a34; }
     #stac-pan-label { height: 1; text-align: center; }
     #stac-pan-step { height: 3; width: 100%; }
     #stac-navigation Horizontal { height: 3; }
     #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
-    #stac-map-frame { layers: base navigation; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
+    #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
     #stac-inspector { width: 3fr; }
@@ -738,7 +772,11 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
+    #stac-map-controls { layer: menus; dock: top; width: 100%; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
+    StacHoverMenu { width: 1fr; height: auto; background: #263238; border: round #46565e; }
+    StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
+    StacHoverMenu Button:hover { background: #40515a; }
+    StacHoverMenu.menu-open { background: #263238; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
     #stac-zoom-label { width: 100%; height: 10; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
@@ -833,9 +871,6 @@ class StacBrowser(Vertical):
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
                     with Vertical(id="stac-map"):
-                        with Horizontal(id="stac-map-controls"):
-                            for label, key in [("2D","2d"),("3D","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height"),("Draw AOI","draw"),("Undo","undo"),("Clear","clear")]:
-                                yield Button(label, id="stac-map-"+key)
                         with Vertical(id="stac-map-frame"):
                             from .aws.app import TGPImage, SixelImage, native_backend
                             image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
@@ -843,13 +878,29 @@ class StacBrowser(Vertical):
                                 yield image_type(id="stac-map-image")
                             else:
                                 yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
+                            with Horizontal(id="stac-map-controls"):
+                                with StacHoverMenu("View", id="stac-menu-view"):
+                                    for label, key in [("2D map","2d"),("3D globe","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
+                                        yield Button(label, id="stac-map-"+key)
+                                with StacHoverMenu("Navigation", id="stac-menu-nav"):
+                                    for label,key in [("Pan north","up"),("Pan south","down"),("Pan west","left"),("Pan east","right"),("Fit map","fit"),("Zoom out","minus"),("Zoom in","plus")]:
+                                        yield Button(label,id="stac-map-"+key)
+                                    yield Static("Pan step °", id="stac-pan-label")
+                                    yield Input(value="5", id="stac-pan-step", type="number")
+                                with StacHoverMenu("AOI", id="stac-menu-aoi"):
+                                    for label,key in [("Draw AOI","draw"),("Undo drawing","undo"),("Clear drawing","clear")]:
+                                        yield Button(label,id="stac-map-"+key)
+                                    yield Button("AOI / WKT", id="stac-menu-aoi-panel")
+                                with StacHoverMenu("Items", id="stac-menu-items"):
+                                    yield Button("Browse items", id="stac-menu-browse")
+                                    yield Button("Item details", id="stac-menu-details")
+                                    yield Button("Fit selected", id="stac-menu-fit")
+                                    yield Button("Clear selection", id="stac-menu-clear")
+                                with StacHoverMenu("Tools", id="stac-menu-tools"):
+                                    yield Button("GeoKit", id="stac-menu-geokit")
+                                    yield Button("History", id="stac-menu-history")
+                                    yield Button("Copy diagnostics", id="stac-menu-copy")
                             with Vertical(id="stac-navigation"):
-                                for controls in [[("↑","up")],[("←","left"),("Fit","fit"),("→","right")],[("↓","down")],[("−","minus"),("+","plus")]]:
-                                    with Horizontal():
-                                        for label,key in controls:
-                                            yield Button(label,id="stac-map-"+key)
-                                yield Static("Pan step °", id="stac-pan-label")
-                                yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
@@ -913,7 +964,9 @@ class StacBrowser(Vertical):
             self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
         self.query_one("#stac-search").display = False
-        self.query_one("#stac-map").display = False
+        self.query_one("#stac-map").display = True
+        self.query_one("#stac-inspector").display = False
+        self.query_one("#stac-focus-map", Button).label = "Restore"
 
 
     def _inspector_tab(self, info: bool, aoi: bool = False) -> None:
@@ -1035,6 +1088,18 @@ class StacBrowser(Vertical):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         control = event.button.id
+        if control in ("stac-menu-browse", "stac-menu-details", "stac-menu-aoi-panel"):
+            self.query_one("#stac-inspector").display = True
+            self.query_one("#stac-focus-map", Button).label = "Focus"
+            self._inspector_tab(control == "stac-menu-details", aoi=control == "stac-menu-aoi-panel")
+            self.call_after_refresh(self._refresh_map_view)
+            return
+        if control in ("stac-menu-history", "stac-menu-copy"):
+            method = getattr(self.app, "_open_diagnostic_history" if control.endswith("history") else "_copy_diagnostics", None)
+            if method:
+                method()
+            return
+        control = {"stac-menu-fit":"stac-zoom-footprint", "stac-menu-clear":"stac-clear-selection", "stac-menu-geokit":"stac-geokit"}.get(control, control)
         if control == "stac-undo":
             self.action_undo_workspace()
             return
