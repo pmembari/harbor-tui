@@ -51,6 +51,9 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
     if mode == "2D" and points and all(abs(y) > 85 for x, y in points):
         return local_footprint(data, size, zoom, fit, center, fraction)
     try:
+        if mode == "2D":
+            from .stac_tiles import render as render_tiles
+            return render_tiles(data, zoom, bearing, center, size, fit, fraction, points)
         args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi)
         return _cached_render(*args)
     except Exception as exc:
