@@ -261,6 +261,54 @@ class PlatformWorkspace(AwsBrowser):
         }
         self.history_index = 0
 
+    def _diagnostic_snapshot(self):
+        # Never serialize widget text, URLs, credentials, resource names or raw logs.
+        platform = getattr(self, "active_platform", "aws")
+        browser = self.query(StacBrowser)
+        stac = browser.first() if browser else None
+        state = {"workspace": platform if platform in ("aws", "harbor", "stac") else "other",
+                 "raster_open": bool(getattr(self, "stac_raster_open", False))}
+        if platform == "stac" and stac is not None:
+            state.update(page=stac.page_index + 1, rows=len(stac.rows),
+                         selected=len(stac.selected_items), preloading=bool(stac.loading),
+                         map_mode="3D" if stac.map_mode == "3D" else "2D")
+        elif platform == "harbor":
+            pane = self.harbor_pane
+            state.update(rows=len(pane.rows) if pane else 0)
+        else:
+            state.update(connected=bool(getattr(self, "aws_connected", False)),
+                         view=self.mode if self.mode in ("buckets", "objects", "instances") else "other")
+        return state
+
+    def _diagnostic_tick(self, action="state"):
+        from datetime import datetime
+        state = self._diagnostic_snapshot()
+        if action == "state" and state == getattr(self, "_last_diagnostic_state", None):
+            return
+        self._last_diagnostic_state = state
+        now = datetime.now().astimezone()
+        entry = {"timestamp": now.isoformat(), "action": action, "ui": state}
+        try:
+            root = Path(os.environ.get("XDG_STATE_HOME") or Path.home()/".local/state") / "tui-platform" / "diagnostics"
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            root.chmod(0o700)
+            path = root / (now.date().isoformat() + ".jsonl")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(json.dumps(entry) + "\n")
+        except OSError:
+            self._diagnostic_write_failed = True
+        events = getattr(self, "_diagnostic_events", [])
+        self._diagnostic_events = (events + [entry])[-1000:]
+
+    def _copy_diagnostics(self):
+        self._diagnostic_tick("copy")
+        self.copy_to_clipboard(json.dumps({"ui": self._diagnostic_snapshot(),
+            "events": getattr(self, "_diagnostic_events", []),
+            "history_write_failed": bool(getattr(self, "_diagnostic_write_failed", False)),
+            "privacy": "Only structured non-content state and event categories included."}, indent=2))
+
     def compose(self) -> ComposeResult:
         from .aws.app import TGPImage, SixelImage, native_backend
         yield Header()
@@ -276,6 +324,7 @@ class PlatformWorkspace(AwsBrowser):
             yield stac_button
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
+            yield Button("Copy diagnostics", id="copy-diagnostics")
             yield Button("Authentication ▾", id="auth-toggle")
         with VerticalScroll(id="auth-panel"):
             yield Static("Connection settings | credentials stay in memory only", id="auth-title")
@@ -341,6 +390,8 @@ class PlatformWorkspace(AwsBrowser):
         main.move_child(self.query_one("#bottom-panel"), after=self.query_one("#split-y"))
         self.harbor_pane = self.query_one(HarborPane)
         self._render_platform()
+        self.set_interval(1, self._diagnostic_tick)
+        self._diagnostic_tick("session")
         self.log_event("session", "opened", authentication_method="not_connected")
         self.query_one("#path", Static).update("S3 / Choose Authentication to connect")
         self.query_one("#metadata", Static).update("Connect through Authentication above. Or switch to Harbor.")
@@ -508,6 +559,10 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "copy-diagnostics":
+            self._copy_diagnostics()
+            return
+        self._diagnostic_tick("button")
         if name == "stac-open":
             self.switch_platform("stac")
             return
