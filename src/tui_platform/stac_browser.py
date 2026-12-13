@@ -1604,7 +1604,13 @@ class StacBrowser(Vertical):
                         self.next_batch_url = next_batch_url(partial, target)
                         selected = self.selected_index
                         href = self.selected_href
-                        self._show_page()
+                        # Do not rebuild a full visible page during background loading.
+                        if (self.page_index + 1) * display_page_size(self.document) > len(old):
+                            self._show_page()
+                        else:
+                            pages = max(1, (len(self.rows) + display_page_size(self.document) - 1) // display_page_size(self.document))
+                            self.query_one("#stac-page-label", Static).update(f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded")
+                            self.query_one("#stac-page-next", Button).disabled = False
                         self.selected_index, self.selected_href = selected, href
                     if self.document is displayed:
                         status.update(f"Preload: {len(partial.get('features', partial.get('collections', [])))}/{BATCH_SIZE} · running")
@@ -1655,6 +1661,7 @@ class StacBrowser(Vertical):
             or isinstance(document.get("collections"), list)
         ) else None
         self.selected_items.clear()
+        self.preview_href = None
         self.selection_anchor = None
         self._sort_nearby()
         self.selected_href = url
@@ -1677,6 +1684,7 @@ class StacBrowser(Vertical):
         )
 
     def _show_page(self):
+        self._table_generation = getattr(self, "_table_generation", 0) + 1
         self.selected_index = None
         self.selected_href = self.current_url
         page_size = display_page_size(self.document)
@@ -1684,7 +1692,8 @@ class StacBrowser(Vertical):
         start = self.page_index * page_size
         for offset, name in ((0, "stac-table"), (column_rows, "stac-table-right")):
             table = self.query_one("#"+name, DataTable)
-            table.clear()
+            with table.prevent(DataTable.RowHighlighted):
+                table.clear()
             for index in range(start+offset, min(start+offset+column_rows, len(self.rows))):
                 row = self.rows[index]
                 details = row["details"]
@@ -1692,7 +1701,8 @@ class StacBrowser(Vertical):
                 if row["kind"] in ("Catalog", "Collection", "Item") and label in ("child", "collection", "item"):
                     label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
                 prefix = "✓ " if row["href"] in self.selected_items else "  "
-                table.add_row(prefix + str(label), key=str(index))
+                with table.prevent(DataTable.RowHighlighted):
+                    table.add_row(prefix + str(label), key=str(index))
         pages = max(1, (len(self.rows)+page_size-1)//page_size)
         self.query_one("#stac-page-label", Static).update(
             f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded"
@@ -1720,6 +1730,9 @@ class StacBrowser(Vertical):
         if row is not None:
             self.selected_href = row["href"]
             self._inspect(row["details"])
+            if row["kind"] == "Item":
+                self.preview_href = row["href"]
+                self._zoom_selection(include_preview=True)
 
     def _sort_nearby(self):
         from .stac_map import footprints, coordinates
@@ -1739,11 +1752,14 @@ class StacBrowser(Vertical):
         self.rows.sort(key=distance)
         self.selection_anchor = None
 
-    def _zoom_selection(self):
+    def _zoom_selection(self, include_preview=False):
         from .stac_map import footprints, coordinates
         features = []
+        visible = set(self.selected_items)
+        if include_preview and getattr(self, "preview_href", None):
+            visible.add(self.preview_href)
         for row in self.rows:
-            if row["kind"] == "Item" and row["href"] in self.selected_items:
+            if row["kind"] == "Item" and row["href"] in visible:
                 features.extend(footprints(row.get("inline") or row["details"])["features"])
         target = {"type": "FeatureCollection", "features": features}
         if not coordinates(target):
@@ -1789,6 +1805,7 @@ class StacBrowser(Vertical):
                 else:
                     self.selected_items.add(row["href"])
                 self.selection_anchor = index
+            self.preview_href = None
             self._show_page()
             self.selected_index = index
             self.selected_href = row["href"]
