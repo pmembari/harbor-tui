@@ -1431,11 +1431,18 @@ class StacBrowser(Vertical):
     def on_mouse_scroll_down(self, event):
         self._wheel_zoom(event, -1)
 
+    def _map_controls_contain(self, event):
+        for selector in ("#stac-inspector", "#stac-navigation", "#stac-map-controls"):
+            control = self.query_one(selector)
+            if control.display and control.visible and control.region.contains(event.screen_x, event.screen_y):
+                return True
+        return False
+
     def _wheel_zoom(self, event, steps):
         if (self.map_mode != "2D" and not event.ctrl) or not self.query_one("#stac-map").display:
             return
         widget = self.query_one("#stac-map-image")
-        if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
+        if self._map_controls_contain(event):
             return
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
@@ -1452,7 +1459,7 @@ class StacBrowser(Vertical):
         if event.button != 1 or self.aoi_drawing:
             return
         widget = self.query_one("#stac-map-image")
-        if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
+        if self._map_controls_contain(event):
             return
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
@@ -1518,7 +1525,7 @@ class StacBrowser(Vertical):
             return
         widget = self.query_one("#stac-map-image")
         region = widget.region
-        if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
+        if self._map_controls_contain(event):
             return
         if not region.contains(event.screen_x, event.screen_y):
             return
