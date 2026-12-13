@@ -1958,9 +1958,9 @@ class AwsBrowser(App):
                         import tempfile
                         ctx["cache"].local_directory = tempfile.TemporaryDirectory(prefix="ptui-full-")
                         local_path = str(Path(ctx["cache"].local_directory.name) / "original.tif")
-                        scene, fetched = await load_isolated(self.cloud, ctx["bucket"], ctx["key"], token, local_path)
+                        scene, fetched = await load_isolated(ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], token, local_path)
                     else:
-                        scene, fetched = await load_isolated(self.cloud, ctx["bucket"], ctx["key"], token)
+                        scene, fetched = await load_isolated(ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], token)
                     if token.is_set() or ctx is not self.raster_context or generation != self.raster_generation:
                         return
                     ctx["cache"].scene = scene
@@ -1970,7 +1970,7 @@ class AwsBrowser(App):
                     self.active_operations.discard(token)
                     self.query_one("#stop-operations", Button).disabled = not self.active_operations
             result = await self.cancellable_call(
-                raster_preview, self.cloud, ctx["bucket"], ctx["key"],
+                raster_preview, ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"],
                 max(8, self.query_one("#raster-map-pane").content_size.width),
                 max(8, self.query_one("#raster-map-pane").content_size.height * 2),
                 band=ctx["band"], zoom=ctx["zoom"], center=tuple(ctx["center"]),
@@ -2339,7 +2339,7 @@ class AwsBrowser(App):
                 self.query_one("#aoi-output", Input).value = target
             self.log_event("AOIExport", "started", bands="all", destination=target)
             try:
-                result = await self.cancellable_call(export_aoi, self.cloud, ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
+                result = await self.cancellable_call(export_aoi, ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], None, list(ctx["aoi"]), target, self.query_one("#aoi-crs", Input).value.strip() or None, self.query_one("#aoi-resampling", Input).value.strip())
                 self.query_one("#aoi-status", Static).update(f"Exported {result['width']} × {result['height']} pixels | {result['bands']} bands | {target}")
                 self.log_event("AOIExport", "succeeded", **result)
             except Exception as exc:
@@ -2432,6 +2432,31 @@ class AwsBrowser(App):
         except Exception as exc:
             self.notify(f"Vector layer: {exc}", severity="warning")
 
+    async def open_geokit_raster(self, bucket, key, *, full=False, source=None, directory=None, cloud=None):
+        """Shared raster editor entry point for S3 and STAC assets."""
+        self.query_one("#aoi-wkt", Input).value = ""
+        self.query_one("#aoi-crs", Input).value = ""
+        self.query_one("#aoi-output", Input).value = str(Path.home() / (Path(key).stem + "_aoi.tif"))
+        self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
+        self.raster_context = dict(
+            bucket=bucket, key=key, band=1, zoom=1.0,
+            center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache(), full=full)
+        if source is not None:
+            self.raster_context["cache"].scene = ("local", source)
+            self.raster_context["cache"].local_directory = directory
+        if cloud is not None:
+            self.raster_context["source_cloud"] = cloud
+        self.query_one("#raster-inspector", Vertical).display = True
+        self.query_one("#gis-sidebar").display = True
+        self.query_one("#details").styles.overflow_y = "hidden"
+        self.select_editor("raster")
+        self.query_one("#metadata", Static).display = False
+        self.query_one("#details-title", Static).update("Raster inspector")
+        self.query_one("#unified-sidebar").styles.width = 38
+        self.query_one("#details", VerticalScroll).styles.width = "1fr"
+        self.raster_result = None
+        await self._load_inline_raster()
+
     async def preview_file(self, full=False):
         if self.mode != "objects" or not self.selected or self.selected.get("kind") != "object":
             self.notify("Select an S3 object.", severity="warning")
@@ -2443,23 +2468,7 @@ class AwsBrowser(App):
         self.close_raster()
         self.preview_target = (bucket, key)
         if Path(key).suffix.lower() in (".tif", ".tiff", ".geotiff"):
-            self.query_one("#aoi-wkt", Input).value = ""
-            self.query_one("#aoi-crs", Input).value = ""
-            self.query_one("#aoi-output", Input).value = str(Path.home() / (Path(key).stem + "_aoi.tif"))
-            self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
-            self.raster_context = dict(
-                bucket=bucket, key=key, band=1, zoom=1.0,
-                center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache(), full=full)
-            self.query_one("#raster-inspector", Vertical).display = True
-            self.query_one("#gis-sidebar").display = True
-            self.query_one("#details").styles.overflow_y = "hidden"
-            self.select_editor("raster")
-            self.query_one("#metadata", Static).display = False
-            self.query_one("#details-title", Static).update("Raster inspector")
-            self.query_one("#unified-sidebar").styles.width = 38
-            self.query_one("#details", VerticalScroll).styles.width = "1fr"
-            self.raster_result = None
-            await self._load_inline_raster()
+            await self.open_geokit_raster(bucket, key, full=full)
             return
         self.query_one("#file-inspector", Vertical).display = True
         self.query_one("#metadata", Static).display = False
