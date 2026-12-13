@@ -6,6 +6,7 @@ This intentionally does not embed the Vue STAC Browser. It uses only httpx
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import asyncio
 import sys
 from urllib.parse import urlencode, urlunsplit, parse_qsl
@@ -183,6 +184,8 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-undo": "Undo the last recorded map, AOI, search or inspector change (Ctrl+Z).",
+    "stac-cancel": "Cancel drawing, pending navigation or an open panel (Esc).",
     "stac-focus-map": "Toggle map focus: hide the inspector and search panels to maximize the map.",
     "stac-sort": "Sort fields, e.g. -datetime,+eo:cloud_cover.",
     "stac-filter": "Custom CQL2 text filter, e.g. eo:cloud_cover < 10 AND platform = 'sentinel-2a'.",
@@ -270,6 +273,8 @@ STAC_TOOLTIPS = {
 }
 
 STAC_PREREQUISITES = {
+    "stac-undo": "Make a reversible workspace change first.",
+    "stac-cancel": "Start an operation or open a panel first.",
     "stac-focus-map": "Open a STAC document and show the map first.",
     "stac-sort": "Optional; requires STAC Sort extension.",
     "stac-filter": "Optional; requires server support for Filter extension and CQL2 text GET.",
@@ -519,6 +524,7 @@ class StacBrowser(Vertical):
         self.map_height = 2
         self.map_center = [0, 0]
         self.inspected = {}
+        self._undo_history = []
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
@@ -532,6 +538,8 @@ class StacBrowser(Vertical):
                 yield Button("Map", id="stac-map-toggle")
                 yield Button("Focus", id="stac-focus-map")
                 yield Button("Back", id="stac-back")
+                yield Button("Undo", id="stac-undo")
+                yield Button("Cancel", id="stac-cancel")
                 yield Button("Close", id="stac-close")
             yield StacProfiles()
             with Vertical(id="stac-search"):
@@ -655,9 +663,89 @@ class StacBrowser(Vertical):
             event.stop()
             self._open_entered()
 
+    _undo_fields = ("map_mode", "map_zoom", "map_percent", "map_fit",
+                    "map_bearing", "map_pitch", "map_height", "map_center",
+                    "aoi_points", "aoi_drawing")
+    _undo_panels = ("stac-search", "stac-advanced", "stac-map", "stac-inspector",
+                    "stac-list-panel", "stac-info-panel", "stac-aoi-panel")
+    _undo_inputs = ("stac-search-url", "stac-collections", "stac-bbox",
+                    "stac-datetime", "stac-limit", "stac-ids", "stac-cloud",
+                    "stac-platform", "stac-query", "stac-filter", "stac-sort",
+                    "stac-aoi-source-epsg", "stac-aoi-target-epsg")
+    _undo_editors = ("stac-aoi-input", "stac-aoi-result")
+
+    def _remember(self):
+        state = (
+            {k: deepcopy(getattr(self, k)) for k in self._undo_fields},
+            {k: self.query_one("#"+k).display for k in self._undo_panels},
+            {k: self.query_one("#"+k, Input).value for k in self._undo_inputs},
+            {k: self.query_one("#"+k, TextArea).text for k in self._undo_editors},
+            self.page_index,
+        )
+        if not self._undo_history or state != self._undo_history[-1]:
+            self._undo_history.append(state)
+            del self._undo_history[:-50]
+
+    def action_undo_workspace(self):
+        if not self._undo_history:
+            self.query_one("#stac-status", Static).update("Nothing to undo. Use Back for document navigation.")
+            return
+        fields, panels, inputs, editors, page = self._undo_history.pop()
+        camera_changed = any(getattr(self, k) != v for k,v in fields.items() if k.startswith("map_"))
+        for k,v in fields.items():
+            setattr(self,k,v)
+        for k,v in panels.items():
+            self.query_one("#"+k).display = v
+        for k,v in inputs.items():
+            self.query_one("#"+k, Input).value = v
+        for k,v in editors.items():
+            self.query_one("#"+k, TextArea).text = v
+        self._inspector_tab(panels["stac-info-panel"], panels["stac-aoi-panel"])
+        self.query_one("#stac-focus-map", Button).label = "Focus" if panels["stac-inspector"] else "Restore"
+        self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
+        self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
+        if page != self.page_index:
+            self.page_index = page
+            self._show_page()
+        self._paint_aoi()
+        if camera_changed:
+            self.call_after_refresh(self._refresh_map_view)
+        self.query_one("#stac-status", Static).update("Previous workspace state restored.")
+
+    def action_cancel_workspace(self):
+        if getattr(self, "_map_drag", None) is not None:
+            self._map_drag = None
+            self.release_mouse()
+        elif self.loading:
+            self.workers.cancel_group(self, "stac-navigation")
+            self.loading = False
+        elif self.aoi_drawing:
+            self.aoi_points = deepcopy(getattr(self, "_drawing_start", []))
+            self.aoi_drawing = False
+            self.query_one("#stac-map-draw", Button).label = "Draw AOI"
+            self._paint_aoi()
+        elif self.query_one(StacProfiles).display:
+            self.query_one(StacProfiles).display = False
+        elif self.query_one("#stac-search").display:
+            self.query_one("#stac-search").display = False
+        elif not self.query_one("#stac-inspector").display:
+            self.query_one("#stac-inspector").display = True
+            self.query_one("#stac-focus-map", Button).label = "Focus"
+        else:
+            self._inspector_tab(False)
+        self.query_one("#stac-status", Static).update("Operation cancelled.")
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         control = event.button.id
+        if control == "stac-undo":
+            self.action_undo_workspace()
+            return
+        if control == "stac-cancel":
+            self.action_cancel_workspace()
+            return
+        if control not in ("stac-open-url", "stac-back", "stac-close", "stac-geokit", "stac-copy", "stac-copy-json", "stac-aoi-copy-result", "stac-open-selected", "stac-auth"):
+            self._remember()
         if control == "stac-open-url":
             self._open_entered()
         elif control == "stac-list-tab":
@@ -862,6 +950,8 @@ class StacBrowser(Vertical):
             self.call_after_refresh(self._map_action, "fit")
             return
         elif action == "draw":
+            if not self.aoi_drawing:
+                self._drawing_start = deepcopy(self.aoi_points)
             self.aoi_drawing = not self.aoi_drawing
             self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
         elif action == "undo":
@@ -921,6 +1011,7 @@ class StacBrowser(Vertical):
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
         event.stop()
+        self._remember()
         self.map_percent = max(1, min(100, self.map_percent + 10 * steps))
         self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
         timer = getattr(self, "_wheel_timer", None)
@@ -948,6 +1039,7 @@ class StacBrowser(Vertical):
         dx, dy = event.screen_x-start[0], event.screen_y-start[1]
         if not (dx or dy):
             return
+        self._remember()
         grid = getattr(self, "aoi_grid", None)
         if grid:
             x = max(0,min(100,round(50-100*dx/max(1,widget.region.width))))
@@ -1005,17 +1097,27 @@ class StacBrowser(Vertical):
         y = min(100, max(0, round(100*(event.screen_y-region.y+0.5)/region.height)))
         point = grid[y][x]
         if point is not None:
+            self._remember()
             self.aoi_points.append(point)
             event.stop()
             self._paint_aoi()
 
     def on_key(self, event):
-        if not self.query_one("#stac-map").display or isinstance(self.app.focused, (Input, DataTable)):
+        if event.key == "escape":
+            event.stop()
+            self.action_cancel_workspace()
+            return
+        if event.key == "ctrl+z" and not isinstance(self.app.focused, (Input, TextArea)):
+            event.stop()
+            self.action_undo_workspace()
+            return
+        if not self.query_one("#stac-map").display or isinstance(self.app.focused, (Input, TextArea, DataTable)):
             return
         action = {"left":"left","right":"right","up":"up","down":"down",
                   "plus":"plus","minus":"minus","ctrl+home":"fit"}.get(event.key)
         if action:
             event.stop()
+            self._remember()
             self._map_action(action)
 
     def on_resize(self, event):
@@ -1118,6 +1220,7 @@ class StacBrowser(Vertical):
     def _show(self, url: str, document: dict) -> None:
         if getattr(self.app, "stac_raster_open", False):
             self.app.close_raster()
+        self._undo_history.clear()
         self.current_url = url
         self.document = document
         self.map_doc = document
