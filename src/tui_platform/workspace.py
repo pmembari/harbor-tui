@@ -232,6 +232,7 @@ class PlatformWorkspace(AwsBrowser):
         *AwsBrowser.BINDINGS,
         Binding("ctrl+1", "harbor_platform", "Harbor"),
         Binding("ctrl+2", "aws_platform", "S3"),
+        Binding("ctrl+3", "stac_platform", "STAC"),
         Binding("ctrl+a", "toggle_auth", "Authentication"),
         Binding("m", "harbor_manage", "Harbor operations"),
         Binding("t", "harbor_tree", "Harbor tree"),
@@ -325,6 +326,7 @@ class PlatformWorkspace(AwsBrowser):
                     yield child
             with Vertical(id="harbor-holder"):
                 yield HarborPane()
+            yield StacBrowser()
         yield Footer()
 
     async def on_mount(self):
@@ -337,12 +339,15 @@ class PlatformWorkspace(AwsBrowser):
 
     def _render_platform(self):
         harbor = self.active_platform == "harbor"
-        self.query_one("#toolbar").display = not harbor
-        self.query_one("#explorer-body").display = not harbor
+        stac = self.active_platform == "stac"
+        self.query_one(StacBrowser).display = stac
+        self.query_one("#toolbar").display = not harbor and not stac
+        self.query_one("#explorer-body").display = not harbor and not stac
         self.query_one("#harbor-holder").display = harbor
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
-        self.query_one("#aws-platform", Button).set_class(not harbor, "active")
-        self.query_one("#title-platform", Static).update("Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#aws-platform", Button).set_class(not harbor and not stac, "active")
+        self.query_one("#stac-open", Button).set_class(stac, "active")
+        self.query_one("#title-platform", Static).update("STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Not connected"
@@ -350,7 +355,10 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#auth-toggle", Button).label = "Authentication ▴" if self.query_one("#auth-panel").display else "Authentication ▾"
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
-        self._auth_fields()
+        if stac:
+            self.query_one("#connection-badge", Static).update("STAC")
+        else:
+            self._auth_fields()
 
     def _auth_fields(self):
         harbor = self.active_platform == "harbor"
@@ -387,7 +395,7 @@ class PlatformWorkspace(AwsBrowser):
             self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
 
     def switch_platform(self, target):
-        if target not in ("harbor", "aws"):
+        if target not in ("harbor", "aws", "stac"):
             return
         self.active_platform = target
         self.query_one("#auth-panel").display = False
@@ -400,7 +408,15 @@ class PlatformWorkspace(AwsBrowser):
     def action_aws_platform(self):
         self.switch_platform("aws")
 
+    def action_stac_platform(self):
+        self.switch_platform("stac")
+
     def action_toggle_auth(self):
+        if self.active_platform == "stac":
+            from .stac_browser import StacProfiles
+            panel = self.query_one(StacProfiles)
+            panel.display = not panel.display
+            return
         self.query_one("#auth-panel").display = not self.query_one("#auth-panel").display
         self._render_platform()
 
@@ -410,7 +426,7 @@ class PlatformWorkspace(AwsBrowser):
     async def on_button_pressed(self, event):
         name = event.button.id
         if name == "stac-open":
-            self.push_screen(StacBrowser())
+            self.switch_platform("stac")
             return
         if name == "harbor-platform":
             self.switch_platform("harbor")
