@@ -20,7 +20,7 @@ The STAC dialog does **not** require a Harbor or AWS login. Opening it does not 
 
 - Supports HTTP(S) STAC Catalog / Collection / Item JSON, API landing pages with advertised GET links, collection listings, and GeoJSON FeatureCollections with items.
 - Resolves relative child, collection, item, data, and next-page links.
-- Displays item metadata and asset links, without downloading imagery.
+- Displays item metadata and HTTP(S), S3 and GCS asset links for copying, without downloading imagery. Only HTTP(S) links can be followed for STAC JSON.
 - Uses an existing core dependency (`httpx`), with HTTP timeouts, a 2 MiB response limit and at most 150 visible rows.
 - HTTPS is recommended. URL-embedded credentials and non-HTTP(S) STAC documents are not supported.
 - The browser is intentionally simple: **no search filters, POST endpoints, authentication management, previews, or automatic import into GeoKit**.
