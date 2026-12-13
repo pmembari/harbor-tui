@@ -220,7 +220,7 @@ STAC_TOOLTIPS = {
     "stac-map-draw": "Start drawing an area of interest (AOI). Click at least three map vertices, then Finish. Repeat Draw AOI to add another polygon. Use From drawing to export all polygons.",
     "stac-map-undo": "Remove the last draft vertex, or the last completed polygon when not drawing.",
     "stac-map-clear": "Remove all completed polygons and draft vertices. Ctrl+Z restores them.",
-    "stac-zoom-label": "Click or drag the zoom slider from 1 to 100%. Release to apply. Arrow keys adjust by 1%; Ctrl+Z undoes the change.",
+    "stac-zoom-label": "Drag upward to zoom in or downward to zoom out (1–100%). Release to apply. Arrow keys adjust by 1%; Ctrl+Z undoes the change.",
     "stac-map-image": "View STAC footprints. Drag to pan, Ctrl + wheel to zoom, or click vertices while drawing an AOI.",
     "stac-map-up": "Pan the map north.",
     "stac-map-down": "Pan the map south.",
@@ -444,13 +444,20 @@ class StacZoomSlider(Static):
 
     def render(self):
         value = getattr(self, "value", 50)
-        width = max(1, self.content_size.width - 6)
-        filled = round(width * (value - 1) / 99)
-        return Text("━" * filled, style="bold cyan") + Text("─" * (width-filled), style="dim") + Text(f" {value:3d}%")
+        height = max(1, self.content_size.height - 2)
+        thumb = round((100-value) * (height-1) / 99)
+        result = Text("Zoom\n", style="bold")
+        for row in range(height):
+            result.append("●" if row == thumb else "┃" if row > thumb else "│",
+                          style="bold cyan" if row >= thumb else "dim")
+            result.append("\n")
+        result.append(f"{value}%")
+        return result
 
     def _select(self, event):
-        width = max(1, self.content_size.width - 6)
-        self.sync(max(1, min(100, 1 + round(99 * (event.screen_x-self.content_region.x) / max(1,width-1)))))
+        height = max(1, self.content_size.height - 2)
+        row = event.screen_y - self.content_region.y - 1
+        self.sync(max(1, min(100, 100 - round(99 * row / max(1,height-1)))))
 
     def on_mouse_down(self, event):
         if event.button != 1:
@@ -484,11 +491,11 @@ class StacZoomSlider(Static):
             browser._refresh_map_view()
 
     def on_key(self, event):
-        if event.key in ("left", "right", "home", "end"):
+        if event.key in ("left", "right", "up", "down", "home", "end"):
             event.stop()
             event.prevent_default()
             value = getattr(self, "value", 50)
-            self.sync({"left":max(1,value-1),"right":min(100,value+1),"home":1,"end":100}[event.key])
+            self.sync({"left":max(1,value-1),"right":min(100,value+1),"up":min(100,value+1),"down":max(1,value-1),"home":1,"end":100}[event.key])
             self._commit()
         elif event.key == "escape" and getattr(self, "_dragging", False):
             event.stop()
@@ -537,7 +544,7 @@ class StacBrowser(Vertical):
     #stac-pages Button { width: 1fr; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: right; width: 15; height: 12; background: #202a34; }
+    #stac-navigation { layer: navigation; dock: right; width: 15; height: auto; max-height: 100%; background: #202a34; }
     #stac-navigation Horizontal { height: 3; }
     #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
     #stac-map-frame { layers: base navigation; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
@@ -550,7 +557,7 @@ class StacBrowser(Vertical):
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
     #stac-map-controls { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
-    #stac-zoom-label { width: 22; min-width: 14; height: 3; content-align: left middle; }
+    #stac-zoom-label { width: 100%; height: 10; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { width: 3fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
@@ -642,7 +649,6 @@ class StacBrowser(Vertical):
                         with Horizontal(id="stac-map-controls"):
                             for label, key in [("2D","2d"),("3D","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height"),("Draw AOI","draw"),("Undo","undo"),("Clear","clear")]:
                                 yield Button(label, id="stac-map-"+key)
-                            yield StacZoomSlider(id="stac-zoom-label")
                         with Vertical(id="stac-map-frame"):
                             from .aws.app import TGPImage, SixelImage, native_backend
                             image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
@@ -655,6 +661,7 @@ class StacBrowser(Vertical):
                                     with Horizontal():
                                         for label,key in controls:
                                             yield Button(label,id="stac-map-"+key)
+                                yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
                     with Horizontal(id="stac-inspector-tabs"):
