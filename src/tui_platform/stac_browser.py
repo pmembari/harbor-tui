@@ -183,6 +183,7 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-focus-map": "Toggle map focus: hide the inspector and search panels to maximize the map.",
     "stac-sort": "Sort fields, e.g. -datetime,+eo:cloud_cover.",
     "stac-filter": "Custom CQL2 text filter, e.g. eo:cloud_cover < 10 AND platform = 'sentinel-2a'.",
     "stac-query": "JSON STAC Query object, e.g. {\"sar:instrument_mode\":{\"eq\":\"IW\"}}. Operators include eq, neq, lt, lte, gt, gte, in.",
@@ -269,6 +270,7 @@ STAC_TOOLTIPS = {
 }
 
 STAC_PREREQUISITES = {
+    "stac-focus-map": "Open a STAC document and show the map first.",
     "stac-sort": "Optional; requires STAC Sort extension.",
     "stac-filter": "Optional; requires server support for Filter extension and CQL2 text GET.",
     "stac-query": "Optional; requires STAC Query extension.",
@@ -433,21 +435,24 @@ class StacBrowser(Vertical):
     DEFAULT_CSS = """
     StacBrowser { height: 1fr; display: none; }
     #stac-dialog { width: 100%; height: 1fr;
-                   background: #17212b; border: round #5eead4; padding: 1 2; }
-    #stac-title { height: 1; text-style: bold; color: #5eead4; }
-    #stac-toolbar { height: 3; margin-top: 1; }
+                   background: #17212b; border: round #5eead4; padding: 0 1; }
+    #stac-title { display: none; height: 1; text-style: bold; color: #5eead4; }
+    #stac-toolbar { height: 3; margin-top: 0; }
     #stac-toolbar Input { width: 1fr; }
     #stac-toolbar Button { width: auto; min-width: 8; margin-left: 1; }
-    #stac-current { height: 2; color: #94a3b8; }
+    #stac-current { height: 1; color: #94a3b8; }
     #stac-body { height: 1fr; min-height: 5; }
     #stac-search { height: auto; display: none; }
     #stac-search Horizontal, #stac-map-controls { height: 3; }
-    #stac-search Input { width: 1fr; }
+    #stac-search Input { width: 1fr; min-width: 0; }
+    #stac-search Button { width: auto; min-width: 8; padding: 0 1; }
+    #stac-limit { width: 7; }
+    #stac-search-url { width: 2fr; }
     #stac-advanced { height: auto; display: none; }
     #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-left { width: 3fr; height: 1fr; }
+    #stac-left { width: 7fr; height: 1fr; }
     #stac-tables { height: 11; min-height: 11; }
     #stac-table, #stac-table-right { width: 1fr; height: 11; }
     #stac-pages { height: 3; }
@@ -460,7 +465,7 @@ class StacBrowser(Vertical):
     #stac-map-frame { layers: base navigation; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
-    #stac-inspector { width: 2fr; }
+    #stac-inspector { width: 3fr; }
     #stac-actions { height: 3; }
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
@@ -470,7 +475,7 @@ class StacBrowser(Vertical):
     #stac-zoom-label { width: 6; height: 3; content-align: center middle; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
-    #stac-inspector { width: 2fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
+    #stac-inspector { width: 3fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
     #stac-inspector-tabs { height: 3; }
     #stac-inspector-tabs Button { width: 1fr; min-width: 0; }
     #stac-list-panel, #stac-info-panel, #stac-info-scroll { height: 1fr; }
@@ -486,7 +491,7 @@ class StacBrowser(Vertical):
     #stac-open-selected { width: 100%; }
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
-    #stac-status { height: 2; color: #fbbf24; }
+    #stac-status { height: 1; color: #fbbf24; }
     """
 
     def __init__(self, initial_url: str = DEFAULT_CATALOG):
@@ -525,6 +530,7 @@ class StacBrowser(Vertical):
                 yield Button("Search ▾", id="stac-search-toggle")
                 yield Button("GeoKit", id="stac-geokit")
                 yield Button("Map", id="stac-map-toggle")
+                yield Button("Focus", id="stac-focus-map")
                 yield Button("Back", id="stac-back")
                 yield Button("Close", id="stac-close")
             yield StacProfiles()
@@ -675,6 +681,20 @@ class StacBrowser(Vertical):
             if not self.loading:
                 panel = self.query_one(StacProfiles)
                 panel.display = not panel.display
+        elif control == "stac-focus-map":
+            inspector = self.query_one("#stac-inspector")
+            if inspector.display:
+                self._focus_search_visible = self.query_one("#stac-search").display
+                self.query_one("#stac-search").display = False
+                self.query_one(StacProfiles).display = False
+                self.query_one("#stac-map").display = True
+                inspector.display = False
+                event.button.label = "Restore"
+            else:
+                inspector.display = True
+                self.query_one("#stac-search").display = getattr(self, "_focus_search_visible", False)
+                event.button.label = "Focus"
+            self.call_after_refresh(self._refresh_map_view)
         elif control == "stac-search-toggle":
             panel = self.query_one("#stac-search")
             panel.display = not panel.display
@@ -683,7 +703,9 @@ class StacBrowser(Vertical):
             panel.display = not panel.display
         elif control == "stac-search-run":
             try:
-                self.run_worker(self._navigate(self._search_target()), group="stac-navigation", exclusive=True)
+                target = self._search_target()
+                self.query_one("#stac-search").display = False
+                self.run_worker(self._navigate(target), group="stac-navigation", exclusive=True)
             except ValueError as exc:
                 self.query_one("#stac-status", Static).update(str(exc))
         elif control == "stac-geokit":
