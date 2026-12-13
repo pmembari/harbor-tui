@@ -1600,7 +1600,7 @@ class AwsBrowser(App):
                 # Fit the image into the remaining map area using physical cell aspect.
                 pane = self.query_one("#raster-map-pane")
                 available_w = max(1, pane.content_size.width)
-                available_h = max(1, pane.content_size.height - (self.query_one("#map-pointer").outer_size.height if self.query_one("#map-pointer").display else 0))
+                available_h = max(1, pane.content_size.height - self.query_one("#map-controller").outer_size.height - (self.query_one("#map-pointer").outer_size.height if self.query_one("#map-pointer").display else 0))
                 cell_ratio = 0.5
                 try:
                     import fcntl, termios, struct
@@ -1991,7 +1991,7 @@ class AwsBrowser(App):
         settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",2)))
         reference = ctx.get("terrain_reference", "earth")
         pane = self.query_one("#raster-map-pane").content_size
-        viewport = (max(64,pane.width*8),max(64,(pane.height-2)*16))
+        viewport = (max(64,pane.width*8),max(64,(pane.height-2-self.query_one("#map-controller").outer_size.height)*16))
         def build():
             if settings[0] == "3D":
                 from .maplibre_view import render
