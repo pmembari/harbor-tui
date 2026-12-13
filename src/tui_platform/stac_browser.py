@@ -184,6 +184,8 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-pan-step": "2D arrow movement in geographic degrees, greater than 0 and at most 5. Left/down subtract; right/up add. Zoom is unchanged.",
+    "stac-pan-label": "Geographic distance per arrow press in 2D.",
     "stac-list-back": "Return to the previous catalog, collection or item, restoring its list page.",
     "stac-info-back": "Return from metadata or asset inspection to the current list.",
     "stac-undo": "Undo the last recorded map, AOI, search or inspector change (Ctrl+Z).",
@@ -275,6 +277,8 @@ STAC_TOOLTIPS = {
 }
 
 STAC_PREREQUISITES = {
+    "stac-pan-step": "Select 2D and open a map.",
+    "stac-pan-label": "Select 2D.",
     "stac-list-back": "Open a child document or search results first.",
     "stac-info-back": "Open Information or inspect an asset first.",
     "stac-undo": "Make a reversible workspace change first.",
@@ -545,6 +549,8 @@ class StacBrowser(Vertical):
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
     #stac-navigation { layer: navigation; dock: right; width: 15; height: auto; max-height: 100%; background: #202a34; }
+    #stac-pan-label { height: 1; text-align: center; }
+    #stac-pan-step { height: 3; width: 100%; }
     #stac-navigation Horizontal { height: 3; }
     #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
     #stac-map-frame { layers: base navigation; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
@@ -661,6 +667,8 @@ class StacBrowser(Vertical):
                                     with Horizontal():
                                         for label,key in controls:
                                             yield Button(label,id="stac-map-"+key)
+                                yield Static("Pan step °", id="stac-pan-label")
+                                yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
@@ -1096,8 +1104,16 @@ class StacBrowser(Vertical):
                 self.map_zoom = max(0,min(18,math.log2(180/max(abs(c-a),abs(d-b),0.001))))
         elif action in ("left","right","up","down"):
             step = 60/(2**self.map_zoom)
+            if self.map_mode == "2D":
+                try:
+                    step = float(self.query_one("#stac-pan-step", Input).value)
+                    if not 0 < step <= 5:
+                        raise ValueError()
+                except ValueError:
+                    self.query_one("#stac-status", Static).update("Pan step must be greater than 0 and at most 5 degrees.")
+                    return
             self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
-            self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
+            self.map_center[1] = max(-85.05112878,min(85.05112878,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
         if action in ("draw", "undo", "clear"):
             self._paint_aoi()
             return
