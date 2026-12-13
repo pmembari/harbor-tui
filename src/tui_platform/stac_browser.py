@@ -565,6 +565,9 @@ class StacBrowser(Vertical):
             step = 60/(2**self.map_zoom)
             self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
             self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
+        if action in ("draw", "undo", "clear"):
+            self._paint_aoi()
+            return
         if action not in ("fit", "plus", "minus", "2d", "3d", "rotate", "pitch", "height", "draw", "undo", "clear"):
             self.map_fit = False
         self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
@@ -591,6 +594,68 @@ class StacBrowser(Vertical):
             timer.stop()
         self._wheel_timer = self.set_timer(.20, self._refresh_map_view)
 
+    def on_mouse_down(self, event):
+        if event.button != 1 or self.aoi_drawing:
+            return
+        widget = self.query_one("#stac-map-image")
+        if not widget.region.contains(event.screen_x, event.screen_y):
+            return
+        self._map_drag = (event.screen_x, event.screen_y)
+        self.capture_mouse()
+        event.stop()
+
+    def on_mouse_up(self, event):
+        start = getattr(self, "_map_drag", None)
+        if start is None or event.button != 1:
+            return
+        self._map_drag = None
+        self.release_mouse()
+        widget = self.query_one("#stac-map-image")
+        dx, dy = event.screen_x-start[0], event.screen_y-start[1]
+        if not (dx or dy):
+            return
+        grid = getattr(self, "aoi_grid", None)
+        if grid:
+            x = max(0,min(100,round(50-100*dx/max(1,widget.region.width))))
+            y = max(0,min(100,round(50-100*dy/max(1,widget.region.height))))
+            point = grid[y][x]
+            if point:
+                self.map_center = list(point)
+        else:
+            step = 360 / (2**self.map_zoom)
+            self.map_center = [(self.map_center[0]-dx*step/max(1,widget.region.width)+180)%360-180,
+                               max(-85,min(85,self.map_center[1]+dy*step/max(1,widget.region.height)))]
+        self.map_fit = False
+        self._refresh_map_view()
+        event.stop()
+
+    def _paint_aoi(self):
+        base = getattr(self, "_map_base_image", None)
+        grid = getattr(self, "aoi_grid", None)
+        if base is None:
+            return
+        from PIL import ImageDraw
+        image = base.copy()
+        if grid and self.aoi_points:
+            pixels = []
+            for lon, lat in self.aoi_points:
+                def distance(entry):
+                    x,y,p = entry
+                    return ((p[0]-lon+180)%360-180)**2 + (p[1]-lat)**2
+                candidates = ((x,y,p) for y,row in enumerate(grid) for x,p in enumerate(row) if p is not None)
+                nearest = min(candidates, key=distance, default=None)
+                if nearest:
+                    x,y,_ = nearest
+                    pixels.append((x*(image.width-1)/100,y*(image.height-1)/100))
+            draw = ImageDraw.Draw(image, "RGBA")
+            if len(pixels)>=3:
+                draw.polygon(pixels, fill=(255,179,71,45), outline=(255,179,71,255), width=3)
+            elif len(pixels)==2:
+                draw.line(pixels, fill=(255,179,71,255), width=3)
+            for x,y in pixels:
+                draw.ellipse((x-4,y-4,x+4,y+4), fill=(255,179,71,255))
+        self.query_one("#stac-map-image").image = image
+
     def on_click(self, event):
         if not self.aoi_drawing:
             return
@@ -608,7 +673,7 @@ class StacBrowser(Vertical):
         if point is not None:
             self.aoi_points.append(point)
             event.stop()
-            self._refresh_map_view()
+            self._paint_aoi()
 
     def on_key(self, event):
         if not self.query_one("#stac-map").display or isinstance(self.app.focused, (Input, DataTable)):
@@ -652,14 +717,15 @@ class StacBrowser(Vertical):
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
-            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, list(self.aoi_points))
+            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [])
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
             widget.styles.width = fit_w
             widget.styles.height = fit_h
-            widget.image = image
+            self._map_base_image = image
             self.aoi_grid = image.info.get("aoi_grid")
+            self._paint_aoi()
             status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints · {self.map_mode} · {self.map_percent}%")
         except Exception as exc:
             status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
