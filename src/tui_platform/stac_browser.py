@@ -66,9 +66,12 @@ async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES) -> dict:
 
 
 def _self_url(entry: dict, base: str, fallback: str) -> str:
-    for link in entry.get("links", []):
+    for link in entry.get("links", []) or []:
         if isinstance(link, dict) and link.get("rel") == "self" and isinstance(link.get("href"), str):
-            return resolve_href(base, link["href"])
+            try:
+                return resolve_href(base, link["href"])
+            except ValueError:
+                continue
     return fallback
 
 
@@ -110,13 +113,13 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
             rows.append({
                 "kind": "Item", "title": name,
                 "href": _self_url(feature, url, fallback),
-                "details": feature, "navigate": True,
+                "details": feature, "navigate": True, "inline": feature,
             })
     # The catalog's advertised links are authoritative; never invent a POST search.
     rels = {"child": "Catalog", "item": "Item", "collection": "Collection",
             "data": "Collections", "items": "Items", "next": "Next page"}
     used = {(r["href"], r["kind"]) for r in rows}
-    for link in document.get("links", []):
+    for link in document.get("links", []) or []:
         if len(rows) >= MAX_ROWS:
             break
         if not isinstance(link, dict) or link.get("rel") not in rels:
@@ -322,7 +325,10 @@ class StacBrowser(ModalScreen[None]):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
-        if row is not None and row["navigate"]:
+        if row is not None and row.get("inline") is not None:
+            self.back_stack.append((self.current_url, self.document))
+            self._show(row["href"], row["inline"])
+        elif row is not None and row["navigate"]:
             self.run_worker(self._navigate(row["href"]), group="stac-navigation", exclusive=True)
         elif row is not None:
             self.query_one("#stac-status", Static).update("Asset URL selected. Use Copy URL to reuse it.")
