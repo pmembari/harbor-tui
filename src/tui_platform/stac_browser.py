@@ -621,7 +621,10 @@ class StacBrowser(Vertical):
 
     def on_resize(self, event):
         if self.is_mounted and self.display and self.query_one("#stac-map").display:
-            self.call_after_refresh(self._refresh_map_view)
+            timer = getattr(self, "_resize_map_timer", None)
+            if timer is not None:
+                timer.stop()
+            self._resize_map_timer = self.set_timer(.25, self._refresh_map_view)
 
     def _refresh_map_view(self):
         if self.display and self.query_one("#stac-map").display:
@@ -632,7 +635,7 @@ class StacBrowser(Vertical):
         if not hasattr(widget,"image"):
             return
         status = self.query_one("#stac-status", Static)
-        status.update("Loading cached map or preparing zoom frames (1–100%)…")
+        status.update("Loading map · local cache first…")
         try:
             from .stac_map import footprints, render
             frame = self.query_one("#stac-map-frame")
