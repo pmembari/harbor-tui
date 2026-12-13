@@ -236,8 +236,8 @@ STAC_TOOLTIPS = {
     "stac-info-tab": "Inspect metadata and JSON for the current selection.",
     "stac-aoi-tab": "Convert, reproject, copy and reuse geographic geometry for map AOIs and STAC searches.",
     "stac-list-title": "Collections group related items; items describe individual observations; assets link to data files.",
-    "stac-table": "Select a row to inspect metadata. Press Enter to open a collection, item or asset.",
-    "stac-table-right": "Additional entries on this page. Select a row to inspect it; Enter opens it.",
+    "stac-table": "Click an item or collection to zoom to its loaded footprint. Use Open selected to navigate.",
+    "stac-table-right": "Click an item or collection to zoom to its loaded footprint. Use Open selected to navigate.",
     "stac-page-prev": "Show the previous page of loaded entries.",
     "stac-page-next": "Show the next page of loaded entries.",
     "stac-page-label": "Current page and total pages of loaded entries.",
@@ -861,16 +861,9 @@ class StacBrowser(Vertical):
         elif control and control.startswith("stac-aoi-"):
             self._aoi_operation(control)
         elif control == "stac-zoom-footprint":
-            from .stac_map import footprints, coordinates
             index = self.selected_index
             row = self.rows[index] if index is not None and 0 <= index < len(self.rows) else None
-            target = (row.get("inline") or row["details"]) if row else self.document
-            if not coordinates(footprints(target)):
-                self.query_one("#stac-status", Static).update("No loaded footprint. Open the selected item or collection first.")
-                return
-            self.map_doc = target
-            self.query_one("#stac-map").display = True
-            self._map_action("fit")
+            self._zoom_row(row)
         elif control == "stac-open-selected":
             if self.selected_index is not None and 0 <= self.selected_index < len(self.rows):
                 self._open_row(self.rows[self.selected_index])
@@ -1436,10 +1429,28 @@ class StacBrowser(Vertical):
             self.selected_href = row["href"]
             self._inspect(row["details"])
 
+    def _zoom_row(self, row, quiet=False):
+        from .stac_map import footprints, coordinates
+        target = (row.get("inline") or row["details"]) if row else self.document
+        if not coordinates(footprints(target)):
+            if not quiet:
+                self.query_one("#stac-status", Static).update("No loaded footprint. Open the selected item or collection first.")
+            return False
+        self.map_doc = target
+        self.query_one("#stac-map").display = True
+        self._map_action("fit")
+        return True
+
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
         if row is not None:
-            self._open_row(row)
+            self.selected_href = row["href"]
+            self._inspect(row["details"])
+            if row["kind"] in ("Item", "Collection"):
+                self._remember()
+                self._zoom_row(row)
+            else:
+                self.query_one("#stac-status", Static).update("Entry selected. Use Open selected to navigate or inspect assets.")
 
     def _open_row(self, row):
         if row.get("inline") is not None:
