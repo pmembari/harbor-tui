@@ -6,6 +6,9 @@ This intentionally does not embed the Vue STAC Browser. It uses only httpx
 from __future__ import annotations
 
 import json
+import asyncio
+from urllib.parse import urlencode, urlunsplit, parse_qsl
+from rich.text import Text
 import os
 from .stac_auth import StacAuth, KEYS, SECRET_KEYS, load_profile, save_profile
 from urllib.parse import quote, urljoin, urlsplit
@@ -217,7 +220,7 @@ class StacProfiles(Vertical):
                 self.app.query_one(StacBrowser)._profile_selected((auth, values.get("STAC_ENDPOINT_MAIN") or values.get("STAC_ENDPOINT_RESULTS")))
                 self.display = False
             elif action == "stac-profile-anonymous":
-                self.parent._profile_selected((None, ""))
+                self.app.query_one(StacBrowser)._profile_selected((None, ""))
                 self.display = False
             elif action == "stac-profile-cancel":
                 self.display = False
@@ -242,7 +245,13 @@ class StacBrowser(Vertical):
     #stac-toolbar Button { width: auto; min-width: 8; margin-left: 1; }
     #stac-current { height: 2; color: #94a3b8; }
     #stac-body { height: 1fr; min-height: 5; }
-    #stac-table { width: 2fr; height: 1fr; }
+    #stac-search { height: auto; display: none; }
+    #stac-search Horizontal, #stac-map-controls { height: 3; }
+    #stac-search Input { width: 1fr; }
+    #stac-map { width: 2fr; height: 1fr; display: none; }
+    #stac-map-image { width: 100%; height: 1fr; }
+    #stac-map-controls Button { min-width: 4; width: 1fr; }
+    #stac-table { width: 1fr; height: 1fr; }
     #stac-inspector { width: 1fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
@@ -259,6 +268,13 @@ class StacBrowser(Vertical):
         self.selected_href = ""
         self.loading = False
         self.auth = None
+        self.search_url = ''
+        self.map_doc = {}
+        self.map_mode = '2D'
+        self.map_zoom = 1
+        self.map_bearing = 0
+        self.map_center = [0, 0]
+        self.inspected = {}
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
@@ -267,15 +283,38 @@ class StacBrowser(Vertical):
                 yield Input(value=self.initial_url, placeholder="HTTPS STAC API or catalog.json URL", id="stac-url")
                 yield Button("Open", id="stac-open-url", variant="primary")
                 yield Button("Auth ▾", id="stac-auth")
+                yield Button("Search ▾", id="stac-search-toggle")
+                yield Button("Map", id="stac-map-toggle")
                 yield Button("Back", id="stac-back")
                 yield Button("Close", id="stac-close")
             yield StacProfiles()
+            with Vertical(id="stac-search"):
+                with Horizontal():
+                    yield Input(placeholder="Search endpoint (advertised by catalog)", id="stac-search-url")
+                    yield Input(placeholder="Collection IDs, comma separated", id="stac-collections")
+                with Horizontal():
+                    yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
+                    yield Input(placeholder="Datetime or start/end", id="stac-datetime")
+                    yield Input(value="20", id="stac-limit")
+                    yield Button("Search", id="stac-search-run")
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
                 yield DataTable(id="stac-table", cursor_type="row")
+                with Vertical(id="stac-map"):
+                    with Horizontal(id="stac-map-controls"):
+                        for label, key in [("2D","2d"),("3D","3d"),("+","plus"),("-","minus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate")]:
+                            yield Button(label, id="stac-map-"+key)
+                    from .aws.app import TGPImage, SixelImage, native_backend
+                    image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
+                    if image_type is not None:
+                        yield image_type(id="stac-map-image")
+                    else:
+                        yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
                 with VerticalScroll(id="stac-inspector"):
                     yield Static("Item and asset metadata", id="stac-details", markup=False)
                     yield Button("Copy URL", id="stac-copy")
+                    yield Button("Copy JSON", id="stac-copy-json")
+                    yield Button("Document JSON", id="stac-document-json")
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
@@ -305,6 +344,20 @@ class StacBrowser(Vertical):
             if not self.loading:
                 panel = self.query_one(StacProfiles)
                 panel.display = not panel.display
+        elif control == "stac-search-toggle":
+            panel = self.query_one("#stac-search")
+            panel.display = not panel.display
+        elif control == "stac-search-run":
+            try:
+                self.run_worker(self._navigate(self._search_target()), group="stac-navigation", exclusive=True)
+            except ValueError as exc:
+                self.query_one("#stac-status", Static).update(str(exc))
+        elif control == "stac-copy-json":
+            self.app.copy_to_clipboard(json.dumps(self.inspected, indent=2, ensure_ascii=False))
+        elif control == "stac-document-json":
+            self._inspect(self.document)
+        elif control.startswith("stac-map-"):
+            self._map_action(control.removeprefix("stac-map-"))
         elif control == "stac-back":
             self.action_back()
         elif control == "stac-close":
@@ -314,9 +367,89 @@ class StacBrowser(Vertical):
                 self.app.copy_to_clipboard(self.selected_href)
                 self.query_one("#stac-status", Static).update("Copied selected URL.")
 
+    def _inspect(self, document):
+        self.inspected = document
+        self.query_one("#stac-details", Static).update(Text(json.dumps(document, indent=2, ensure_ascii=False)))
+
+    def _search_target(self):
+        def value(key):
+            return self.query_one("#stac-"+key, Input).value.strip()
+        url = resolve_href("", value("search-url"))
+        params = dict(parse_qsl(urlsplit(url).query))
+        for key in ("collections", "bbox", "datetime"):
+            if value(key):
+                params[key] = value(key)
+        try:
+            limit = int(value("limit"))
+            if not 1 <= limit <= 150:
+                raise ValueError()
+            if value("bbox"):
+                bbox = [float(v) for v in value("bbox").split(",")]
+                if len(bbox)!=4 or not all(-180<=v<=180 for v in bbox) or not -90<=bbox[1]<=bbox[3]<=90:
+                    raise ValueError()
+        except ValueError:
+            raise ValueError("Use limit 1–150 and valid west,south,east,north bbox") from None
+        params["limit"] = str(limit)
+        p = urlsplit(url)
+        return urlunsplit((p.scheme,p.netloc,p.path,urlencode(params), ""))
+
+    def _map_action(self, action):
+        panel = self.query_one("#stac-map")
+        if action == "toggle":
+            panel.display = not panel.display
+            if not panel.display:
+                return
+        elif action in ("2d","3d"):
+            self.map_mode = action.upper()
+        elif action == "plus":
+            self.map_zoom = min(20,self.map_zoom+1)
+        elif action == "minus":
+            self.map_zoom = max(0,self.map_zoom-1)
+        elif action == "rotate":
+            self.map_bearing = (self.map_bearing+30)%360
+        elif action == "fit":
+            self.map_center = [0,0]
+            self.map_zoom = 1
+            box = self.map_doc.get("bbox")
+            if not box:
+                boxes = self.map_doc.get("extent",{}).get("spatial",{}).get("bbox",[])
+                box = boxes[0] if boxes else None
+            if box and len(box)==4:
+                import math
+                a,b,c,d = box
+                self.map_center = [(a+c)/2,(b+d)/2]
+                self.map_zoom = max(0,min(18,math.log2(180/max(abs(c-a),abs(d-b),0.001))))
+        elif action in ("left","right","up","down"):
+            step = 60/(2**self.map_zoom)
+            self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
+            self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
+        if panel.display:
+            self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+
+    async def _render_map(self):
+        widget = self.query_one("#stac-map-image")
+        if not hasattr(widget,"image"):
+            return
+        status = self.query_one("#stac-status", Static)
+        status.update("Rendering optional GeoKit map…")
+        try:
+            from .stac_map import footprints, render
+            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), (max(160,min(1200,widget.size.width*8)),max(120,min(900,widget.size.height*16))))
+            widget.image = image
+            status.update("STAC footprints · EOX satellite basemap")
+        except Exception:
+            status.update("Map unavailable. Check GeoKit runtime and network.")
+
     def _profile_selected(self, result):
         if result is not None:
             self.auth, endpoint = result
+            self.search_url = ""
+            self.query_one("#stac-search-url", Input).value = ""
+            self.map_doc = {}
+            self.inspected = {}
+            image = self.query_one("#stac-map-image")
+            if hasattr(image, "image"):
+                image.image = None
             self.back_stack.clear()
             self.current_url = ""
             self.document = {}
@@ -360,6 +493,14 @@ class StacBrowser(Vertical):
     def _show(self, url: str, document: dict) -> None:
         self.current_url = url
         self.document = document
+        self.map_doc = document
+        for link in document.get("links", []) or []:
+            if isinstance(link,dict) and link.get("rel")=="search" and link.get("method","GET").upper()=="GET":
+                try:
+                    self.search_url = resolve_href(url,link.get("href",""))
+                    self.query_one("#stac-search-url", Input).value = self.search_url
+                except ValueError:
+                    pass
         self.rows = catalog_rows(document, url)
         self.selected_href = url
         self.query_one("#stac-url", Input).value = url
@@ -371,7 +512,9 @@ class StacBrowser(Vertical):
         table.clear()
         for index, row in enumerate(self.rows):
             table.add_row(row["kind"], row["title"][:90], key=str(index))
-        self.query_one("#stac-details", Static).update(summary(document))
+        self._inspect(document)
+        if self.query_one("#stac-map").display:
+            self._map_action("fit")
         self.query_one("#stac-status", Static).update(
             str(len(self.rows)) + " entries. Select a row to inspect; Enter to open."
             if self.rows else "No browsable links or assets in this document."
@@ -390,10 +533,7 @@ class StacBrowser(Vertical):
         row = self._selected(event)
         if row is not None:
             self.selected_href = row["href"]
-            self.query_one("#stac-details", Static).update(
-                row["kind"] + ": " + row["title"] + "\n"
-                + summary(row["details"]) + "\n\nURL: " + row["href"][:500]
-            )
+            self._inspect(row["details"])
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
