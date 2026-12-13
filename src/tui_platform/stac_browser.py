@@ -236,8 +236,8 @@ STAC_TOOLTIPS = {
     "stac-info-tab": "Inspect metadata and JSON for the current selection.",
     "stac-aoi-tab": "Convert, reproject, copy and reuse geographic geometry for map AOIs and STAC searches.",
     "stac-list-title": "Collections group related items; items describe individual observations; assets link to data files.",
-    "stac-table": "Click an item or collection to zoom to its loaded footprint. Use Open selected to navigate.",
-    "stac-table-right": "Click an item or collection to zoom to its loaded footprint. Use Open selected to navigate.",
+    "stac-table": "Single click: item zooms to footprint, collection opens, raster asset opens GeoKit, other assets show metadata. Open selected opens item contents.",
+    "stac-table-right": "Single click: item zooms to footprint, collection opens, raster asset opens GeoKit, other assets show metadata. Open selected opens item contents.",
     "stac-page-prev": "Show the previous page of loaded entries.",
     "stac-page-next": "Show the next page of loaded entries.",
     "stac-page-label": "Current page and total pages of loaded entries.",
@@ -689,7 +689,7 @@ class StacBrowser(Vertical):
                             yield Button("Next", id="stac-page-next")
                         with Horizontal(id="stac-list-navigation"):
                             yield Button("Back", id="stac-list-back")
-                            yield Button("Open selected", id="stac-open-selected")
+                            yield Button("Item contents", id="stac-open-selected")
                         yield Button("Zoom to footprint", id="stac-zoom-footprint")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
@@ -1446,11 +1446,20 @@ class StacBrowser(Vertical):
         if row is not None:
             self.selected_href = row["href"]
             self._inspect(row["details"])
-            if row["kind"] in ("Item", "Collection"):
+            if row["kind"] == "Item":
                 self._remember()
-                self._zoom_row(row)
+                if not self._zoom_row(row, quiet=True):
+                    self._open_row(row)
+            elif row["kind"] == "Asset" and self._is_raster_asset(row):
+                self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
             else:
-                self.query_one("#stac-status", Static).update("Entry selected. Use Open selected to navigate or inspect assets.")
+                self._open_row(row)
+
+    @staticmethod
+    def _is_raster_asset(row):
+        media = str(row.get("details", {}).get("type", "")).lower()
+        return (urlsplit(row["href"]).path.lower().endswith((".tif", ".tiff", ".geotiff"))
+                or "geotiff" in media or "image/tiff" in media)
 
     def _open_row(self, row):
         if row.get("inline") is not None:
