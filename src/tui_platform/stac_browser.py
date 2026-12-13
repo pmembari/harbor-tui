@@ -303,6 +303,7 @@ class StacBrowser(Vertical):
                 yield Button("Open", id="stac-open-url", variant="primary")
                 yield Button("Auth ▾", id="stac-auth")
                 yield Button("Search ▾", id="stac-search-toggle")
+                yield Button("GeoKit", id="stac-geokit")
                 yield Button("Map", id="stac-map-toggle")
                 yield Button("Back", id="stac-back")
                 yield Button("Close", id="stac-close")
@@ -381,6 +382,15 @@ class StacBrowser(Vertical):
                 self.run_worker(self._navigate(self._search_target()), group="stac-navigation", exclusive=True)
             except ValueError as exc:
                 self.query_one("#stac-status", Static).update(str(exc))
+        elif control == "stac-geokit":
+            if getattr(self.app, "stac_raster_open", False):
+                self.app.close_raster()
+            else:
+                row = self._selected()
+                if row and row.get("kind") == "Asset":
+                    self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
+                else:
+                    self.query_one("#stac-status", Static).update("Select a GeoTIFF asset first.")
         elif control == "stac-copy-json":
             self.app.copy_to_clipboard(json.dumps(self.inspected, indent=2, ensure_ascii=False))
         elif control == "stac-document-json":
@@ -396,6 +406,18 @@ class StacBrowser(Vertical):
             if self.selected_href:
                 self.app.copy_to_clipboard(self.selected_href)
                 self.query_one("#stac-status", Static).update("Copied selected URL.")
+
+    async def _open_geokit(self, row):
+        href = row["href"]
+        media = str(row.get("details", {}).get("type", "")).lower()
+        if not (urlsplit(href).path.lower().endswith((".tif", ".tiff", ".geotiff")) or "geotiff" in media or "image/tiff" in media):
+            self.query_one("#stac-status", Static).update("Select a GeoTIFF or COG asset.")
+            return
+        self.query_one("#stac-status", Static).update("Opening raster in shared GeoKit…")
+        try:
+            await self.app.open_stac_raster(href, self.auth)
+        except Exception as exc:
+            self.query_one("#stac-status", Static).update("GeoKit asset open failed: " + type(exc).__name__)
 
     def _inspect(self, document):
         self.inspected = document
