@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import math
+import calendar
+from datetime import date
 from copy import deepcopy
 import asyncio
 import sys
@@ -18,6 +20,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 from textual.app import ComposeResult
+from textual.screen import ModalScreen
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Input, Static, TextArea
@@ -485,6 +488,78 @@ class StacProfiles(Vertical):
             self.query_one("#stac-profile-status", Static).update("Cannot load/save profile. Check fields, HTTPS endpoints and file permissions.")
 
 
+class StacDateCalendar(ModalScreen):
+    DEFAULT_CSS = """
+    StacDateCalendar { align: center middle; }
+    #date-dialog { width: 64; height: auto; padding: 1; background: $surface; border: solid $accent; }
+    #date-dialog Horizontal { height: 3; }
+    #date-dialog Button { width: 1fr; min-width: 4; }
+    #date-month { width: 1fr; content-align: center middle; }
+    """
+    def __init__(self):
+        super().__init__()
+        self.selected = set()
+        today = date.today()
+        self.year, self.month = today.year, today.month
+
+    def compose(self):
+        with Vertical(id="date-dialog"):
+            with Horizontal():
+                yield Button("<", id="date-prev")
+                yield Static("", id="date-month")
+                yield Button(">", id="date-next")
+            yield Static(" Mon   Tue   Wed   Thu   Fri   Sat   Sun")
+            for week in range(6):
+                with Horizontal():
+                    for day in range(7):
+                        yield Button(" ", id=f"date-cell-{week*7+day}")
+            yield Static("", id="date-count")
+            with Horizontal():
+                yield Button("Clear", id="date-clear")
+                yield Button("Cancel", id="date-cancel")
+                yield Button("Apply", id="date-apply")
+
+    def on_mount(self):
+        self.refresh_days()
+
+    def refresh_days(self):
+        self.query_one("#date-month", Static).update(f"{calendar.month_name[self.month]} {self.year}")
+        days = [d for week in calendar.Calendar().monthdayscalendar(self.year,self.month) for d in week]
+        self.days = days + [0]*(42-len(days))
+        for i,d in enumerate(self.days):
+            button = self.query_one(f"#date-cell-{i}", Button)
+            button.label = str(d) if d else " "
+            button.disabled = not d
+            button.variant = "primary" if d and date(self.year,self.month,d).isoformat() in self.selected else "default"
+        self.query_one("#date-count", Static).update(f"{len(self.selected)} dates selected")
+
+    def on_button_pressed(self,event):
+        event.stop()
+        key = event.button.id
+        if key == "date-cancel":
+            self.dismiss(None)
+            return
+        if key == "date-apply":
+            self.dismiss(sorted(self.selected))
+            return
+        if key == "date-clear":
+            self.selected.clear()
+        elif key in ("date-prev","date-next"):
+            n = self.year*12+self.month-1+(-1 if key=="date-prev" else 1)
+            self.year,m = divmod(n,12)
+            self.month = m+1
+        elif key.startswith("date-cell-"):
+            d = self.days[int(key.rsplit("-",1)[1])]
+            if d:
+                self.selected.symmetric_difference_update({date(self.year,self.month,d).isoformat()})
+        self.refresh_days()
+
+    def on_key(self,event):
+        if event.key == "escape":
+            event.stop()
+            self.dismiss(None)
+
+
 class StacEntryTable(DataTable):
     async def _on_click(self, event):
         row = event.style.meta.get("row")
@@ -699,6 +774,7 @@ class StacBrowser(Vertical):
                 with Horizontal():
                     yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
                     yield Input(placeholder="Datetime or start/end", id="stac-datetime")
+                    yield Button("Calendar", id="stac-calendar")
                     yield Input(value="1000", id="stac-limit")
                     yield Button("Search", id="stac-search-run")
                     yield Button("Advanced", id="stac-advanced-toggle")
@@ -971,6 +1047,12 @@ class StacBrowser(Vertical):
         elif control == "stac-advanced-toggle":
             panel = self.query_one("#stac-advanced")
             panel.display = not panel.display
+        elif control == "stac-calendar":
+            def apply_dates(dates):
+                if dates is not None:
+                    self._remember()
+                    self.query_one("#stac-datetime", Input).value = ",".join(dates)
+            self.app.push_screen(StacDateCalendar(), apply_dates)
         elif control == "stac-search-run":
             try:
                 target = self._search_target()
@@ -1109,6 +1191,9 @@ class StacBrowser(Vertical):
         for key in ("collections", "bbox", "datetime"):
             if value(key):
                 params[key] = value(key)
+                if key == "datetime" and len(value(key)) == 10:
+                    day = date.fromisoformat(value(key)).isoformat()
+                    params[key] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
         try:
             limit = int(value("limit"))
             if not 1 <= limit <= 1000:
@@ -1416,7 +1501,27 @@ class StacBrowser(Vertical):
         status.update("Reading STAC batch… (workspace remains available)")
         try:
             target = resolve_href(url, url)
-            document = await fetch_batch(target, auth=self.auth)
+            parts = urlsplit(target)
+            params = dict(parse_qsl(parts.query))
+            dates = params.get("datetime", "").split(",")
+            if len(dates) > 1:
+                if len(dates) > 31:
+                    raise ValueError("Select at most 31 dates per search")
+                merged = {}
+                document = None
+                for day in dates:
+                    date.fromisoformat(day)
+                    params["datetime"] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
+                    query = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
+                    result = await fetch_batch(query, auth=self.auth)
+                    if document is None:
+                        document = dict(result)
+                    for item in result.get("features", []):
+                        merged[(item.get("collection"),item.get("id"))] = item
+                document["features"] = list(merged.values())[:BATCH_SIZE]
+                document["links"] = [l for l in document.get("links",[]) if l.get("rel") != "next"]
+            else:
+                document = await fetch_batch(target, auth=self.auth)
         except (ValueError, httpx.HTTPError) as exc:
             if isinstance(exc, httpx.HTTPStatusError):
                 reason = "HTTP " + str(exc.response.status_code)
