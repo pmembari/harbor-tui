@@ -440,6 +440,17 @@ class StacProfiles(Vertical):
             self.query_one("#stac-profile-status", Static).update("Cannot load/save profile. Check fields, HTTPS endpoints and file permissions.")
 
 
+class StacEntryTable(DataTable):
+    async def _on_click(self, event):
+        row = event.style.meta.get("row")
+        if isinstance(row, int) and 0 <= row < self.row_count:
+            event.stop()
+            self.move_cursor(row=row)
+            self.post_message(DataTable.RowSelected(self, row, self.coordinate_to_cell_key(self.cursor_coordinate).row_key))
+            return
+        await super()._on_click(event)
+
+
 class StacZoomSlider(Static):
     """Volume-style zoom control; render the map only on release."""
     can_focus = True
@@ -681,8 +692,8 @@ class StacBrowser(Vertical):
                     with Vertical(id="stac-list-panel"):
                         yield Static("Collections / STAC items / Assets", id="stac-list-title")
                         with Horizontal(id="stac-tables"):
-                            yield DataTable(id="stac-table", cursor_type="row")
-                            yield DataTable(id="stac-table-right", cursor_type="row")
+                            yield StacEntryTable(id="stac-table", cursor_type="row")
+                            yield StacEntryTable(id="stac-table-right", cursor_type="row")
                         with Horizontal(id="stac-pages"):
                             yield Button("Previous", id="stac-page-prev")
                             yield Static("Page 1", id="stac-page-label")
@@ -1444,16 +1455,21 @@ class StacBrowser(Vertical):
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
         if row is not None:
-            self.selected_href = row["href"]
-            self._inspect(row["details"])
-            if row["kind"] == "Item":
-                self._remember()
-                if not self._zoom_row(row, quiet=True):
-                    self._open_row(row)
-            elif row["kind"] == "Asset" and self._is_raster_asset(row):
-                self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
-            else:
+            self._activate_row(row)
+
+    def _activate_row(self, row):
+        if self.loading:
+            return
+        self.selected_href = row["href"]
+        self._inspect(row["details"])
+        if row["kind"] == "Item":
+            self._remember()
+            if not self._zoom_row(row, quiet=True):
                 self._open_row(row)
+        elif row["kind"] == "Asset" and self._is_raster_asset(row):
+            self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
+        else:
+            self._open_row(row)
 
     @staticmethod
     def _is_raster_asset(row):
