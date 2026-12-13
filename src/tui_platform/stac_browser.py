@@ -531,8 +531,9 @@ class StacBrowser(Vertical):
                     result.text = geo.to_wkt(converted)
                     message.update(f"Reprojected EPSG:{geo.epsg_crs(source.value).to_epsg()} to EPSG:{geo.epsg_crs(target.value).to_epsg()}.")
                 elif control == "stac-aoi-to-geojson":
-                    result.text = geo.as_geojson(geom)
-                    message.update("Converted WKT to GeoJSON (same CRS as the input).")
+                    geographical = geo.reproject(geom, source.value, 4326)
+                    result.text = geo.as_geojson(geographical)
+                    message.update("Converted WKT to GeoJSON in EPSG:4326.")
                 elif control == "stac-aoi-search-bbox":
                     bbox = geo.search_bbox(geom, source.value)
                     self.query_one("#stac-bbox", Input).value = bbox
