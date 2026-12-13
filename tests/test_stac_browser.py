@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from tui_platform.stac_browser import (
-    StacBrowser, catalog_rows, resolve_href, summary,
+    StacBrowser, asset_href, catalog_rows, resolve_href, summary,
 )
 
 
@@ -44,6 +44,8 @@ def test_feature_collection_and_read_only_assets():
     assert rows[0]["navigate"] is False
     assert rows[0]["href"] == "https://example.org/items/thumbnail.png"
     assert "2025-01-02" in summary(item)
+    assert asset_href(url, "s3://example-bucket/path.tif") == "s3://example-bucket/path.tif"
+    assert asset_href(url, "gs://bucket/item.tif") == "gs://bucket/item.tif"
 
 
 @pytest.mark.parametrize("href", [
