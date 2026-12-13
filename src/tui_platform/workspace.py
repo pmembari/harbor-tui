@@ -321,12 +321,18 @@ class PlatformWorkspace(AwsBrowser):
                 yield Button("Close", id="auth-close")
             yield Static("", id="auth-feedback", markup=False)
         with Vertical(id="workspace-main"):
+            bottom = []
             for child in super().compose():
-                if not isinstance(child, (Header, Footer)):
+                if isinstance(child, (Header, Footer)):
+                    continue
+                if child.id in ("split-y", "bottom-panel"):
+                    bottom.append(child)
+                else:
                     yield child
             with Vertical(id="harbor-holder"):
                 yield HarborPane()
             yield StacBrowser()
+            yield from bottom
         yield Footer()
 
     async def on_mount(self):
