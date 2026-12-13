@@ -6,6 +6,7 @@ This intentionally does not embed the Vue STAC Browser. It uses only httpx
 from __future__ import annotations
 
 import json
+import math
 from copy import deepcopy
 import asyncio
 import sys
@@ -184,6 +185,8 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-sort-nearby": "Sort loaded items by distance from the current map center.",
+    "stac-clear-selection": "Clear selected items and fit the current document.",
     "stac-zoom-footprint": "Fit the selected item or collection footprint without opening its document. Ctrl+Z restores the previous map.",
     "stac-pan-step": "2D arrow movement in geographic degrees, greater than 0 and at most 5. Left/down subtract; right/up add. Zoom is unchanged.",
     "stac-pan-label": "Geographic distance per arrow press in 2D.",
@@ -446,7 +449,10 @@ class StacEntryTable(DataTable):
         if isinstance(row, int) and 0 <= row < self.row_count:
             event.stop()
             self.move_cursor(row=row)
-            self.post_message(DataTable.RowSelected(self, row, self.coordinate_to_cell_key(self.cursor_coordinate).row_key))
+            message = DataTable.RowSelected(self, row, self.coordinate_to_cell_key(self.cursor_coordinate).row_key)
+            message.stac_ctrl = event.ctrl
+            message.stac_shift = event.shift
+            self.post_message(message)
             return
         await super()._on_click(event)
 
@@ -604,6 +610,8 @@ class StacBrowser(Vertical):
         self.current_url = ""
         self.document: dict = {}
         self.rows: list[dict] = []
+        self.selected_items = set()
+        self.selection_anchor = None
         self.page_index = 0
         self.selected_index = None
         self.back_stack: list[tuple[str, dict]] = []
@@ -701,7 +709,9 @@ class StacBrowser(Vertical):
                         with Horizontal(id="stac-list-navigation"):
                             yield Button("Back", id="stac-list-back")
                             yield Button("Item contents", id="stac-open-selected")
-                        yield Button("Zoom to footprint", id="stac-zoom-footprint")
+                        yield Button("Zoom to footprints", id="stac-zoom-footprint")
+                        yield Button("Sort nearby", id="stac-sort-nearby")
+                        yield Button("Clear selection", id="stac-clear-selection")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
                             yield Button("Back", id="stac-info-back")
@@ -780,7 +790,7 @@ class StacBrowser(Vertical):
 
     _undo_fields = ("map_mode", "map_zoom", "map_percent", "map_fit",
                     "map_bearing", "map_pitch", "map_height", "map_center",
-                    "aoi_points", "aoi_polygons", "aoi_drawing", "map_doc")
+                    "aoi_points", "aoi_polygons", "aoi_drawing", "map_doc", "selected_items", "selection_anchor")
     _undo_panels = ("stac-search", "stac-advanced", "stac-map", "stac-inspector",
                     "stac-list-panel", "stac-info-panel", "stac-aoi-panel")
     _undo_inputs = ("stac-search-url", "stac-collections", "stac-bbox",
@@ -819,7 +829,7 @@ class StacBrowser(Vertical):
         self.query_one("#stac-focus-map", Button).label = "Focus" if panels["stac-inspector"] else "Restore"
         self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
         self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
-        if page != self.page_index:
+        if page != self.page_index or "selected_items" in fields:
             self.page_index = page
             self._show_page()
         self._paint_aoi()
@@ -871,7 +881,18 @@ class StacBrowser(Vertical):
             self._inspector_tab(False, aoi=True)
         elif control and control.startswith("stac-aoi-"):
             self._aoi_operation(control)
+        elif control == "stac-sort-nearby":
+            self._sort_nearby()
+            self.page_index = 0
+            self._show_page()
+        elif control == "stac-clear-selection":
+            self.selected_items.clear()
+            self.selection_anchor = None
+            self._show_page()
+            self._zoom_row(None)
         elif control == "stac-zoom-footprint":
+            if self.selected_items and self._zoom_selection():
+                return
             index = self.selected_index
             row = self.rows[index] if index is not None and 0 <= index < len(self.rows) else None
             self._zoom_row(row)
@@ -1333,6 +1354,8 @@ class StacBrowser(Vertical):
             self.current_url = ""
             self.document = {}
             self.rows = []
+            self.selected_items.clear()
+            self.selection_anchor = None
             self.selected_href = ""
             self.page_index = 0
             self._show_page()
@@ -1385,6 +1408,9 @@ class StacBrowser(Vertical):
                 except ValueError:
                     pass
         self.rows = catalog_rows(document, url)
+        self.selected_items.clear()
+        self.selection_anchor = None
+        self._sort_nearby()
         self.selected_href = url
         self.query_one("#stac-url", Input).value = url
         self.query_one("#stac-current", Static).update(
@@ -1415,7 +1441,8 @@ class StacBrowser(Vertical):
                 label = details.get("id") or row["title"]
                 if row["kind"] in ("Catalog", "Collection", "Item") and label in ("child", "collection", "item"):
                     label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
-                table.add_row(str(label), key=str(index))
+                prefix = "✓ " if row["href"] in self.selected_items else "  "
+                table.add_row(prefix + str(label), key=str(index))
         pages = max(1, (len(self.rows)+19)//20)
         self.query_one("#stac-page-label", Static).update(f"Page {self.page_index+1}/{pages}")
         self.query_one("#stac-list-back", Button).disabled = not self.back_stack
@@ -1440,6 +1467,38 @@ class StacBrowser(Vertical):
             self.selected_href = row["href"]
             self._inspect(row["details"])
 
+    def _sort_nearby(self):
+        from .stac_map import footprints, coordinates
+        lon, lat = self.map_center
+        def distance(row):
+            if row["kind"] != "Item":
+                return (1, 0)
+            pts = coordinates(footprints(row.get("inline") or row["details"]))
+            if not pts:
+                return (0, float("inf"))
+            # Minimum great-circle distance to footprint vertices.
+            def angular(p):
+                x,y = map(math.radians,p[:2])
+                a,b = math.radians(lon),math.radians(lat)
+                return math.sin((y-b)/2)**2 + math.cos(b)*math.cos(y)*math.sin((x-a)/2)**2
+            return (0, min(angular(p) for p in pts))
+        self.rows.sort(key=distance)
+        self.selection_anchor = None
+
+    def _zoom_selection(self):
+        from .stac_map import footprints, coordinates
+        features = []
+        for row in self.rows:
+            if row["kind"] == "Item" and row["href"] in self.selected_items:
+                features.extend(footprints(row.get("inline") or row["details"])["features"])
+        target = {"type": "FeatureCollection", "features": features}
+        if not coordinates(target):
+            return False
+        self.map_doc = target
+        self.query_one("#stac-map").display = True
+        self._map_action("fit")
+        return True
+
     def _zoom_row(self, row, quiet=False):
         from .stac_map import footprints, coordinates
         target = (row.get("inline") or row["details"]) if row else self.document
@@ -1455,17 +1514,36 @@ class StacBrowser(Vertical):
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
         if row is not None:
-            self._activate_row(row)
+            self._activate_row(row, getattr(event, "stac_ctrl", False), getattr(event, "stac_shift", False))
 
-    def _activate_row(self, row):
+    def _activate_row(self, row, ctrl=False, shift=False):
         if self.loading:
             return
         self.selected_href = row["href"]
         self._inspect(row["details"])
         if row["kind"] == "Item":
             self._remember()
-            if not self._zoom_row(row, quiet=True):
-                self._open_row(row)
+            index = self.selected_index
+            if shift and self.selection_anchor is not None and index is not None:
+                lo, hi = sorted((self.selection_anchor, index))
+                self.selected_items.update(r["href"] for r in self.rows[lo:hi+1] if r["kind"] == "Item")
+            elif ctrl:
+                if row["href"] in self.selected_items:
+                    self.selected_items.remove(row["href"])
+                else:
+                    self.selected_items.add(row["href"])
+                self.selection_anchor = index
+            else:
+                self.selected_items = {row["href"]}
+                self.selection_anchor = index
+            self._show_page()
+            self.selected_index = index
+            self.selected_href = row["href"]
+            if not self._zoom_selection():
+                if not ctrl and not shift:
+                    self._open_row(row)
+                elif not self.selected_items:
+                    self._zoom_row(None)
         elif row["kind"] == "Asset" and self._is_raster_asset(row):
             self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
         else:
