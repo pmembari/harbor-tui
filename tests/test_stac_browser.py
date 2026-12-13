@@ -148,3 +148,24 @@ def test_collection_and_item_display_page_sizes():
     assert BATCH_SIZE == 1000
     assert BATCH_SIZE // display_page_size({"collections": []}) == 100
     assert BATCH_SIZE // display_page_size({"features": []}) == 20
+
+
+def test_progressive_preload_reuses_client(monkeypatch):
+    from tui_platform import stac_browser
+    clients = []
+    progress = []
+
+    async def fake_fetch(url, **kwargs):
+        clients.append(kwargs["client"])
+        page = len(clients)
+        return {"features": [{"id": f"{page}-{i}"} for i in range(250)],
+                "links": [{"rel": "next", "href": f"?page={page+1}"}]}
+
+    monkeypatch.setattr(stac_browser, "fetch_stac", fake_fetch)
+    result = asyncio.run(stac_browser.fetch_batch(
+        "https://example.org/items?page=1",
+        on_progress=lambda doc: progress.append(len(doc["features"]))))
+    assert progress == [250, 500, 750, 1000]
+    assert len(result["features"]) == 1000
+    assert len(clients) == 4
+    assert all(client is clients[0] for client in clients)
