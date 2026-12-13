@@ -225,7 +225,7 @@ class PlatformWorkspace(AwsBrowser):
     #auth-key-row, #auth-secret-row, #auth-token-row { display: none; }
     #harbor-holder { height: 1fr; display: none; }
     #toolbar { height: auto; }
-    #bottom-panel { min-height: 4; }
+    #bottom-panel { min-height: 4; dock: bottom; }
     #explorer-body { min-height: 0; }
     """
     BINDINGS = [
@@ -351,7 +351,10 @@ class PlatformWorkspace(AwsBrowser):
         stac = self.active_platform == "stac"
         self.query_one(StacBrowser).display = stac
         if stac:
-            self.query_one("#bottom-panel").styles.height = 6
+            self.query_one("#bottom-panel").styles.height = 8
+            self.query_one("#activity-log").display = False
+            self.query_one("#s3-terminal").display = True
+            self.query_one("#terminal-prompt", Static).update("❯ TUI Platform command")
         self.query_one("#toolbar").display = not harbor and not stac
         self.query_one("#explorer-body").display = not harbor and not stac
         self.query_one("#harbor-holder").display = harbor
