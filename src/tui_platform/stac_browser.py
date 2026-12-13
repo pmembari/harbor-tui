@@ -372,6 +372,8 @@ STAC_PREREQUISITES = {
     "field-iam-username": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
     "field-iam-password": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
     "field-stac-bearer-token": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "stac-sort-nearby": "Open a collection or search results containing items with geographic footprints.",
+    "stac-clear-selection": "Select one or more STAC items first.",
 }
 
 STAC_NEXT_STEPS = {
@@ -389,7 +391,7 @@ STAC_NEXT_STEPS = {
 def stac_tooltip(widget_id: str) -> Text:
     tip = Text(STAC_TOOLTIPS[widget_id])
     tip.append("\nBefore: ", style="bold")
-    tip.append(STAC_PREREQUISITES[widget_id])
+    tip.append(STAC_PREREQUISITES.get(widget_id, "No additional prerequisites documented."))
     if widget_id in STAC_NEXT_STEPS:
         tip.append("\nNext: ", style="bold")
         tip.append(STAC_NEXT_STEPS[widget_id])
