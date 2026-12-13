@@ -184,6 +184,8 @@ def summary(document: dict) -> str:
 
 
 STAC_TOOLTIPS = {
+    "stac-list-back": "Return to the previous catalog, collection or item, restoring its list page.",
+    "stac-info-back": "Return from metadata or asset inspection to the current list.",
     "stac-undo": "Undo the last recorded map, AOI, search or inspector change (Ctrl+Z).",
     "stac-cancel": "Cancel drawing, pending navigation or an open panel (Esc).",
     "stac-focus-map": "Toggle map focus: hide the inspector and search panels to maximize the map.",
@@ -273,6 +275,8 @@ STAC_TOOLTIPS = {
 }
 
 STAC_PREREQUISITES = {
+    "stac-list-back": "Open a child document or search results first.",
+    "stac-info-back": "Open Information or inspect an asset first.",
     "stac-undo": "Make a reversible workspace change first.",
     "stac-cancel": "Start an operation or open a panel first.",
     "stac-focus-map": "Open a STAC document and show the map first.",
@@ -460,6 +464,8 @@ class StacBrowser(Vertical):
     #stac-left { width: 7fr; height: 1fr; }
     #stac-tables { height: 11; min-height: 11; }
     #stac-table, #stac-table-right { width: 1fr; height: 11; }
+    #stac-list-navigation { height: 3; }
+    #stac-list-navigation Button { width: 1fr; min-width: 0; }
     #stac-pages { height: 3; }
     #stac-pages Button { width: 1fr; }
     #stac-page-label { width: 1fr; content-align: center middle; }
@@ -597,9 +603,12 @@ class StacBrowser(Vertical):
                             yield Button("Previous", id="stac-page-prev")
                             yield Static("Page 1", id="stac-page-label")
                             yield Button("Next", id="stac-page-next")
-                        yield Button("Open selected", id="stac-open-selected")
+                        with Horizontal(id="stac-list-navigation"):
+                            yield Button("Back", id="stac-list-back")
+                            yield Button("Open selected", id="stac-open-selected")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
+                            yield Button("Back", id="stac-info-back")
                             yield Button("Copy URL", id="stac-copy")
                             yield Button("Copy JSON", id="stac-copy-json")
                             yield Button("Raw JSON", id="stac-document-json")
@@ -656,8 +665,17 @@ class StacBrowser(Vertical):
     def action_back(self) -> None:
         if not self.back_stack or self.loading:
             return
-        url, document = self.back_stack.pop()
+        url, document, page, selected = self.back_stack.pop()
         self._show(url, document)
+        self.page_index = page
+        self._show_page()
+        if selected is not None and 0 <= selected < len(self.rows):
+            offset = selected % 20
+            table = self.query_one("#stac-table" if offset < 10 else "#stac-table-right", DataTable)
+            table.move_cursor(row=offset % 10)
+            self.selected_index = selected
+            self.selected_href = self.rows[selected]["href"]
+            self._inspect(self.rows[selected]["details"])
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "stac-url":
@@ -814,7 +832,9 @@ class StacBrowser(Vertical):
             self.inspected = self.document
         elif control.startswith("stac-map-"):
             self._map_action(control.removeprefix("stac-map-"))
-        elif control == "stac-back":
+        elif control == "stac-info-back":
+            self._inspector_tab(False)
+        elif control in ("stac-back", "stac-list-back"):
             self.action_back()
         elif control == "stac-close":
             self.action_close()
@@ -1232,7 +1252,7 @@ class StacBrowser(Vertical):
         finally:
             self.loading = False
         if self.current_url:
-            self.back_stack.append((self.current_url, self.document))
+            self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
         self._show(target, document)
 
     def _show(self, url: str, document: dict) -> None:
@@ -1283,6 +1303,7 @@ class StacBrowser(Vertical):
                 table.add_row(str(label), key=str(index))
         pages = max(1, (len(self.rows)+19)//20)
         self.query_one("#stac-page-label", Static).update(f"Page {self.page_index+1}/{pages}")
+        self.query_one("#stac-list-back", Button).disabled = not self.back_stack
         self.query_one("#stac-page-prev", Button).disabled = self.page_index == 0
         self.query_one("#stac-page-next", Button).disabled = self.page_index+1 >= pages
 
