@@ -14,7 +14,6 @@ import httpx
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Static
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
@@ -179,10 +178,10 @@ def summary(document: dict) -> str:
     return "\n".join(lines)[:3600]
 
 
-class StacProfiles(ModalScreen):
+class StacProfiles(Vertical):
     CSS = """
-    StacProfiles { align: center middle; }
-    #stac-profile-panel { width: 90%; max-width: 90; height: 90%; background: $surface; padding: 1 2; }
+    StacProfiles { height: auto; max-height: 55%; display: none; }
+    #stac-profile-panel { width: 100%; height: auto; max-height: 100%; background: $surface; padding: 1 2; }
     #stac-profile-actions { height: 3; }
     """
     def compose(self):
@@ -215,25 +214,27 @@ class StacProfiles(ModalScreen):
                 values = {k: field(k).value for k in KEYS}
                 auth = StacAuth(values)
                 save_profile(name, values)
-                self.dismiss((auth, values.get("STAC_ENDPOINT_MAIN") or values.get("STAC_ENDPOINT_RESULTS")))
+                self.app.query_one(StacBrowser)._profile_selected((auth, values.get("STAC_ENDPOINT_MAIN") or values.get("STAC_ENDPOINT_RESULTS")))
+                self.display = False
             elif action == "stac-profile-anonymous":
-                self.dismiss((None, ""))
+                self.parent._profile_selected((None, ""))
+                self.display = False
             elif action == "stac-profile-cancel":
-                self.dismiss(None)
+                self.display = False
         except Exception:
             self.query_one("#stac-profile-status", Static).update("Cannot load/save profile. Check fields, HTTPS endpoints and file permissions.")
 
 
-class StacBrowser(ModalScreen[None]):
+class StacBrowser(Vertical):
     """Minimal STAC explorer with explicit HTTP loading and no extra dependencies."""
 
     BINDINGS = [
-        Binding("escape", "close", "Close", show=True),
+        
         Binding("alt+left", "back", "Back", show=True),
     ]
     CSS = """
-    StacBrowser { align: center middle; background: #070e18 75%; }
-    #stac-dialog { width: 94%; max-width: 130; height: 90%;
+    StacBrowser { height: 1fr; display: none; }
+    #stac-dialog { width: 100%; height: 1fr;
                    background: #17212b; border: round #5eead4; padding: 1 2; }
     #stac-title { height: 1; text-style: bold; color: #5eead4; }
     #stac-toolbar { height: 3; margin-top: 1; }
@@ -265,9 +266,10 @@ class StacBrowser(ModalScreen[None]):
             with Horizontal(id="stac-toolbar"):
                 yield Input(value=self.initial_url, placeholder="HTTPS STAC API or catalog.json URL", id="stac-url")
                 yield Button("Open", id="stac-open-url", variant="primary")
-                yield Button("Auth", id="stac-auth")
+                yield Button("Auth ▾", id="stac-auth")
                 yield Button("Back", id="stac-back")
                 yield Button("Close", id="stac-close")
+            yield StacProfiles()
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
                 yield DataTable(id="stac-table", cursor_type="row")
@@ -278,10 +280,10 @@ class StacBrowser(ModalScreen[None]):
 
     def on_mount(self) -> None:
         self.query_one("#stac-table", DataTable).add_columns("Type", "Name")
-        self.query_one("#stac-url", Input).focus()
+
 
     def action_close(self) -> None:
-        self.dismiss(None)
+        self.app.switch_platform("aws")
 
     def action_back(self) -> None:
         if not self.back_stack or self.loading:
@@ -301,7 +303,8 @@ class StacBrowser(ModalScreen[None]):
             self._open_entered()
         elif control == "stac-auth":
             if not self.loading:
-                self.app.push_screen(StacProfiles(), self._profile_selected)
+                panel = self.query_one(StacProfiles)
+                panel.display = not panel.display
         elif control == "stac-back":
             self.action_back()
         elif control == "stac-close":
