@@ -608,17 +608,8 @@ class StacDateCalendar(ModalScreen):
 
 
 class StacEntryTable(DataTable):
-    async def _on_click(self, event):
-        row = event.style.meta.get("row")
-        if isinstance(row, int) and 0 <= row < self.row_count:
-            event.stop()
-            self.move_cursor(row=row)
-            message = DataTable.RowSelected(self, row, self.coordinate_to_cell_key(Coordinate(row, 0)).row_key)
-            message.stac_ctrl = event.ctrl
-            message.stac_shift = event.shift
-            self.post_message(message)
-            return
-        await super()._on_click(event)
+    """Use Textual's native row selection dispatch for mouse and keyboard."""
+    pass
 
 
 class StacZoomSlider(Static):
@@ -1711,7 +1702,8 @@ class StacBrowser(Vertical):
         if row is not None:
             self.selected_href = row["href"]
             self._inspect(row["details"])
-            # Highlight only inspects metadata; checked items own the map.
+            if row["kind"] == "Item":
+                self._zoom_selection(include_preview=True, preview_row=row)
 
     def _sort_nearby(self):
         from .stac_map import footprints, coordinates
