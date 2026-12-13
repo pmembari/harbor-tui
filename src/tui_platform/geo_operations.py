@@ -11,7 +11,7 @@ from collections.abc import Mapping
 
 from pyproj import CRS, Transformer
 from shapely import wkt
-from shapely.geometry import Polygon, box, mapping, shape
+from shapely.geometry import MultiPolygon, Polygon, box, mapping, shape
 from shapely.ops import transform
 
 
@@ -114,3 +114,16 @@ def search_bbox(geometry, source_epsg: int | str = 4326) -> str:
         text = f"{value:.8f}".rstrip("0").rstrip(".")
         return "0" if text in ("", "-0") else text
     return ",".join(format_coordinate(value) for value in (west, south, east, north))
+
+
+def drawn_multipolygon(rings):
+    """Validate independent AOI rings and return Polygon or MultiPolygon."""
+    if not rings:
+        raise ValueError("Draw at least one AOI polygon")
+    polygons = [drawn_polygon(ring) for ring in rings]
+    if len(polygons) == 1:
+        return polygons[0]
+    geometry = MultiPolygon(polygons)
+    if not geometry.is_valid:
+        raise ValueError("AOI polygons must not overlap or share an edge")
+    return geometry
