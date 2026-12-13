@@ -45,19 +45,19 @@ def footprints(doc):
     return {"type":"FeatureCollection","features":result}
 
 
-def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0):
+def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2):
     # Mercator cannot represent the poles. Use a local geographic footprint
     # diagram there, and whenever the remote basemap fails.
     points = coordinates(data)
     if any(abs(y) > 85 for x, y in points):
         mode = "3D"
     try:
-        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction).result()
+        return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit,fraction,pitch,exaggeration).result()
     except Exception:
         return local_footprint(data, size, zoom, fit, center, fraction)
 
 
-def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0):
+def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2):
     # A separate page avoids modifying the S3 raster camera or layers.
     maplibre_view.ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -65,23 +65,24 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0):
         browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
         try:
             page = browser.new_page(viewport={"width":size[0],"height":size[1]})
-            page.set_content('<style>body{margin:0}#map{width:100vw;height:100vh}</style><div id="map"></div>')
+            page.set_content('<style>body{margin:0;background:#050914}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_style_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css")
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
-              window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,bearing:a.bearing,pitch:a.mode==='3D'?55:0,style:{version:8,sources:{sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'background',type:'background',paint:{'background-color':'#263d50'}},{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
+              window.map = new maplibregl.Map({container:'map',center:a.center,zoom:a.zoom,bearing:a.bearing,minZoom:-2,pitch:a.mode==='3D'?a.pitch:0,style:{version:8,sources:{dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},sat:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
               map.on('load',()=>{
-                if(a.mode==='3D')map.setProjection({type:'globe'});
+                if(a.mode==='3D'){map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});}
                 if(a.fit && a.data.features.length){
                   const bounds=new maplibregl.LngLatBounds();
                   function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],c[1]]);else c.forEach(walk);}
                   a.data.features.forEach(f=>walk(f.geometry.coordinates));
                   if(!bounds.isEmpty()){if(bounds.getEast()-bounds.getWest()>359 && bounds.getNorth()-bounds.getSouth()>170)map.jumpTo({center:[0,0],zoom:0});else map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});}
                 }
-                map.jumpTo({zoom:Math.max(0,map.getZoom()+Math.log2(a.fraction))});
+                map.jumpTo({zoom:Math.max(-2,map.getZoom()+Math.log2(a.fraction))});
+                if(a.mode==='3D' && map.getZoom()>=5)map.setTerrain({source:'dem',exaggeration:a.exaggeration});
                 window.stacReady=true;
               });
-            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction})
+            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction,"pitch":pitch,"exaggeration":exaggeration})
             page.wait_for_function("window.stacReady && map.loaded()",timeout=45000)
             from PIL import Image
             from io import BytesIO
