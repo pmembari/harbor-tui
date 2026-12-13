@@ -680,9 +680,8 @@ class AwsBrowser(App):
     #unified-sidebar Collapsible { padding: 0; border: none; }
     #gis-sidebar .raster-row Button { min-width: 3; }
     #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector controller; align-horizontal: center; }
-    #map-controller { layer: controller; dock: right; width: 15; height: auto; max-height: 100%; overflow-y: auto; background: #202a34; border: round #526777; padding: 0; }
-    #map-controller Button { min-width: 0; width: 1fr; height: 1; min-height: 1; border: none; padding: 0; margin: 0; }
-    #map-controller > Button { width: 100%; }
+    #map-controller { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
+    #map-controller Button { min-width: 5; width: 1fr; height: 3; padding: 0; margin: 0; }
     .map-control-row { height: 1; }
     .map-control-row Static { width: 1fr; }
     #pixel-inspector { layer: inspector; position: absolute; offset: 2 6; width: 44; height: 12; background: #202a34; border: round #5eead4; padding: 0 1; display: none; }
@@ -952,51 +951,21 @@ class AwsBrowser(App):
                         yield control
                     with Horizontal(id="gis-workspace"):
                         with Vertical(id="raster-map-pane"):
+                            with Horizontal(id="map-controller"):
+                                for label, key, tip in [
+                                    ("−","zoom-out","Zoom out"),("+","zoom-in","Zoom in"),
+                                    ("←","pan-left","Pan west"),("→","pan-right","Pan east"),
+                                    ("↑","pan-up","Pan north"),("↓","pan-down","Pan south"),
+                                    ("Fit","fit","Fit raster extent"),("Draw AOI","aoi-draw","Start or finish drawing"),
+                                    ("Undo","aoi-undo","Remove last vertex"),("Clear","aoi-clear","Clear AOI")]:
+                                    control = Button(label, id="raster-"+key)
+                                    control.tooltip = tip
                             yield Static("", id="map-pointer", markup=False)
                             yield RasterCanvas("", id="raster-image", markup=False)
                             if TGPImage is not None:
                                 yield ClickableKitty(id="native-kitty")
                                 yield ClickableSixel(id="native-sixel")
                             yield Static("", id="pixel-inspector", markup=False)
-                            with Vertical(id="map-controller"):
-                                with Horizontal(classes="map-control-row"):
-                                    yield Static("")
-                                    control = Button("↑", id="raster-pan-up")
-                                    control.tooltip = "Pan north"
-                                    yield control
-                                    yield Static("")
-                                with Horizontal(classes="map-control-row"):
-                                    control = Button("←", id="raster-pan-left")
-                                    control.tooltip = "Pan west"
-                                    yield control
-                                    control = Button("⊙", id="raster-fit")
-                                    control.tooltip = "Fit raster extent"
-                                    yield control
-                                    control = Button("→", id="raster-pan-right")
-                                    control.tooltip = "Pan east"
-                                    yield control
-                                with Horizontal(classes="map-control-row"):
-                                    yield Static("")
-                                    control = Button("↓", id="raster-pan-down")
-                                    control.tooltip = "Pan south"
-                                    yield control
-                                    yield Static("")
-                                with Horizontal(classes="map-control-row"):
-                                    control = Button("−", id="raster-zoom-out")
-                                    control.tooltip = "Zoom out"
-                                    yield control
-                                    control = Button("+", id="raster-zoom-in")
-                                    control.tooltip = "Zoom in"
-                                    yield control
-                                control = Button("Draw AOI", id="raster-aoi-draw")
-                                control.tooltip = "Start or finish drawing a polygon on the map"
-                                yield control
-                                control = Button("Undo", id="raster-aoi-undo")
-                                control.tooltip = "Remove last polygon vertex"
-                                yield control
-                                control = Button("Clear", id="raster-aoi-clear")
-                                control.tooltip = "Clear AOI polygon"
-                                yield control
         yield PaneDivider("y", id="split-y")
         with Vertical(id="bottom-panel"):
             with Horizontal(id="panel-tabs"):
