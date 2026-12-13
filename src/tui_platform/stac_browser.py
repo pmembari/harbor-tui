@@ -258,7 +258,7 @@ class StacBrowser(Vertical):
     #stac-pages { height: 3; }
     #stac-pages Button { width: 1fr; }
     #stac-page-label { width: 1fr; content-align: center middle; }
-    #stac-map { width: 100%; height: 8fr; border: round #526777; overflow: hidden hidden; }
+    #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
     #stac-navigation { layer: navigation; dock: right; width: 15; height: 12; background: #202a34; }
     #stac-navigation Horizontal { height: 3; }
     #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
@@ -275,7 +275,12 @@ class StacBrowser(Vertical):
     #stac-zoom-label { width: 6; height: 3; content-align: center middle; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
-    #stac-inspector { width: 1fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
+    #stac-inspector { width: 2fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
+    #stac-inspector-tabs { height: 3; }
+    #stac-inspector-tabs Button { width: 1fr; min-width: 0; }
+    #stac-list-panel, #stac-info-panel, #stac-info-scroll { height: 1fr; }
+    #stac-info-panel { display: none; }
+    #stac-open-selected { width: 100%; }
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
     #stac-status { height: 2; color: #fbbf24; }
@@ -350,20 +355,27 @@ class StacBrowser(Vertical):
                                         for label,key in controls:
                                             yield Button(label,id="stac-map-"+key)
 
-                    yield Static("Datasets / Assets", id="stac-list-title")
-                    with Horizontal(id="stac-tables"):
-                        yield DataTable(id="stac-table", cursor_type="row")
-                        yield DataTable(id="stac-table-right", cursor_type="row")
-                    with Horizontal(id="stac-pages"):
-                        yield Button("Previous", id="stac-page-prev")
-                        yield Static("Page 1", id="stac-page-label")
-                        yield Button("Next", id="stac-page-next")
-                with VerticalScroll(id="stac-inspector"):
-                    with Horizontal(id="stac-actions"):
-                        yield Button("Copy URL", id="stac-copy")
-                        yield Button("Copy JSON", id="stac-copy-json")
-                        yield Button("Raw JSON", id="stac-document-json")
-                    yield Static("Item and asset metadata", id="stac-details", markup=False)
+                with Vertical(id="stac-inspector"):
+                    with Horizontal(id="stac-inspector-tabs"):
+                        yield Button("Collections / Items", id="stac-list-tab", variant="primary")
+                        yield Button("Information", id="stac-info-tab")
+                    with Vertical(id="stac-list-panel"):
+                        yield Static("Collections / STAC items / Assets", id="stac-list-title")
+                        with Horizontal(id="stac-tables"):
+                            yield DataTable(id="stac-table", cursor_type="row")
+                            yield DataTable(id="stac-table-right", cursor_type="row")
+                        with Horizontal(id="stac-pages"):
+                            yield Button("Previous", id="stac-page-prev")
+                            yield Static("Page 1", id="stac-page-label")
+                            yield Button("Next", id="stac-page-next")
+                        yield Button("Open selected", id="stac-open-selected")
+                    with Vertical(id="stac-info-panel"):
+                        with Horizontal(id="stac-actions"):
+                            yield Button("Copy URL", id="stac-copy")
+                            yield Button("Copy JSON", id="stac-copy-json")
+                            yield Button("Raw JSON", id="stac-document-json")
+                        with VerticalScroll(id="stac-info-scroll"):
+                            yield Static("Item and asset metadata", id="stac-details", markup=False)
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
@@ -373,6 +385,12 @@ class StacBrowser(Vertical):
         self.query_one("#stac-search").display = False
         self.query_one("#stac-map").display = False
 
+
+    def _inspector_tab(self, info: bool) -> None:
+        self.query_one("#stac-list-panel").display = not info
+        self.query_one("#stac-info-panel").display = info
+        self.query_one("#stac-list-tab", Button).variant = "default" if info else "primary"
+        self.query_one("#stac-info-tab", Button).variant = "primary" if info else "default"
 
     def action_close(self) -> None:
         self.app.switch_platform("aws")
@@ -393,6 +411,13 @@ class StacBrowser(Vertical):
         control = event.button.id
         if control == "stac-open-url":
             self._open_entered()
+        elif control == "stac-list-tab":
+            self._inspector_tab(False)
+        elif control == "stac-info-tab":
+            self._inspector_tab(True)
+        elif control == "stac-open-selected":
+            if self.selected_index is not None and 0 <= self.selected_index < len(self.rows):
+                self._open_row(self.rows[self.selected_index])
         elif control in ("stac-page-prev", "stac-page-next"):
             if control.endswith("prev"):
                 self.page_index = max(0, self.page_index-1)
@@ -710,6 +735,7 @@ class StacBrowser(Vertical):
         self.page_index = 0
         self._show_page()
         self._inspect(document)
+        self._inspector_tab(False)
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
         self.query_one("#stac-status", Static).update(
@@ -752,15 +778,20 @@ class StacBrowser(Vertical):
         row = self._selected(event)
         if row is not None:
             self.selected_href = row["href"]
-            # Keep document metadata visible while moving the table cursor.
+            self._inspect(row["details"])
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         row = self._selected(event)
-        if row is not None and row.get("inline") is not None:
+        if row is not None:
+            self._open_row(row)
+
+    def _open_row(self, row):
+        if row.get("inline") is not None:
             self.back_stack.append((self.current_url, self.document))
             self._show(row["href"], row["inline"])
         elif row is not None and row["navigate"]:
             self.run_worker(self._navigate(row["href"]), group="stac-navigation", exclusive=True)
         elif row is not None:
             self._inspect(row["details"])
+            self._inspector_tab(True)
             self.query_one("#stac-status", Static).update("Asset URL selected. Use Copy URL to reuse it.")
