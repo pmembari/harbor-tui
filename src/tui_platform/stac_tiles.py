@@ -62,7 +62,11 @@ def render(data, zoom, bearing, center, size, fit, fraction, points):
     cx,cy = mercator(*center)
     angle = math.radians(bearing)
     c,s = math.cos(angle),math.sin(angle)
-    if fit and points:
+    polar = bool(points) and all(abs(p[1]) > 85.05112878 for p in points)
+    if fit and polar:
+        cx,cy = mercator(0, 70 if points[0][1] > 0 else -70)
+        zoom = max(-2, min(2, math.log2(min(w,h)/512)))
+    elif fit and points:
         coords = [mercator(*p) for p in points]
         xs,ys = zip(*coords)
         cx,cy = (min(xs)+max(xs))/2,(min(ys)+max(ys))/2
@@ -112,9 +116,12 @@ def render(data, zoom, bearing, center, size, fit, fraction, points):
             draw.ellipse((x-4,y-4,x+4,y+4),fill=(255,206,84,255))
         elif kind=="MultiPoint":
             for p in coords: shape("Point",p)
-    for feature in data.get("features",[]):
+    for feature in ([] if polar else data.get("features",[])):
         g=feature.get("geometry") or {}
         shape(g.get("type"),g.get("coordinates",[]))
+    if polar:
+        draw.rectangle((0,0,w,18),fill=(0,0,0,190))
+        draw.text((5,3),"Polar footprint outside OSM coverage | use 3D globe",fill="white")
     draw.rectangle((0,h-16,w,h),fill=(0,0,0,170))
     draw.text((5,h-14),"© OpenStreetMap contributors",fill="white")
     image.info["aoi_grid"]=[[inverse(*unproject(w*x/100,h*y/100)) for x in range(101)] for y in range(101)]
