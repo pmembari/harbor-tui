@@ -249,12 +249,12 @@ class StacBrowser(Vertical):
     #stac-search { height: auto; display: none; }
     #stac-search Horizontal, #stac-map-controls { height: 3; }
     #stac-search Input { width: 1fr; }
-    #stac-map { width: 2fr; height: 1fr; display: none; }
+    #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
     #stac-left { width: 1fr; height: 1fr; }
-    #stac-table { width: 100%; height: 1fr; }
-    #stac-map { width: 100%; height: 3fr; border: round #526777; overflow: hidden hidden; }
+    #stac-table { width: 100%; height: 1fr; min-height: 5; }
+    #stac-map { width: 100%; height: 5fr; border: round #526777; overflow: hidden hidden; }
     #stac-map-frame { height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
@@ -502,7 +502,7 @@ class StacBrowser(Vertical):
             widget.styles.width = fit_w
             widget.styles.height = fit_h
             widget.image = image
-            status.update("STAC footprints · EOX satellite basemap")
+            status.update("STAC footprints · polar projection / satellite where available")
         except Exception:
             status.update("Map unavailable. Check GeoKit runtime and network.")
 
