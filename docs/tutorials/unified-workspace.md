@@ -25,6 +25,10 @@ The old `WorkspaceMenu` and `AwsLogin` classes remain importable for
 compatibility with downstream integrations, but are no longer part of the
 default user journey.
 
+## STAC
+
+Select **STAC** in the top toolbar to browse public catalogs and STAC API collections/items in a lightweight, read-only dialog. The Harbor and S3 sessions remain unchanged. See [STAC Browser](stac-browser.md).
+
 ## GeoKit
 
 Double-click a raster to open the map. Expand Explorer and GeoKit sections to manage layers and map controls. See the [GeoKit guide](geokit.md) for local COG caching, 3D setup and vector support.
