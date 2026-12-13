@@ -386,7 +386,8 @@ class StacBrowser(Vertical):
             if getattr(self.app, "stac_raster_open", False):
                 self.app.close_raster()
             else:
-                row = self._selected()
+                index = self.query_one("#stac-table", DataTable).cursor_row
+                row = self.rows[index] if 0 <= index < len(self.rows) else None
                 if row and row.get("kind") == "Asset":
                     self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
                 else:
@@ -588,6 +589,8 @@ class StacBrowser(Vertical):
         self._show(target, document)
 
     def _show(self, url: str, document: dict) -> None:
+        if getattr(self.app, "stac_raster_open", False):
+            self.app.close_raster()
         self.current_url = url
         self.document = document
         self.map_doc = document
