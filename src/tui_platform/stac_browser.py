@@ -6,6 +6,8 @@ This intentionally does not embed the Vue STAC Browser. It uses only httpx
 from __future__ import annotations
 
 import json
+import os
+from .stac_auth import StacAuth, KEYS, SECRET_KEYS, load_profile, save_profile
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
@@ -33,13 +35,16 @@ def resolve_href(base: str, href: str) -> str:
     return url
 
 
-async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES) -> dict:
+async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None) -> dict:
     """Fetch bounded JSON with explicit redirect limits; never fetch assets."""
     current = resolve_href(url, url)
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
         for _ in range(4):
+            headers = {"Accept": "application/geo+json, application/json"}
+            if auth is not None:
+                headers.update(await auth.headers(current))
             async with client.stream(
-                "GET", current, headers={"Accept": "application/geo+json, application/json"}
+                "GET", current, headers=headers
             ) as response:
                 if response.status_code in (301, 302, 303, 307, 308):
                     location = response.headers.get("location")
@@ -174,6 +179,51 @@ def summary(document: dict) -> str:
     return "\n".join(lines)[:3600]
 
 
+class StacProfiles(ModalScreen):
+    CSS = """
+    StacProfiles { align: center middle; }
+    #stac-profile-panel { width: 90%; max-width: 90; height: 90%; background: $surface; padding: 1 2; }
+    #stac-profile-actions { height: 3; }
+    """
+    def compose(self):
+        with VerticalScroll(id="stac-profile-panel"):
+            yield Static("STAC authentication — named profiles")
+            yield Input(value="default", id="stac-profile-name")
+            with Horizontal(id="stac-profile-actions"):
+                yield Button("Load", id="stac-profile-load")
+                yield Button("Import env", id="stac-profile-env")
+                yield Button("Save & use", id="stac-profile-save")
+            for key in KEYS:
+                yield Static(key)
+                yield Input(id="field-" + key.lower().replace("_", "-"), password=key in SECRET_KEYS)
+            yield Button("Anonymous", id="stac-profile-anonymous")
+            yield Button("Cancel", id="stac-profile-cancel")
+            yield Static("", id="stac-profile-status", markup=False)
+
+    def on_button_pressed(self, event):
+        event.stop()
+        action = event.button.id
+        name = self.query_one("#stac-profile-name", Input).value.strip()
+        def field(key):
+            return self.query_one("#field-" + key.lower().replace("_", "-"), Input)
+        try:
+            if action in ("stac-profile-load", "stac-profile-env"):
+                values = load_profile(name) if action.endswith("load") else {k: os.environ.get(k, "") for k in KEYS}
+                for key in KEYS:
+                    field(key).value = values.get(key, "")
+            elif action == "stac-profile-save":
+                values = {k: field(k).value for k in KEYS}
+                auth = StacAuth(values)
+                save_profile(name, values)
+                self.dismiss((auth, values.get("STAC_ENDPOINT_MAIN") or values.get("STAC_ENDPOINT_RESULTS")))
+            elif action == "stac-profile-anonymous":
+                self.dismiss((None, ""))
+            elif action == "stac-profile-cancel":
+                self.dismiss(None)
+        except Exception:
+            self.query_one("#stac-profile-status", Static).update("Cannot load/save profile. Check fields, HTTPS endpoints and file permissions.")
+
+
 class StacBrowser(ModalScreen[None]):
     """Minimal STAC explorer with explicit HTTP loading and no extra dependencies."""
 
@@ -207,6 +257,7 @@ class StacBrowser(ModalScreen[None]):
         self.back_stack: list[tuple[str, dict]] = []
         self.selected_href = ""
         self.loading = False
+        self.auth = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
@@ -214,6 +265,7 @@ class StacBrowser(ModalScreen[None]):
             with Horizontal(id="stac-toolbar"):
                 yield Input(value=self.initial_url, placeholder="HTTPS STAC API or catalog.json URL", id="stac-url")
                 yield Button("Open", id="stac-open-url", variant="primary")
+                yield Button("Auth", id="stac-auth")
                 yield Button("Back", id="stac-back")
                 yield Button("Close", id="stac-close")
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
@@ -247,6 +299,9 @@ class StacBrowser(ModalScreen[None]):
         control = event.button.id
         if control == "stac-open-url":
             self._open_entered()
+        elif control == "stac-auth":
+            if not self.loading:
+                self.app.push_screen(StacProfiles(), self._profile_selected)
         elif control == "stac-back":
             self.action_back()
         elif control == "stac-close":
@@ -255,6 +310,20 @@ class StacBrowser(ModalScreen[None]):
             if self.selected_href:
                 self.app.copy_to_clipboard(self.selected_href)
                 self.query_one("#stac-status", Static).update("Copied selected URL.")
+
+    def _profile_selected(self, result):
+        if result is not None:
+            self.auth, endpoint = result
+            self.back_stack.clear()
+            self.current_url = ""
+            self.document = {}
+            self.rows = []
+            self.selected_href = ""
+            self.query_one("#stac-table", DataTable).clear()
+            self.query_one("#stac-details", Static).update("Open a catalog with the selected authentication.")
+            if endpoint:
+                self.query_one("#stac-url", Input).value = endpoint
+            self.query_one("#stac-status", Static).update("Authentication selected. Click Open.")
 
     def _open_entered(self) -> None:
         url = self.query_one("#stac-url", Input).value.strip()
@@ -266,7 +335,7 @@ class StacBrowser(ModalScreen[None]):
         status.update("Reading STAC JSON (up to 2 MiB)…")
         try:
             target = resolve_href(url, url)
-            document = await fetch_stac(target)
+            document = await fetch_stac(target, auth=self.auth)
         except (ValueError, httpx.HTTPError) as exc:
             if isinstance(exc, httpx.HTTPStatusError):
                 reason = "HTTP " + str(exc.response.status_code)
