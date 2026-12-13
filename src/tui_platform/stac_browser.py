@@ -255,7 +255,10 @@ class StacBrowser(Vertical):
     #stac-left { width: 3fr; height: 1fr; }
     #stac-table { width: 100%; height: 1fr; min-height: 5; }
     #stac-map { width: 100%; height: 8fr; border: round #526777; overflow: hidden hidden; }
-    #stac-map-frame { height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
+    #stac-navigation { layer: navigation; dock: right; width: 15; height: 12; background: #202a34; }
+    #stac-navigation Horizontal { height: 3; }
+    #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
+    #stac-map-frame { layers: base navigation; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
     #stac-inspector { width: 2fr; }
@@ -291,6 +294,8 @@ class StacBrowser(Vertical):
         self.map_zoom = 1
         self.map_percent = 50
         self.map_fit = True
+        self.aoi_points = []
+        self.aoi_drawing = False
         self.map_bearing = 0
         self.map_pitch = 55
         self.map_height = 2
@@ -324,7 +329,7 @@ class StacBrowser(Vertical):
                 with Vertical(id="stac-left"):
                     with Vertical(id="stac-map"):
                         with Horizontal(id="stac-map-controls"):
-                            for label, key in [("2D","2d"),("3D","3d"),("−","minus"),("+","plus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
+                            for label, key in [("2D","2d"),("3D","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height"),("Draw AOI","draw"),("Undo","undo"),("Clear","clear")]:
                                 yield Button(label, id="stac-map-"+key)
                             yield Static("50%", id="stac-zoom-label")
                         with Vertical(id="stac-map-frame"):
@@ -334,6 +339,12 @@ class StacBrowser(Vertical):
                                 yield image_type(id="stac-map-image")
                             else:
                                 yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
+                            with Vertical(id="stac-navigation"):
+                                for controls in [[("↑","up")],[("←","left"),("Fit","fit"),("→","right")],[("↓","down")],[("−","minus"),("+","plus")]]:
+                                    with Horizontal():
+                                        for label,key in controls:
+                                            yield Button(label,id="stac-map-"+key)
+
                     yield Static("Datasets / Assets", id="stac-list-title")
                     yield DataTable(id="stac-table", cursor_type="row")
                 with VerticalScroll(id="stac-inspector"):
@@ -473,6 +484,14 @@ class StacBrowser(Vertical):
                 return
             self.call_after_refresh(self._map_action, "fit")
             return
+        elif action == "draw":
+            self.aoi_drawing = not self.aoi_drawing
+            self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
+        elif action == "undo":
+            if self.aoi_points:
+                self.aoi_points.pop()
+        elif action == "clear":
+            self.aoi_points.clear()
         elif action in ("2d","3d"):
             self.map_mode = action.upper()
         elif action == "plus":
@@ -503,11 +522,30 @@ class StacBrowser(Vertical):
             step = 60/(2**self.map_zoom)
             self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
             self.map_center[1] = max(-80,min(80,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
-        if action not in ("fit", "plus", "minus", "2d", "3d", "rotate", "pitch", "height"):
+        if action not in ("fit", "plus", "minus", "2d", "3d", "rotate", "pitch", "height", "draw", "undo", "clear"):
             self.map_fit = False
         self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
         if panel.display:
             self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+
+    def on_click(self, event):
+        if not self.aoi_drawing:
+            return
+        widget = self.query_one("#stac-map-image")
+        region = widget.region
+        if not region.contains(event.screen_x, event.screen_y):
+            return
+        grid = getattr(self, "aoi_grid", None)
+        if not grid:
+            self.query_one("#stac-status", Static).update("AOI requires a live 2D satellite map.")
+            return
+        x = min(100, max(0, round(100*(event.screen_x-region.x+0.5)/region.width)))
+        y = min(100, max(0, round(100*(event.screen_y-region.y+0.5)/region.height)))
+        point = grid[y][x]
+        if point is not None:
+            self.aoi_points.append(point)
+            event.stop()
+            self._refresh_map_view()
 
     def on_key(self, event):
         if not self.query_one("#stac-map").display or isinstance(self.app.focused, (Input, DataTable)):
@@ -548,13 +586,14 @@ class StacBrowser(Vertical):
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
-            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height)
+            image = await asyncio.to_thread(render, footprints(self.map_doc), self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, list(self.aoi_points))
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
             widget.styles.width = fit_w
             widget.styles.height = fit_h
             widget.image = image
+            self.aoi_grid = image.info.get("aoi_grid")
             status.update("STAC footprints · polar projection / satellite where available")
         except Exception as exc:
             status.update("Map unavailable: " + type(exc).__name__)
