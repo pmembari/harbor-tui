@@ -182,7 +182,7 @@ def summary(document: dict) -> str:
 
 
 class StacProfiles(Vertical):
-    CSS = """
+    DEFAULT_CSS = """
     StacProfiles { height: auto; max-height: 55%; display: none; }
     #stac-profile-panel { width: 100%; height: auto; max-height: 100%; background: $surface; padding: 1 2; }
     #stac-profile-actions { height: 3; }
@@ -235,7 +235,7 @@ class StacBrowser(Vertical):
         
         Binding("alt+left", "back", "Back", show=True),
     ]
-    CSS = """
+    DEFAULT_CSS = """
     StacBrowser { height: 1fr; display: none; }
     #stac-dialog { width: 100%; height: 1fr;
                    background: #17212b; border: round #5eead4; padding: 1 2; }
@@ -251,7 +251,17 @@ class StacBrowser(Vertical):
     #stac-map { width: 2fr; height: 1fr; display: none; }
     #stac-map-image { width: 100%; height: 1fr; }
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-table { width: 1fr; height: 1fr; }
+    #stac-left { width: 3fr; height: 1fr; }
+    #stac-table { width: 100%; height: 1fr; }
+    #stac-map { width: 100%; height: 2fr; }
+    #stac-inspector { width: 2fr; }
+    #stac-actions { height: 3; }
+    #stac-actions Button { width: 1fr; min-width: 8; }
+    #stac-toolbar Input { min-width: 12; }
+    #stac-toolbar Button { min-width: 6; margin-left: 0; }
+    #stac-map-controls Button { min-width: 3; }
+    #stac-profile-panel { height: 1fr; }
+    StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { width: 1fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
@@ -299,26 +309,31 @@ class StacBrowser(Vertical):
                     yield Button("Search", id="stac-search-run")
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
-                yield DataTable(id="stac-table", cursor_type="row")
-                with Vertical(id="stac-map"):
-                    with Horizontal(id="stac-map-controls"):
-                        for label, key in [("2D","2d"),("3D","3d"),("+","plus"),("-","minus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate")]:
-                            yield Button(label, id="stac-map-"+key)
-                    from .aws.app import TGPImage, SixelImage, native_backend
-                    image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
-                    if image_type is not None:
-                        yield image_type(id="stac-map-image")
-                    else:
-                        yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
+                with Vertical(id="stac-left"):
+                    yield DataTable(id="stac-table", cursor_type="row")
+                    with Vertical(id="stac-map"):
+                        with Horizontal(id="stac-map-controls"):
+                            for label, key in [("2D","2d"),("3D","3d"),("+","plus"),("-","minus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate")]:
+                                yield Button(label, id="stac-map-"+key)
+                        from .aws.app import TGPImage, SixelImage, native_backend
+                        image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
+                        if image_type is not None:
+                            yield image_type(id="stac-map-image")
+                        else:
+                            yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
                 with VerticalScroll(id="stac-inspector"):
+                    with Horizontal(id="stac-actions"):
+                        yield Button("Copy URL", id="stac-copy")
+                        yield Button("Copy JSON", id="stac-copy-json")
+                        yield Button("Raw JSON", id="stac-document-json")
                     yield Static("Item and asset metadata", id="stac-details", markup=False)
-                    yield Button("Copy URL", id="stac-copy")
-                    yield Button("Copy JSON", id="stac-copy-json")
-                    yield Button("Document JSON", id="stac-document-json")
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
         self.query_one("#stac-table", DataTable).add_columns("Type", "Name")
+        self.query_one(StacProfiles).display = False
+        self.query_one("#stac-search").display = False
+        self.query_one("#stac-map").display = False
 
 
     def action_close(self) -> None:
@@ -355,7 +370,8 @@ class StacBrowser(Vertical):
         elif control == "stac-copy-json":
             self.app.copy_to_clipboard(json.dumps(self.inspected, indent=2, ensure_ascii=False))
         elif control == "stac-document-json":
-            self._inspect(self.document)
+            self.query_one("#stac-details", Static).update(Text(json.dumps(self.document, indent=2, ensure_ascii=False)))
+            self.inspected = self.document
         elif control.startswith("stac-map-"):
             self._map_action(control.removeprefix("stac-map-"))
         elif control == "stac-back":
@@ -369,7 +385,23 @@ class StacBrowser(Vertical):
 
     def _inspect(self, document):
         self.inspected = document
-        self.query_one("#stac-details", Static).update(Text(json.dumps(document, indent=2, ensure_ascii=False)))
+        view = Text()
+        view.append(str(document.get("title") or document.get("id") or "Metadata")+"\n", style="bold cyan")
+        for key, value in document.items():
+            if key == "properties" and isinstance(value, dict):
+                groups = {}
+                for prop, val in value.items():
+                    prefix, _, _ = prop.partition(":")
+                    groups.setdefault(prefix.upper() if ":" in prop else "General", {})[prop] = val
+                for group, fields in groups.items():
+                    view.append("\n"+group+"\n", style="bold cyan")
+                    for prop, val in fields.items():
+                        view.append(prop+"  ", style="bold")
+                        view.append(json.dumps(val, ensure_ascii=False)+"\n")
+            elif key != "title":
+                view.append("\n"+key.replace("_"," ").title()+"\n", style="bold cyan")
+                view.append(json.dumps(value, indent=2, ensure_ascii=False)+"\n")
+        self.query_one("#stac-details", Static).update(view)
 
     def _search_target(self):
         def value(key):
