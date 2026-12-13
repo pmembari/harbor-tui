@@ -261,6 +261,107 @@ STAC_TOOLTIPS = {
     "field-stac-bearer-token": "Existing bearer access token, if available, instead of requesting an IAM token. Keep it private.",
 }
 
+STAC_PREREQUISITES = {
+    "stac-title": "None.",
+    "stac-url": "None.",
+    "stac-open-url": "Enter a STAC URL; configure Auth first only for protected services.",
+    "stac-auth": "None.",
+    "stac-search-toggle": "None.",
+    "stac-geokit": "Open a STAC Item, then select a compatible raster asset. No selection needed to close an open preview.",
+    "stac-map-toggle": "Open a STAC document first.",
+    "stac-back": "Navigate to another document first.",
+    "stac-close": "None.",
+    "stac-search-url": "Open Search. Filters are optional except a usable search endpoint.",
+    "stac-collections": "Open Search. Filters are optional except a usable search endpoint.",
+    "stac-bbox": "Open Search. Filters are optional except a usable search endpoint.",
+    "stac-datetime": "Open Search. Filters are optional except a usable search endpoint.",
+    "stac-limit": "Open Search. Filters are optional except a usable search endpoint.",
+    "stac-search-run": "Open a searchable STAC API or enter its GET search endpoint; fill any desired filters.",
+    "stac-current": "Open a STAC document first.",
+    "stac-map-2d": "Open a STAC document and show the map.",
+    "stac-map-3d": "Open a STAC document and show the map.",
+    "stac-map-rotate": "Open the map and select 3D for the intended globe/terrain effect.",
+    "stac-map-pitch": "Open the map and select 3D for the intended globe/terrain effect.",
+    "stac-map-height": "Open the map and select 3D for the intended globe/terrain effect.",
+    "stac-map-draw": "Open a STAC document, show the 2D map and wait for its coordinate grid. Click vertices, then Finish.",
+    "stac-map-undo": "Draw at least one AOI vertex first.",
+    "stac-map-clear": "Draw at least one AOI vertex first.",
+    "stac-zoom-label": "Open a STAC document and show the map.",
+    "stac-map-image": "Open a STAC document and show the map.",
+    "stac-map-up": "Open a STAC document and show the map.",
+    "stac-map-down": "Open a STAC document and show the map.",
+    "stac-map-left": "Open a STAC document and show the map.",
+    "stac-map-right": "Open a STAC document and show the map.",
+    "stac-map-fit": "Open a STAC document and show the map.",
+    "stac-map-minus": "Open a STAC document and show the map.",
+    "stac-map-plus": "Open a STAC document and show the map.",
+    "stac-list-tab": "Open a STAC document first.",
+    "stac-info-tab": "Open a STAC document or select an entry to inspect.",
+    "stac-aoi-tab": "None.",
+    "stac-list-title": "Open a STAC document first.",
+    "stac-table": "Open a STAC document first.",
+    "stac-table-right": "Open a STAC document first.",
+    "stac-page-prev": "Navigate beyond page 1 first.",
+    "stac-page-next": "Load enough entries for another page.",
+    "stac-page-label": "Open a STAC document first.",
+    "stac-open-selected": "Select a collection, item or asset first.",
+    "stac-copy": "Select a collection, item or asset first.",
+    "stac-copy-json": "Open a STAC document or select an entry to inspect.",
+    "stac-document-json": "Open a STAC document first.",
+    "stac-details": "Open a STAC document or select an entry to inspect.",
+    "stac-aoi-description": "None.",
+    "stac-aoi-from-stac": "Open a STAC Item or Collection with geometry or spatial extent, then open AOI / WKT.",
+    "stac-aoi-from-drawing": "Show 2D map > Draw AOI > click at least three valid vertices > Finish.",
+    "stac-aoi-input": "None; paste WKT directly or use From STAC / From drawing.",
+    "stac-aoi-source-epsg": "Know the CRS of your input WKT; imported STAC and drawn AOI use 4326.",
+    "stac-aoi-target-epsg": "Choose the desired output CRS before Reproject WKT.",
+    "stac-aoi-reproject": "Import or paste valid WKT > set Source EPSG > set Target EPSG.",
+    "stac-aoi-to-geojson": "Import or paste valid WKT and set Source EPSG. Reproject WKT is not required.",
+    "stac-aoi-on-map": "Load a 2D map; import or paste a valid single polygon without holes and set Source EPSG.",
+    "stac-aoi-search-bbox": "Import or paste valid WKT and set Source EPSG. Reproject WKT is not required.",
+    "stac-aoi-copy-result": "Import/paste WKT or generate a conversion result first.",
+    "stac-aoi-result": "Run Reproject WKT or To GeoJSON to populate this field.",
+    "stac-aoi-message": "None.",
+    "stac-status": "None.",
+    "stac-profile-name": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "stac-profile-load": "Open Auth and enter an existing profile name.",
+    "stac-profile-env": "Open Auth; set the relevant environment variables before launching the app.",
+    "stac-profile-save": "Open Auth > enter profile name > fill required service credentials and endpoints.",
+    "stac-profile-anonymous": "Open Auth.",
+    "stac-profile-cancel": "Open Auth.",
+    "stac-profile-status": "None.",
+    "field-stac-endpoint-main": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-stac-endpoint-results": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-iam-url": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-iam-client-id": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-iam-client-secret": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-iam-username": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-iam-password": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+    "field-stac-bearer-token": "Open Auth. Use values supplied by your STAC service; not all fields are required.",
+}
+
+STAC_NEXT_STEPS = {
+    "stac-aoi-from-stac": "Set target EPSG and reproject, or convert to GeoJSON, show on map or populate search bbox.",
+    "stac-aoi-from-drawing": "Choose Reproject WKT, To GeoJSON or Search bbox.",
+    "stac-aoi-reproject": "Copy result. To reuse projected WKT as input, paste it into the input and update Source EPSG.",
+    "stac-aoi-search-bbox": "Review the bbox and click Search.",
+    "stac-map-draw": "Finish, then AOI / WKT > From drawing.",
+    "stac-aoi-to-geojson": "Copy result.",
+    "stac-profile-save": "Open the protected STAC URL.",
+    "stac-open-url": "Select a collection or item, then Open selected.",
+}
+
+
+def stac_tooltip(widget_id: str) -> Text:
+    tip = Text(STAC_TOOLTIPS[widget_id])
+    tip.append("\nBefore: ", style="bold")
+    tip.append(STAC_PREREQUISITES[widget_id])
+    if widget_id in STAC_NEXT_STEPS:
+        tip.append("\nNext: ", style="bold")
+        tip.append(STAC_NEXT_STEPS[widget_id])
+    return tip
+
+
 class StacProfiles(Vertical):
     DEFAULT_CSS = """
     StacProfiles { height: auto; max-height: 55%; display: none; }
@@ -490,7 +591,7 @@ class StacBrowser(Vertical):
     def on_mount(self) -> None:
         for widget in self.query("*"):
             if widget.id in STAC_TOOLTIPS:
-                widget.tooltip = Text(STAC_TOOLTIPS[widget.id])
+                widget.tooltip = stac_tooltip(widget.id)
         for name in ("stac-table", "stac-table-right"):
             self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
