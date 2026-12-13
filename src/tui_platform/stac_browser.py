@@ -253,7 +253,7 @@ class StacBrowser(Vertical):
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
     #stac-left { width: 3fr; height: 1fr; }
-    #stac-table { width: 100%; height: 1fr; min-height: 5; }
+    #stac-table { width: 100%; height: 11; min-height: 11; }
     #stac-map { width: 100%; height: 8fr; border: round #526777; overflow: hidden hidden; }
     #stac-navigation { layer: navigation; dock: right; width: 15; height: 12; background: #202a34; }
     #stac-navigation Horizontal { height: 3; }
@@ -355,7 +355,7 @@ class StacBrowser(Vertical):
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
-        self.query_one("#stac-table", DataTable).add_columns("Type", "Name")
+        self.query_one("#stac-table", DataTable).add_columns("Collection", "STAC Item ID / Asset")
         self.query_one(StacProfiles).display = False
         self.query_one("#stac-search").display = False
         self.query_one("#stac-map").display = False
@@ -613,9 +613,9 @@ class StacBrowser(Vertical):
             widget.styles.height = fit_h
             widget.image = image
             self.aoi_grid = image.info.get("aoi_grid")
-            status.update("STAC footprints · polar projection / satellite where available")
+            status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints · {self.map_mode} · {self.map_percent}%")
         except Exception as exc:
-            status.update("Map unavailable: " + type(exc).__name__)
+            status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
 
     def _profile_selected(self, result):
         if result is not None:
@@ -690,7 +690,22 @@ class StacBrowser(Vertical):
         table = self.query_one("#stac-table", DataTable)
         table.clear()
         for index, row in enumerate(self.rows):
-            table.add_row(row["kind"], row["title"][:90], key=str(index))
+            details = row["details"]
+            parts = urlsplit(row["href"]).path.rstrip("/").split("/")
+            collection = details.get("collection") or document.get("collection")
+            if "collections" in parts:
+                n = parts.index("collections")
+                if n+1 < len(parts):
+                    from urllib.parse import unquote
+                    collection = collection or unquote(parts[n+1])
+            if row["kind"] == "Collection":
+                collection = details.get("id") or collection or row["title"]
+            if row["kind"] == "Catalog" and not collection:
+                collection = parts[-1] or row["title"]
+            item = details.get("id") if row["kind"] == "Item" else None
+            if row["kind"] == "Item" and not item:
+                item = parts[-1]
+            table.add_row(str(collection or "—"), str(item or (row["title"] if row["kind"] not in ("Collection", "Catalog") else "—")), key=str(index))
         self._inspect(document)
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
