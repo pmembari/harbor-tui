@@ -269,7 +269,6 @@ class StacBrowser(Vertical):
     #stac-map-controls { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
     #stac-zoom-label { width: 6; height: 3; content-align: center middle; }
-    #stac-zoom-label { height: 1; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { width: 1fr; height: 1fr; border-left: solid #334155; padding: 0 1; }
@@ -527,6 +526,26 @@ class StacBrowser(Vertical):
         self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
         if panel.display:
             self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+
+    def on_mouse_scroll_up(self, event):
+        self._wheel_zoom(event, 1)
+
+    def on_mouse_scroll_down(self, event):
+        self._wheel_zoom(event, -1)
+
+    def _wheel_zoom(self, event, steps):
+        if not event.ctrl or not self.query_one("#stac-map").display:
+            return
+        widget = self.query_one("#stac-map-image")
+        if not widget.region.contains(event.screen_x, event.screen_y):
+            return
+        event.stop()
+        self.map_percent = max(10, min(400, self.map_percent + 10 * steps))
+        self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
+        timer = getattr(self, "_wheel_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._wheel_timer = self.set_timer(.20, self._refresh_map_view)
 
     def on_click(self, event):
         if not self.aoi_drawing:
