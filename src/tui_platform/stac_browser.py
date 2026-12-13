@@ -254,7 +254,7 @@ class StacBrowser(Vertical):
     #stac-map-controls Button { min-width: 4; width: 1fr; }
     #stac-left { width: 3fr; height: 1fr; }
     #stac-table { width: 100%; height: 1fr; min-height: 5; }
-    #stac-map { width: 100%; height: 8fr; layers: base controller; border: round #526777; overflow: hidden hidden; }
+    #stac-map { width: 100%; height: 8fr; border: round #526777; overflow: hidden hidden; }
     #stac-map-frame { height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
@@ -263,9 +263,9 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { layer: controller; dock: right; width: 15; height: auto; max-height: 100%; overflow-y: auto; background: #202a34; border: round #526777; padding: 0; }
-    #stac-map-controls Horizontal { height: 1; }
-    #stac-map-controls Button { min-width: 0; width: 1fr; height: 1; min-height: 1; border: none; padding: 0; margin: 0; }
+    #stac-map-controls { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
+    #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
+    #stac-zoom-label { width: 6; height: 3; content-align: center middle; }
     #stac-zoom-label { height: 1; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
@@ -323,11 +323,9 @@ class StacBrowser(Vertical):
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
                     with Vertical(id="stac-map"):
-                        with VerticalScroll(id="stac-map-controls"):
-                            for controls in [[("2D","2d"),("3D","3d")],[("↑","up")],[("←","left"),("⊙","fit"),("→","right")],[("↓","down")],[("-","minus"),("+","plus")],[("Rotate","rotate"),("Pitch","pitch")],[("Height","height")]]:
-                                with Horizontal():
-                                    for label, key in controls:
-                                        yield Button(label, id="stac-map-"+key)
+                        with Horizontal(id="stac-map-controls"):
+                            for label, key in [("2D","2d"),("3D","3d"),("−","minus"),("+","plus"),("←","left"),("→","right"),("↑","up"),("↓","down"),("Fit","fit"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
+                                yield Button(label, id="stac-map-"+key)
                             yield Static("50%", id="stac-zoom-label")
                         with Vertical(id="stac-map-frame"):
                             from .aws.app import TGPImage, SixelImage, native_backend
@@ -558,8 +556,8 @@ class StacBrowser(Vertical):
             widget.styles.height = fit_h
             widget.image = image
             status.update("STAC footprints · polar projection / satellite where available")
-        except Exception:
-            status.update("Map unavailable. Check GeoKit runtime and network.")
+        except Exception as exc:
+            status.update("Map unavailable: " + type(exc).__name__)
 
     def _profile_selected(self, result):
         if result is not None:
