@@ -274,7 +274,7 @@ def summary(document: dict) -> str:
 
 STAC_TOOLTIPS = {
     "stac-sort-nearby": "Sort loaded items by distance from the current map center.",
-    "stac-clear-selection": "Clear selected items and fit the current document.",
+    "stac-clear-selection": "Clear selected items and remove their footprints from the map.",
     "stac-zoom-footprint": "Fit the selected item or collection footprint without opening its document. Ctrl+Z restores the previous map.",
     "stac-pan-step": "2D arrow movement in geographic degrees, greater than 0 and at most 5. Left/down subtract; right/up add. Zoom is unchanged.",
     "stac-pan-label": "Geographic distance per arrow press in 2D.",
@@ -1055,7 +1055,7 @@ class StacBrowser(Vertical):
             self.selected_items.clear()
             self.selection_anchor = None
             self._show_page()
-            self._zoom_row(None)
+            self._zoom_selection()
         elif control == "stac-zoom-footprint":
             if self.selected_items and self._zoom_selection():
                 return
@@ -1588,7 +1588,9 @@ class StacBrowser(Vertical):
                         old = {(row['kind'], row['href']) for row in self.rows}
                         self.rows.extend(row for row in catalog_rows(partial, target)
                                          if (row['kind'], row['href']) not in old)
-                        self.document = self.map_doc = displayed = partial
+                        if self.map_doc is displayed:
+                            self.map_doc = partial
+                        self.document = displayed = partial
                         self.next_batch_url = next_batch_url(partial, target)
                         selected = self.selected_index
                         href = self.selected_href
@@ -1732,6 +1734,8 @@ class StacBrowser(Vertical):
                 features.extend(footprints(row.get("inline") or row["details"])["features"])
         target = {"type": "FeatureCollection", "features": features}
         if not coordinates(target):
+            self.map_doc = target
+            self._map_action("refresh")
             return False
         self.map_doc = target
         self.query_one("#stac-map").display = True
@@ -1766,23 +1770,16 @@ class StacBrowser(Vertical):
             if shift and self.selection_anchor is not None and index is not None:
                 lo, hi = sorted((self.selection_anchor, index))
                 self.selected_items.update(r["href"] for r in self.rows[lo:hi+1] if r["kind"] == "Item")
-            elif ctrl:
+            else:
                 if row["href"] in self.selected_items:
                     self.selected_items.remove(row["href"])
                 else:
                     self.selected_items.add(row["href"])
                 self.selection_anchor = index
-            else:
-                self.selected_items = {row["href"]}
-                self.selection_anchor = index
             self._show_page()
             self.selected_index = index
             self.selected_href = row["href"]
-            if not self._zoom_selection():
-                if not ctrl and not shift:
-                    self._open_row(row)
-                elif not self.selected_items:
-                    self._zoom_row(None)
+            self._zoom_selection()
         elif row["kind"] == "Asset" and self._is_raster_asset(row):
             self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
         else:
