@@ -72,6 +72,19 @@ def _self_url(entry: dict, base: str, fallback: str) -> str:
     return fallback
 
 
+def asset_href(base: str, href: str) -> str:
+    """Return a display-only asset URI, including s3:// and gs:// links."""
+    if not isinstance(href, str) or not href.strip():
+        raise ValueError("Missing STAC asset URL")
+    url = urljoin(base, href.strip())
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("https", "http", "s3", "gs") or not parsed.netloc:
+        raise ValueError("Unsupported STAC asset URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Credentials in asset URL")
+    return url
+
+
 def catalog_rows(document: dict, url: str) -> list[dict]:
     """Build bounded, navigable rows for common STAC catalogs and API responses."""
     rows: list[dict] = []
@@ -89,7 +102,7 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
             })
     features = document.get("features")
     if isinstance(features, list):
-        for feature in features[: max(0, MAX_ROWS - len(rows))]:
+        for feature in features[: max(0, MAX_ROWS - len(rows) - 1)]:
             if not isinstance(feature, dict):
                 continue
             name = str(feature.get("id") or "Item")
@@ -131,7 +144,7 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
             if not isinstance(asset, dict):
                 continue
             try:
-                href = resolve_href(url, asset.get("href", ""))
+                href = asset_href(url, asset.get("href", ""))
             except ValueError:
                 continue
             rows.append({
