@@ -416,11 +416,16 @@ class StacBrowser(Vertical):
         self.query_one("#stac-map").display = False
 
 
-    def _inspector_tab(self, info: bool) -> None:
-        self.query_one("#stac-list-panel").display = not info
+    def _inspector_tab(self, info: bool, aoi: bool = False) -> None:
+        self.query_one("#stac-list-panel").display = not (info or aoi)
         self.query_one("#stac-info-panel").display = info
-        self.query_one("#stac-list-tab", Button).variant = "default" if info else "primary"
-        self.query_one("#stac-info-tab", Button).variant = "primary" if info else "default"
+        self.query_one("#stac-aoi-panel").display = aoi
+        for button, active in (
+            ("stac-list-tab", not (info or aoi)),
+            ("stac-info-tab", info),
+            ("stac-aoi-tab", aoi),
+        ):
+            self.query_one("#" + button, Button).variant = "primary" if active else "default"
 
     def action_close(self) -> None:
         self.app.switch_platform("aws")
@@ -445,6 +450,10 @@ class StacBrowser(Vertical):
             self._inspector_tab(False)
         elif control == "stac-info-tab":
             self._inspector_tab(True)
+        elif control == "stac-aoi-tab":
+            self._inspector_tab(False, aoi=True)
+        elif control and control.startswith("stac-aoi-"):
+            self._aoi_operation(control)
         elif control == "stac-open-selected":
             if self.selected_index is not None and 0 <= self.selected_index < len(self.rows):
                 self._open_row(self.rows[self.selected_index])
