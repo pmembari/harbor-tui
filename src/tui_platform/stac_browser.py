@@ -736,7 +736,7 @@ class StacBrowser(Vertical):
     #stac-toolbar Input { width: 1fr; }
     #stac-toolbar Button { width: auto; min-width: 8; margin-left: 1; }
     #stac-current { height: 1; color: #94a3b8; }
-    #stac-body { height: 1fr; min-height: 5; layers: base inspector; }
+    #stac-body { height: 1fr; min-height: 5; layers: base foreground2; }
     #stac-search { height: auto; display: none; }
     #stac-search Horizontal, #stac-map-controls { height: 3; }
     #stac-search Input { width: 1fr; min-width: 0; }
@@ -759,7 +759,7 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: right; width: 9; height: auto; max-height: 100%; background: #202a34; }
+    #stac-navigation { layer: navigation; dock: left; margin-top: 5; width: 9; height: auto; max-height: 100%; background: #202a34; }
     #stac-pan-label { height: 1; text-align: center; }
     #stac-pan-step { height: 3; width: 100%; }
     #stac-navigation Horizontal { height: 3; }
@@ -772,7 +772,7 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { layer: menus; dock: top; width: 100%; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
+    #stac-map-controls { layer: menus; dock: top; width: 50%; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
     StacHoverMenu { width: 1fr; height: auto; background: #263238; border: round #46565e; }
     StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
     StacHoverMenu Button:hover { background: #40515a; }
@@ -781,9 +781,11 @@ class StacBrowser(Vertical):
     #stac-zoom-label { width: 100%; height: 10; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
-    #stac-inspector { layer: inspector; dock: right; width: 48%; min-width: 32; height: 85%; margin: 4 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
+    #stac-inspector { layer: foreground2; dock: right; width: 48%; min-width: 32; height: 100%; margin: 0 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
     #stac-inspector-tabs { height: 3; }
-    #stac-inspector-tabs Button { width: 1fr; min-width: 0; }
+    #stac-inspector-tabs Button { width: 1fr; min-width: 0; padding: 0; }
+    #stac-inspector-tabs #stac-inspector-close { width: 5; min-width: 3; }
+    #stac-foreground-title { height: 1; color: #94a3b8; text-style: bold; }
     #stac-inspector-close { width: 5; min-width: 3; }
     #stac-list-panel, #stac-info-panel, #stac-info-scroll { height: 1fr; }
     #stac-info-panel { display: none; }
@@ -905,6 +907,7 @@ class StacBrowser(Vertical):
                                 yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
+                    yield Static("Foreground 2 · STAC browser", id="stac-foreground-title")
                     with Horizontal(id="stac-inspector-tabs"):
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
@@ -961,7 +964,8 @@ class StacBrowser(Vertical):
     def on_mount(self) -> None:
         for widget in self.query("*"):
             if widget.id in STAC_TOOLTIPS:
-                widget.tooltip = stac_tooltip(widget.id)
+                if widget.id not in ("stac-page-prev", "stac-page-next", "stac-list-back", "stac-open-selected", "stac-zoom-footprint", "stac-sort-nearby", "stac-clear-selection", "stac-table", "stac-table-right"):
+                    widget.tooltip = stac_tooltip(widget.id)
         for name in ("stac-table", "stac-table-right"):
             self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
