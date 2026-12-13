@@ -458,6 +458,8 @@ class PaneDivider(Static):
             if available >= 8:
                 height = max(3, min(available - 5, log.region.bottom - event.screen_y - 1))
                 log.styles.height = height
+                log.remove_class("expanded")
+                app.query_one("#panel-expand", Button).label = "Expand 50%"
                 app._panel_height = height
         event.stop()
 
@@ -971,7 +973,7 @@ class AwsBrowser(App):
             with Horizontal(id="panel-tabs"):
                 yield Button("Terminal", id="panel-terminal")
                 yield Button("Logs", id="panel-logs", classes="active")
-                yield Button("Expand", id="panel-expand")
+                yield Button("Expand 50%", id="panel-expand")
                 yield Button("Hide", id="panel-hide")
             yield RichLog(id="activity-log", max_lines=1000, wrap=True, markup=False)
             with Vertical(id="s3-terminal"):
@@ -1021,7 +1023,7 @@ class AwsBrowser(App):
         self.query_one("#activity-log").display = not terminal
         self.query_one("#panel-terminal").set_class(terminal, "active")
         self.query_one("#panel-logs").set_class(not terminal, "active")
-        self.query_one("#split-y").display = not self.query_one("#bottom-panel").has_class("expanded")
+        self.query_one("#split-y").display = True
         if terminal:
             self.query_one("#terminal-command").focus()
         self.call_after_refresh(self.refit_visible_map)
@@ -1029,10 +1031,11 @@ class AwsBrowser(App):
     def expand_bottom_panel(self, expanded):
         panel = self.query_one("#bottom-panel")
         panel.set_class(expanded, "expanded")
-        panel.styles.height = "1fr" if expanded else getattr(self, "_panel_height", 16)
-        self.query_one("#explorer-body").display = not expanded
-        self.query_one("#split-y").display = panel.display and not expanded
-        self.query_one("#panel-expand", Button).label = "Restore" if expanded else "Expand"
+        panel.styles.height = "50%" if expanded else getattr(self, "_panel_height", 16)
+        self.query_one("#explorer-body").display = True
+        self.query_one("#split-y").display = panel.display
+        self.query_one("#panel-expand", Button).label = "Restore" if expanded else "Expand 50%"
+        self.call_after_refresh(self.refit_visible_map)
 
     def hide_bottom_panel(self):
         self.expand_bottom_panel(False)
@@ -2580,7 +2583,7 @@ class AwsBrowser(App):
                 ("copy-object", "Copy object", True),
             ]),
             ("View", [
-                ("toggle-logs", "Restore explorer" if self.query_one("#bottom-panel").has_class("expanded") else "Expand logs", True),
+                ("toggle-logs", "Restore panel height" if self.query_one("#bottom-panel").has_class("expanded") else "Expand logs to 50%", True),
                 ("hide-logs", "Show logs" if not self.query_one("#bottom-panel").display else "Hide logs", True),
                 ("reset-layout", "Reset panel layout", True),
                 ("copy-view", "Copy view JSON", True),
