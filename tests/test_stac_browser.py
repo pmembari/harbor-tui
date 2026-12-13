@@ -139,3 +139,12 @@ def test_fetch_batch_follows_server_pagination(monkeypatch):
     assert stac_browser.next_batch_url(result, "https://example.org/items?page=1") == (
         "https://example.org/items?page=21"
     )
+
+
+def test_collection_and_item_display_page_sizes():
+    from tui_platform.stac_browser import display_page_size, BATCH_SIZE
+    assert display_page_size({"collections": []}) == 10
+    assert display_page_size({"features": []}) == 50
+    assert BATCH_SIZE == 1000
+    assert BATCH_SIZE // display_page_size({"collections": []}) == 100
+    assert BATCH_SIZE // display_page_size({"features": []}) == 20
