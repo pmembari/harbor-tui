@@ -1133,6 +1133,8 @@ class StacBrowser(Vertical):
         if not event.ctrl or not self.query_one("#stac-map").display:
             return
         widget = self.query_one("#stac-map-image")
+        if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
+            return
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
         event.stop()
@@ -1148,6 +1150,8 @@ class StacBrowser(Vertical):
         if event.button != 1 or self.aoi_drawing:
             return
         widget = self.query_one("#stac-map-image")
+        if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
+            return
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
         self._map_drag = (event.screen_x, event.screen_y)
@@ -1212,6 +1216,8 @@ class StacBrowser(Vertical):
             return
         widget = self.query_one("#stac-map-image")
         region = widget.region
+        if self.query_one("#stac-navigation").region.contains(event.screen_x, event.screen_y):
+            return
         if not region.contains(event.screen_x, event.screen_y):
             return
         grid = getattr(self, "aoi_grid", None)
