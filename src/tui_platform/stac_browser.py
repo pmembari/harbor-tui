@@ -905,6 +905,7 @@ class StacBrowser(Vertical):
                             yield Static("Conversion result")
                             yield TextArea(id="stac-aoi-result")
                             yield Static("Ready. Draw an AOI or open a STAC Item.", id="stac-aoi-message", markup=False)
+            yield Static("Preload: idle", id="stac-preload-status", markup=False)
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
@@ -930,11 +931,18 @@ class StacBrowser(Vertical):
             self.query_one("#" + button, Button).variant = "primary" if active else "default"
 
     def action_close(self) -> None:
+        self.workers.cancel_group(self, "stac-preload")
+        self.loading = False
+        self.query_one("#stac-preload-status", Static).update("Preload: idle")
         self.app.switch_platform("aws")
 
     def action_back(self) -> None:
-        if not self.back_stack or self.loading:
+        if not self.back_stack:
             return
+        if self.loading:
+            self.workers.cancel_group(self, "stac-preload")
+            self.loading = False
+            self.query_one("#stac-preload-status", Static).update("Preload: cancelled")
         url, document, page, selected = self.back_stack.pop()
         self._show(url, document)
         self.page_index = page
@@ -1008,8 +1016,9 @@ class StacBrowser(Vertical):
             self._map_drag = None
             self.release_mouse()
         elif self.loading:
-            self.workers.cancel_group(self, "stac-navigation")
+            self.workers.cancel_group(self, "stac-preload")
             self.loading = False
+            self.query_one("#stac-preload-status", Static).update("Preload: cancelled")
         elif self.aoi_drawing:
             self.aoi_points = []
             self.aoi_drawing = False
@@ -1073,7 +1082,7 @@ class StacBrowser(Vertical):
             elif self.next_batch_url and not self.loading:
                 # Fetch the next batch only when the user explicitly requests it.
                 self.run_worker(self._navigate(self.next_batch_url),
-                                group="stac-navigation", exclusive=True)
+                                group="stac-preload", exclusive=True)
                 return
             self._show_page()
         elif control == "stac-auth":
@@ -1110,7 +1119,7 @@ class StacBrowser(Vertical):
             try:
                 target = self._search_target()
                 self.query_one("#stac-search").display = False
-                self.run_worker(self._navigate(target), group="stac-navigation", exclusive=True)
+                self.run_worker(self._navigate(target), group="stac-preload", exclusive=True)
             except ValueError as exc:
                 self.query_one("#stac-status", Static).update(str(exc))
         elif control == "stac-geokit":
@@ -1522,6 +1531,9 @@ class StacBrowser(Vertical):
 
     def _profile_selected(self, result):
         if result is not None:
+            self.workers.cancel_group(self, "stac-preload")
+            self.loading = False
+            self.query_one("#stac-preload-status", Static).update("Preload: idle")
             self.auth, endpoint = result
             self.search_url = ""
             self.query_one("#stac-search-url", Input).value = ""
@@ -1547,13 +1559,13 @@ class StacBrowser(Vertical):
 
     def _open_entered(self) -> None:
         url = self.query_one("#stac-url", Input).value.strip()
-        self.run_worker(self._navigate(url), group="stac-navigation", exclusive=True)
+        self.run_worker(self._navigate(url), group="stac-preload", exclusive=True)
 
     async def _navigate(self, url: str) -> None:
         self.loading = True
         displayed = None
-        status = self.query_one("#stac-status", Static)
-        status.update("Reading STAC batch… (workspace remains available)")
+        status = self.query_one("#stac-preload-status", Static)
+        status.update(f"Preload: 0/{BATCH_SIZE}")
         try:
             target = resolve_href(url, url)
             parts = urlsplit(target)
@@ -1588,8 +1600,6 @@ class StacBrowser(Vertical):
                         old = {(row['kind'], row['href']) for row in self.rows}
                         self.rows.extend(row for row in catalog_rows(partial, target)
                                          if (row['kind'], row['href']) not in old)
-                        if self.map_doc is displayed:
-                            self.map_doc = partial
                         self.document = displayed = partial
                         self.next_batch_url = next_batch_url(partial, target)
                         selected = self.selected_index
@@ -1597,7 +1607,7 @@ class StacBrowser(Vertical):
                         self._show_page()
                         self.selected_index, self.selected_href = selected, href
                     if self.document is displayed:
-                        status.update(f"Preloading: {len(self.rows)}/{BATCH_SIZE} · browse cached pages")
+                        status.update(f"Preload: {len(partial.get('features', partial.get('collections', [])))}/{BATCH_SIZE} · running")
                 document = await fetch_batch(target, auth=self.auth, on_progress=progress)
         except (ValueError, httpx.HTTPError) as exc:
             if isinstance(exc, httpx.HTTPStatusError):
@@ -1615,8 +1625,11 @@ class StacBrowser(Vertical):
             self.loading = False
         if displayed is not None:
             if self.document is displayed:
-                status.update(f"{len(self.rows)} entries cached · {display_page_size(self.document)} per page")
+                count = len(document.get("features", document.get("collections", [])))
+                status.update(f"Preload: {count}/{BATCH_SIZE} · complete")
+                selected, href = self.selected_index, self.selected_href
                 self._show_page()
+                self.selected_index, self.selected_href = selected, href
             return
         if self.current_url:
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
@@ -1794,12 +1807,12 @@ class StacBrowser(Vertical):
     def _open_row(self, row):
         if row.get("inline") is not None:
             if self.loading:
-                self.workers.cancel_group(self, "stac-navigation")
+                self.workers.cancel_group(self, "stac-preload")
                 self.loading = False
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
             self._show(row["href"], row["inline"])
         elif row is not None and row["navigate"]:
-            self.run_worker(self._navigate(row["href"]), group="stac-navigation", exclusive=True)
+            self.run_worker(self._navigate(row["href"]), group="stac-preload", exclusive=True)
         elif row is not None:
             self._inspect(row["details"])
             self._inspector_tab(True)
