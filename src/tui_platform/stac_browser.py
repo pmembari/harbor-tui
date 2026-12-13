@@ -215,8 +215,9 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
     has_entries = isinstance(collections, list) or isinstance(features, list)
     rels = {"child": "Catalog", "item": "Item", "collection": "Collection",
             "data": "Collections", "items": "Items"}
-    if not has_entries:
-        rels["next"] = "Next page"
+    if has_entries:
+        return rows
+    rels["next"] = "Next page"
     used = {(r["href"], r["kind"]) for r in rows}
     for link in document.get("links", []) or []:
         if len(rows) >= MAX_ROWS:
@@ -304,7 +305,7 @@ STAC_TOOLTIPS = {
     "stac-collections": "Restrict results to collection IDs, separated by commas. Example: sentinel-2-l2a.",
     "stac-bbox": "Geographic search rectangle in WGS84: west,south,east,north. Example: 12,41,13,42. Use AOI / WKT to fill it from a polygon.",
     "stac-datetime": "Filter acquisition time using an ISO date or interval. Example: 2026-01-01/2026-01-31.",
-    "stac-limit": "STAC server request size (1–1000), independent of browser display pagination and 1000-record preloading.",
+    "stac-limit": "STAC server request size (1–1000), independent of browser display pagination ; additional results are requested only on demand.",
     "stac-search-run": "Send the current filters to the STAC GET search endpoint and display matching items.",
     "stac-current": "The currently opened STAC document and its URL.",
     "stac-map-2d": "Switch to a flat geographic map.",
@@ -822,7 +823,7 @@ class StacBrowser(Vertical):
                     yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
                     yield Input(placeholder="Datetime or start/end", id="stac-datetime")
                     yield Button("Calendar", id="stac-calendar")
-                    yield Input(value="250", id="stac-limit")
+                    yield Input(value="50", id="stac-limit")
                     yield Button("Search", id="stac-search-run")
                     yield Button("Advanced", id="stac-advanced-toggle")
                 with Vertical(id="stac-advanced"):
@@ -1569,9 +1570,8 @@ class StacBrowser(Vertical):
 
     async def _navigate(self, url: str) -> None:
         self.preload_running = True
-        displayed = None
         status = self.query_one("#stac-preload-status", Static)
-        status.update(f"Preload: 0/{BATCH_SIZE}")
+        status.update("Requesting results…")
         try:
             target = resolve_href(url, url)
             parts = urlsplit(target)
@@ -1582,72 +1582,29 @@ class StacBrowser(Vertical):
                     raise ValueError("Select at most 31 dates per search")
                 merged = {}
                 document = None
-                for day in dates:
-                    date.fromisoformat(day)
-                    params["datetime"] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
-                    query = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
-                    result = await fetch_batch(query, auth=self.auth)
-                    if document is None:
-                        document = dict(result)
-                    for item in result.get("features", []):
-                        merged[(item.get("collection"),item.get("id"))] = item
-                document["features"] = list(merged.values())[:BATCH_SIZE]
+                async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+                    for day in dates:
+                        date.fromisoformat(day)
+                        params["datetime"] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
+                        query = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
+                        result = await fetch_stac(query, auth=self.auth, client=client)
+                        if document is None:
+                            document = dict(result)
+                        for item in result.get("features", []):
+                            merged[(item.get("collection"),item.get("id"))] = item
+                document["features"] = list(merged.values())
                 document["links"] = [l for l in document.get("links",[]) if l.get("rel") != "next"]
             else:
-                def progress(partial):
-                    nonlocal displayed
-                    if displayed is None:
-                        if self.current_url:
-                            self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
-                        self._show(target, partial)
-                        self.preload_running = True
-                        displayed = partial
-                    elif self.document is displayed:
-                        # Keep existing row order and selection stable during preload.
-                        old = {(row['kind'], row['href']) for row in self.rows}
-                        self.rows.extend(row for row in catalog_rows(partial, target)
-                                         if (row['kind'], row['href']) not in old)
-                        self.document = displayed = partial
-                        self.next_batch_url = next_batch_url(partial, target)
-                        selected = self.selected_index
-                        href = self.selected_href
-                        # Do not rebuild a full visible page during background loading.
-                        if (self.page_index + 1) * display_page_size(self.document) > len(old):
-                            self._show_page()
-                        else:
-                            pages = max(1, (len(self.rows) + display_page_size(self.document) - 1) // display_page_size(self.document))
-                            self.query_one("#stac-page-label", Static).update(f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded")
-                            self.query_one("#stac-page-next", Button).disabled = False
-                        self.selected_index, self.selected_href = selected, href
-                    if self.document is displayed:
-                        status.update(f"Preload: {len(partial.get('features', partial.get('collections', [])))}/{BATCH_SIZE} · running")
-                document = await fetch_batch(target, auth=self.auth, on_progress=progress)
-        except (ValueError, httpx.HTTPError) as exc:
-            if isinstance(exc, httpx.HTTPStatusError):
-                reason = "HTTP " + str(exc.response.status_code)
-            elif isinstance(exc, ValueError):
-                reason = str(exc)
-            else:
-                reason = type(exc).__name__
-            status.update("Cannot open catalog: " + reason[:120])
-            return
+                document = await fetch_stac(target, auth=self.auth)
         except Exception as exc:
             status.update("Cannot open catalog: " + type(exc).__name__)
             return
         finally:
             self.preload_running = False
-        if displayed is not None:
-            if self.document is displayed:
-                count = len(document.get("features", document.get("collections", [])))
-                status.update(f"Preload: {count}/{BATCH_SIZE} · complete")
-                selected, href = self.selected_index, self.selected_href
-                if (self.page_index + 1) * display_page_size(self.document) > len(self.rows):
-                    self._show_page()
-                self.selected_index, self.selected_href = selected, href
-            return
         if self.current_url:
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
         self._show(target, document)
+        status.update("Results ready")
 
     def _show(self, url: str, document: dict) -> None:
         if getattr(self.app, "stac_raster_open", False):
@@ -1655,7 +1612,7 @@ class StacBrowser(Vertical):
         self._undo_history.clear()
         self.current_url = url
         self.document = document
-        self.map_doc = document
+        self.map_doc = {"type": "FeatureCollection", "features": []} if isinstance(document.get("features"), list) else document
         for link in document.get("links", []) or []:
             if isinstance(link,dict) and link.get("rel")=="search" and link.get("method","GET").upper()=="GET":
                 try:
@@ -1685,9 +1642,9 @@ class StacBrowser(Vertical):
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
         self.query_one("#stac-status", Static).update(
-            f"{len(self.rows)} entries preloaded · {display_page_size(self.document)} per page. "
-            + ("Use Next batch after the last page." if self.next_batch_url
-               else "All available entries loaded.")
+            f"{len(self.rows)} entries loaded · {display_page_size(self.document)} per page. "
+            + ("Use Next results after the last page." if self.next_batch_url
+               else "No further results advertised.")
             if self.rows else "No browsable links or assets in this document."
         )
 
@@ -1719,7 +1676,7 @@ class StacBrowser(Vertical):
         self.query_one("#stac-page-prev", Button).disabled = self.page_index == 0
         next_button = self.query_one("#stac-page-next", Button)
         next_button.disabled = self.page_index+1 >= pages and not self.next_batch_url
-        next_button.label = "Next batch" if self.page_index+1 >= pages and self.next_batch_url else "Next"
+        next_button.label = "Next results" if self.page_index+1 >= pages and self.next_batch_url else "Next"
 
     def _update_selection_marks(self):
         # Updating cells in place preserves the cursor and avoids synthetic
@@ -1754,9 +1711,7 @@ class StacBrowser(Vertical):
         if row is not None:
             self.selected_href = row["href"]
             self._inspect(row["details"])
-            if row["kind"] == "Item":
-                self.preview_href = row["href"]
-                self._zoom_selection(include_preview=True, preview_row=row)
+            # Highlight only inspects metadata; checked items own the map.
 
     def _sort_nearby(self):
         from .stac_map import footprints, coordinates
@@ -1787,7 +1742,7 @@ class StacBrowser(Vertical):
         for row in rows:
             features.extend(footprints(row.get("inline") or row["details"])["features"])
         target = {"type": "FeatureCollection", "features": features}
-        if not coordinates(target):
+        if not coordinates(footprints(target)):
             if clear:
                 self.map_doc = target
                 self._map_action("refresh")
