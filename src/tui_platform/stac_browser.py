@@ -513,9 +513,9 @@ class StacBrowser(Vertical):
         elif action in ("2d","3d"):
             self.map_mode = action.upper()
         elif action == "plus":
-            self.map_percent = min(400,self.map_percent+10)
+            self.map_percent = min(100,self.map_percent+10)
         elif action == "minus":
-            self.map_percent = max(10,self.map_percent-10)
+            self.map_percent = max(1,self.map_percent-10)
         elif action == "pitch":
             self.map_pitch = {30:45,45:55,55:70,70:30}.get(self.map_pitch,55)
         elif action == "height":
@@ -559,7 +559,7 @@ class StacBrowser(Vertical):
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
         event.stop()
-        self.map_percent = max(10, min(400, self.map_percent + 10 * steps))
+        self.map_percent = max(1, min(100, self.map_percent + 10 * steps))
         self.query_one("#stac-zoom-label", Static).update(f"{self.map_percent}%")
         timer = getattr(self, "_wheel_timer", None)
         if timer is not None:
@@ -607,7 +607,7 @@ class StacBrowser(Vertical):
         if not hasattr(widget,"image"):
             return
         status = self.query_one("#stac-status", Static)
-        status.update("Rendering optional GeoKit map…")
+        status.update("Loading cached map or preparing zoom frames (1–100%)…")
         try:
             from .stac_map import footprints, render
             frame = self.query_one("#stac-map-frame")
