@@ -253,7 +253,11 @@ class StacBrowser(Vertical):
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
     #stac-left { width: 3fr; height: 1fr; }
-    #stac-table { width: 100%; height: 11; min-height: 11; }
+    #stac-tables { height: 11; min-height: 11; }
+    #stac-table, #stac-table-right { width: 1fr; height: 11; }
+    #stac-pages { height: 3; }
+    #stac-pages Button { width: 1fr; }
+    #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 8fr; border: round #526777; overflow: hidden hidden; }
     #stac-navigation { layer: navigation; dock: right; width: 15; height: 12; background: #202a34; }
     #stac-navigation Horizontal { height: 3; }
@@ -283,6 +287,8 @@ class StacBrowser(Vertical):
         self.current_url = ""
         self.document: dict = {}
         self.rows: list[dict] = []
+        self.page_index = 0
+        self.selected_index = None
         self.back_stack: list[tuple[str, dict]] = []
         self.selected_href = ""
         self.loading = False
@@ -345,7 +351,13 @@ class StacBrowser(Vertical):
                                             yield Button(label,id="stac-map-"+key)
 
                     yield Static("Datasets / Assets", id="stac-list-title")
-                    yield DataTable(id="stac-table", cursor_type="row")
+                    with Horizontal(id="stac-tables"):
+                        yield DataTable(id="stac-table", cursor_type="row")
+                        yield DataTable(id="stac-table-right", cursor_type="row")
+                    with Horizontal(id="stac-pages"):
+                        yield Button("Previous", id="stac-page-prev")
+                        yield Static("Page 1", id="stac-page-label")
+                        yield Button("Next", id="stac-page-next")
                 with VerticalScroll(id="stac-inspector"):
                     with Horizontal(id="stac-actions"):
                         yield Button("Copy URL", id="stac-copy")
@@ -355,7 +367,8 @@ class StacBrowser(Vertical):
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 
     def on_mount(self) -> None:
-        self.query_one("#stac-table", DataTable).add_columns("Collection", "STAC Item ID / Asset")
+        for name in ("stac-table", "stac-table-right"):
+            self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
         self.query_one("#stac-search").display = False
         self.query_one("#stac-map").display = False
@@ -380,6 +393,12 @@ class StacBrowser(Vertical):
         control = event.button.id
         if control == "stac-open-url":
             self._open_entered()
+        elif control in ("stac-page-prev", "stac-page-next"):
+            if control.endswith("prev"):
+                self.page_index = max(0, self.page_index-1)
+            elif (self.page_index+1)*20 < len(self.rows):
+                self.page_index += 1
+            self._show_page()
         elif control == "stac-auth":
             if not self.loading:
                 panel = self.query_one(StacProfiles)
@@ -396,8 +415,8 @@ class StacBrowser(Vertical):
             if getattr(self.app, "stac_raster_open", False):
                 self.app.close_raster()
             else:
-                index = self.query_one("#stac-table", DataTable).cursor_row
-                row = self.rows[index] if 0 <= index < len(self.rows) else None
+                index = self.selected_index
+                row = self.rows[index] if index is not None and 0 <= index < len(self.rows) else None
                 if row and row.get("kind") == "Asset":
                     self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
                 else:
@@ -632,7 +651,8 @@ class StacBrowser(Vertical):
             self.document = {}
             self.rows = []
             self.selected_href = ""
-            self.query_one("#stac-table", DataTable).clear()
+            self.page_index = 0
+            self._show_page()
             self.query_one("#stac-details", Static).update("Open a catalog with the selected authentication.")
             if endpoint:
                 self.query_one("#stac-url", Input).value = endpoint
@@ -687,25 +707,8 @@ class StacBrowser(Vertical):
             str(document.get("title") or document.get("id") or "STAC catalog")[:90]
             + "  |  " + url[:120]
         )
-        table = self.query_one("#stac-table", DataTable)
-        table.clear()
-        for index, row in enumerate(self.rows):
-            details = row["details"]
-            parts = urlsplit(row["href"]).path.rstrip("/").split("/")
-            collection = details.get("collection") or document.get("collection")
-            if "collections" in parts:
-                n = parts.index("collections")
-                if n+1 < len(parts):
-                    from urllib.parse import unquote
-                    collection = collection or unquote(parts[n+1])
-            if row["kind"] == "Collection":
-                collection = details.get("id") or collection or row["title"]
-            if row["kind"] == "Catalog" and not collection:
-                collection = parts[-1] or row["title"]
-            item = details.get("id") if row["kind"] == "Item" else None
-            if row["kind"] == "Item" and not item:
-                item = parts[-1]
-            table.add_row(str(collection or "—"), str(item or (row["title"] if row["kind"] not in ("Collection", "Catalog") else "—")), key=str(index))
+        self.page_index = 0
+        self._show_page()
         self._inspect(document)
         self.query_one("#stac-map").display = True
         self.call_after_refresh(self._map_action, "fit")
@@ -714,14 +717,36 @@ class StacBrowser(Vertical):
             if self.rows else "No browsable links or assets in this document."
         )
 
+    def _show_page(self):
+        self.selected_index = None
+        self.selected_href = self.current_url
+        start = self.page_index * 20
+        for offset, name in ((0, "stac-table"), (10, "stac-table-right")):
+            table = self.query_one("#"+name, DataTable)
+            table.clear()
+            for index in range(start+offset, min(start+offset+10, len(self.rows))):
+                row = self.rows[index]
+                details = row["details"]
+                label = details.get("id") or row["title"]
+                if row["kind"] in ("Catalog", "Collection", "Item") and label in ("child", "collection", "item"):
+                    label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
+                table.add_row(str(label), key=str(index))
+        pages = max(1, (len(self.rows)+19)//20)
+        self.query_one("#stac-page-label", Static).update(f"Page {self.page_index+1}/{pages}")
+        self.query_one("#stac-page-prev", Button).disabled = self.page_index == 0
+        self.query_one("#stac-page-next", Button).disabled = self.page_index+1 >= pages
+
     def _selected(self, event) -> dict | None:
-        if event.data_table.id != "stac-table":
+        if event.data_table.id not in ("stac-table", "stac-table-right"):
             return None
         index = event.row_key.value
         if index is None or not str(index).isdigit():
             return None
         position = int(index)
-        return self.rows[position] if position < len(self.rows) else None
+        if position < len(self.rows):
+            self.selected_index = position
+            return self.rows[position]
+        return None
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         row = self._selected(event)
