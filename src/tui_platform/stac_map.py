@@ -4,14 +4,34 @@ from .aws import maplibre_view
 
 
 def footprints(doc):
-    features = doc.get("features", [doc])
+    import pystac
+    features = doc.get("features", doc.get("collections", [doc]))
     result = []
     for item in features[:150]:
+        try:
+            if item.get("type") == "Feature":
+                item = pystac.Item.from_dict(item).to_dict()
+            elif item.get("type") == "Collection":
+                item = pystac.Collection.from_dict(item).to_dict()
+        except (ValueError, KeyError, TypeError, pystac.STACError):
+            pass
         geometry = item.get("geometry")
         if geometry:
             result.append({"type": "Feature", "geometry": geometry, "properties": {}})
             continue
         boxes = item.get("extent", {}).get("spatial", {}).get("bbox", [])
+        props = item.get("properties", {})
+        projected = props.get("proj:geometry")
+        crs = props.get("proj:code") or props.get("proj:epsg") or props.get("proj:wkt2")
+        if not boxes and not item.get("bbox") and projected and crs:
+            from pyproj import Transformer
+            transform = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+            def convert(c):
+                if isinstance(c[0], (int, float)):
+                    return list(transform.transform(c[0], c[1]))
+                return [convert(v) for v in c]
+            result.append({"type":"Feature","properties":{},"geometry":{"type":projected["type"],"coordinates":convert(projected["coordinates"])}})
+            continue
         if item.get("bbox"):
             boxes = [item["bbox"]]
         for box in boxes:
@@ -30,7 +50,7 @@ def render(data, mode, zoom, bearing, center, size, fit=False):
     # diagram there, and whenever the remote basemap fails.
     points = coordinates(data)
     if any(abs(y) > 85 for x, y in points):
-        return local_footprint(data, size, zoom, fit, center)
+        mode = "3D"
     try:
         return maplibre_view._executor.submit(_render,data,mode,zoom,bearing,center,size,fit).result()
     except Exception:
@@ -56,7 +76,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False):
                   const bounds=new maplibregl.LngLatBounds();
                   function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],c[1]]);else c.forEach(walk);}
                   a.data.features.forEach(f=>walk(f.geometry.coordinates));
-                  if(!bounds.isEmpty())map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});
+                  if(!bounds.isEmpty()){if(bounds.getEast()-bounds.getWest()>359 && bounds.getNorth()-bounds.getSouth()>170)map.jumpTo({center:[0,0],zoom:0});else map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});}
                 }
                 window.stacReady=true;
               });
@@ -93,7 +113,8 @@ def local_footprint(data, size, zoom=1, fit=True, center=(0, 0)):
     anchor = points[0][0]
     def unwrap(x):
         return anchor + (x-anchor+180)%360-180
-    polar = any(abs(y)>85 for x,y in points)
+    global_extent = max(x for x,y in points)-min(x for x,y in points)>=359.99 and max(y for x,y in points)-min(y for x,y in points)>170
+    polar = not global_extent and any(abs(y)>85 for x,y in points)
     sign = -1 if sum(y for x,y in points)<0 else 1
     def project(p):
         x,y = p[:2]
@@ -101,7 +122,7 @@ def local_footprint(data, size, zoom=1, fit=True, center=(0, 0)):
             radius = 90-sign*y
             angle = math.radians(x-anchor)
             return radius*math.sin(angle), -sign*radius*math.cos(angle)
-        return unwrap(x), y
+        return (x if global_extent else unwrap(x)), y
     projected = [project(p) for p in points]
     xs, ys = zip(*projected)
     cx, cy = (min(xs)+max(xs))/2, (min(ys)+max(ys))/2
