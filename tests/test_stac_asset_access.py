@@ -6,7 +6,7 @@ import pytest
 from tui_platform.stac_asset_access import (
     explicit_headers, matching_origin, selected_candidates, validate_origin,
 )
-from tui_platform.stac_nav_graphic import artwork, WIDTH, HEIGHT
+from tui_platform.stac_nav_graphic import artwork, WIDTH, HEIGHT, hit_test, slider_percent, compose
 
 
 ITEM = {
@@ -68,9 +68,36 @@ def test_credentials_never_cross_origin():
 
 
 def test_graphical_navigation_is_transparent_between_buttons():
-    canvas = artwork(50, 5)
-    assert canvas.mode == "RGBA"
-    assert canvas.size == (WIDTH, HEIGHT)
-    assert canvas.getpixel((0, 0))[3] == 0
-    assert canvas.getpixel((108, 65))[3] > 0
-    assert canvas.getpixel((62, 110))[3] > 0
+    from PIL import Image
+    image = artwork(50, 5)
+    assert image.mode == "RGBA"
+    assert image.size == (WIDTH, HEIGHT)
+    assert image.getpixel((0, 0))[3] == 0
+    assert image.getpixel((56, 49))[3] > 0
+    assert image.getpixel((56, 106))[3] > 0
+    assert hit_test(12+56, 12+27) == "up"
+    assert hit_test(12+56, 12+70) == "down"
+    assert hit_test(12+34, 12+49) == "left"
+    assert hit_test(12+78, 12+49) == "right"
+    assert hit_test(12+56, 12+49) == "fit"
+    assert hit_test(12+56, 12+106) == "plus"
+    assert hit_test(12+56, 12+136) == "minus"
+    assert hit_test(12+56, 12+175) == "slider"
+    assert hit_test(180, 170) is None
+    assert slider_percent(12+160) == 100
+    assert slider_percent(12+191) == 1
+    base = Image.new("RGB", (480, 360), "white")
+    base.info["camera_center"] = [-8, 39]
+    result = compose(base, 50)
+    assert result.info["camera_center"] == [-8, 39]
+    assert result.getpixel((400, 250)) == base.getpixel((400, 250))
+
+
+def test_exact_asset_key_rejects_missing_band_without_network():
+    pytest.importorskip("rasterio")
+    from tui_platform.stac_preview_layer import prepare_layer
+    assert prepare_layer(ITEM, BASE, asset_key="does-not-exist") is None
+    with pytest.raises(ValueError):
+        prepare_layer(ITEM, BASE, asset_key="red", palette="unexpected")
+    with pytest.raises(ValueError):
+        prepare_layer(ITEM, BASE, asset_key="red", opacity=1.5)
