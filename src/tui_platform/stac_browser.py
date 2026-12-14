@@ -901,7 +901,7 @@ class StacBrowser(Vertical):
         self._graphic_seen_urls = set()
         self._preview_layer = None
         self._preview_layer_loading = False
-        self.preview_settings = {'source': 'auto', 'auth': 'inherit', 'origin': ''}
+        self.preview_settings = {'source': 'auto', 'auth': 'inherit', 'origin': '', 'profile': ''}
         self.preview_secrets = {}
         self.preview_version = 0
 
@@ -1026,11 +1026,13 @@ class StacBrowser(Vertical):
                             ("Explicit Bearer token", "bearer"),
                             ("Explicit HTTP Basic", "basic"),
                             ("Signed STAC asset URL (existing)", "signed"),
+                            ("AWS S3 profile (sign s3:// assets)", "aws"),
                         ], value="inherit", id="stac-preview-auth", allow_blank=False)
                         yield Static("Explicit credentials are sent ONLY to this HTTPS origin:")
                         yield Input(placeholder="https://assets.example.org", id="stac-preview-origin")
                         yield Input(placeholder="Bearer token (session only)", password=True,
                                     id="stac-preview-token", classes="preview-secret")
+                        yield Input(placeholder="AWS profile (blank = default chain)", id="stac-preview-aws-profile")
                         yield Input(placeholder="Basic username", id="stac-preview-user")
                         yield Input(placeholder="Basic password (session only)", password=True,
                                     id="stac-preview-password", classes="preview-secret")
@@ -1929,13 +1931,24 @@ class StacBrowser(Vertical):
                 message.update("Credentials may not contain line breaks.")
                 return False
             secrets = {"token": token, "username": username, "password": password}
-        self.preview_settings = {"source": source, "auth": mode, "origin": origin}
+        profile = self.query_one("#stac-preview-aws-profile", Input).value.strip()
+        if "\\r" in profile or "\\n" in profile:
+            message.update("Invalid AWS profile name.")
+            return False
+        self.preview_settings = {"source": source, "auth": mode, "origin": origin, "profile": profile}
         self.preview_secrets.clear()
         self.preview_secrets.update(secrets)
         self.preview_version += 1
         self._graphic_refresh()
         message.update("Preview settings applied. Open Collections / Items to view thumbnails.")
         return True
+
+    async def preview_asset_item(self, item):
+        if self.preview_settings.get("auth") != "aws":
+            return item
+        from .stac_asset_access import sign_declared_s3_assets
+        return await asyncio.to_thread(
+            sign_declared_s3_assets, item, self.preview_settings.get("profile", ""))
 
     async def preview_asset_headers(self, url):
         """Authorization cannot escape the configured profile or explicit origin."""
@@ -1953,7 +1966,12 @@ class StacBrowser(Vertical):
             status.update("Select a STAC Item before testing asset access.")
             return
         row = self.rows[index]
-        options = selected_candidates(row.get("details") or {}, row["href"],
+        try:
+            preview_item = await self.preview_asset_item(row.get("details") or {})
+        except Exception:
+            status.update("AWS credential profile unavailable or signing failed.")
+            return
+        options = selected_candidates(preview_item, row["href"],
                                        self.preview_settings["source"])
         if not options:
             status.update("No asset matches this preview source.")
@@ -2150,7 +2168,7 @@ class StacBrowser(Vertical):
             try:
                 from .stac_preview_layer import prepare_layer
                 from .stac_asset_access import selected_candidates
-                details = row.get("details") or {}
+                details = await self.preview_asset_item(row.get("details") or {})
                 source = self.preview_settings["source"]
                 options = selected_candidates(details, row["href"], source)
                 authorized = {}
