@@ -193,3 +193,28 @@ def test_native_installer_falls_back_to_official_github_source():
     assert INSTALLER_URLS[1] == "https://raw.githubusercontent.com/coder/code-server/main/install.sh"
     task = (Path(__file__).parents[1] / "Taskfile.yml").read_text()
     assert "_install_user_code_server" in task
+
+
+def test_apps_open_on_single_click_and_report_launcher_failures():
+    from unittest.mock import patch
+    import subprocess
+    from tui_platform.host_apps import launch_host_application
+
+    root = Path(__file__).parents[1]
+    widget_source = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    assert 'self.owner.launch_selected()' in widget_source
+    assert "asyncio.to_thread(launch_host_application, app)" in widget_source
+    assert 'severity="error"' in widget_source
+
+    item = {"id": "test-calculator.desktop"}
+    installed = dict(item, name="Calculator", desktop_file="/usr/share/applications/test-calculator.desktop")
+    with patch("tui_platform.host_apps.discover_applications", return_value=[installed]), \
+         patch("tui_platform.host_apps.Path.is_file", return_value=True), \
+         patch("tui_platform.host_apps.subprocess.run") as launch:
+        launch.return_value = subprocess.CompletedProcess(args=[], returncode=1)
+        import pytest
+        with pytest.raises(RuntimeError, match="exited with code 1"):
+            launch_host_application(item)
+        assert launch.call_args.args[0] == [
+            "/usr/bin/gio", "launch", "/usr/share/applications/test-calculator.desktop"
+        ]
