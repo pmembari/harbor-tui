@@ -127,3 +127,14 @@ def test_code_space_and_missing_icon_backgrounds_are_transparent():
         assert icon.getpixel((0, 0))[3] == 0
         assert icon.getpixel((63, 63))[3] == 0
         assert icon.getbbox() is not None
+
+
+def test_catalog_async_updates_do_not_override_textual_render():
+    import inspect
+    from textual.widget import Widget
+    from tui_platform.host_apps_widget import HostAppsCatalog
+    assert HostAppsCatalog._render is Widget._render
+    assert inspect.iscoroutinefunction(HostAppsCatalog._render_catalog_page)
+    source = (Path(__file__).parents[1] / "src/tui_platform/host_apps_widget.py").read_text()
+    assert 'self.run_worker(self._render_catalog_page()' in source
+    assert "async def _render(self)" not in source
