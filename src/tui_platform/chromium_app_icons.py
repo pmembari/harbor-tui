@@ -12,7 +12,7 @@ import io
 
 from PIL import Image
 
-from .app_icons import image_for_app
+from .app_icons import launcher_image_for_app
 
 CSS_ICON_SIZE = 96
 DEVICE_SCALE = 2
@@ -25,7 +25,7 @@ async def render_icons_with_chromium(items):
 
     sources = []
     for item in items:
-        source = image_for_app(item)
+        source = launcher_image_for_app(item)
         stream = io.BytesIO()
         source.save(stream, format="PNG", optimize=True)
         sources.append(base64.b64encode(stream.getvalue()).decode("ascii"))
