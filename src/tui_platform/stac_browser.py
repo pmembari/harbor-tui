@@ -1818,6 +1818,7 @@ class StacBrowser(Vertical):
             if self.map_mode == "3D" and layer is not None:
                 from .stac_preview_layer import terrain_texture
                 texture = await asyncio.to_thread(terrain_texture, layer)
+                texture["opacity"] = layer.get("opacity", 0.8)
             image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [], texture)
             if self.map_doc is not source or self._preview_layer is not layer:
                 return
@@ -1827,7 +1828,8 @@ class StacBrowser(Vertical):
                 from .stac_preview_layer import composite_2d
                 image = await asyncio.to_thread(
                     composite_2d, image, layer, image.info["camera_center"],
-                    image.info["camera_zoom"], self.map_bearing, self.map_percent / 100)
+                    image.info["camera_zoom"], self.map_bearing, self.map_percent / 100,
+                    layer.get("opacity", 0.8))
                 if self.map_doc is not source or self._preview_layer is not layer:
                     return
             aspect = image.width / max(1,image.height)
