@@ -234,6 +234,9 @@ class PlatformWorkspace(AwsBrowser):
     #apps-split { height: 1fr; min-height: 0; width: 100%; }
     #apps-sidebar { width: 38%; min-width: 34; max-width: 72; height: 1fr;
                     padding: 1; background: #19232d; border-right: solid #334455; }
+    #apps-split.catalog-only #apps-sidebar { width: 100%; max-width: 100%; }
+    #apps-split.catalog-only #code-editor-holder { display: none; }
+    #apps-vscode { display: none; }
     #apps-heading { height: 1; color: #5eead4; text-style: bold; }
     #apps-vscode { height: 3; width: 100%; margin: 1 0; }
     #apps-description { height: auto; margin-bottom: 1; color: #a4bdc7; }
@@ -452,14 +455,14 @@ class PlatformWorkspace(AwsBrowser):
                 yield HarborPane()
             yield StacBrowser()
             with Vertical(id="code-holder"):
-                with Horizontal(id="apps-split"):
+                with Horizontal(id="apps-split", classes="catalog-only"):
                     with Vertical(id="apps-sidebar"):
-                        yield Static("Apps | Installed on Ubuntu", id="apps-heading")
-                        yield Button("VS Code | Embedded editor", id="apps-vscode")
-                        yield Static("Browse desktop, Snap and Flatpak apps.", id="apps-description")
+                        yield Static("Apps | Applications", id="apps-heading")
+                        yield Button("Code Space", id="apps-vscode")
+                        yield Static("Search your apps or open Code Space.", id="apps-description")
                         yield HostAppsCatalog()
                     with Vertical(id="code-editor-holder"):
-                        yield Static("Select VS Code to open the embedded editor. Search installed applications in the left panel.", id="apps-welcome")
+                        yield Static("Choose Code Space to open the embedded editor alongside the app icons.", id="apps-welcome")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -567,7 +570,7 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
-        self.query_one("#title-platform", Static).update("Apps / VS Code" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#title-platform", Static).update("Apps / Code Space" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Online" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Offline"
@@ -650,7 +653,9 @@ class PlatformWorkspace(AwsBrowser):
     async def _load_code(self):
         """Show the real code-server UI inside Kitty, not an external GNOME app."""
         from .code_server_view import EmbeddedCodeServer
+        self.query_one("#apps-split").remove_class("catalog-only")
         holder = self.query_one("#code-editor-holder")
+        holder.display = True
         views = holder.query(EmbeddedCodeServer)
         if views:
             return  # Preserve editor and searchable host app catalog.
