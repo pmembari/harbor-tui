@@ -229,11 +229,11 @@ function updateLabels(){
 window.__stacDirty=true;
 window.stacSet=(payload)=>{
  const key=String(payload.page)+"|"+payload.items.map(x=>String(x.href)+"#"+String(x.kind)).join("|");
- const changed=key!==currentBatchKey;
+ const changed=key!==currentBatchKey || payload.previewVersion!==data.previewVersion;
  const focused=payload.selected!==lastSelected;
  const pagerChanged=changed||payload.more!==data.more||payload.pages!==data.pages;
  data=payload;updateLabels();
- if(changed){renderItems();currentBatchKey=key;}else{updateRows();}
+ if(changed){previewCache.clear();renderItems();currentBatchKey=key;}else{updateRows();}
  if(changed||focused){renderInspector();lastSelected=data.selected;}
  if(pagerChanged)renderPager();
  window.__stacDirty=true;
@@ -345,8 +345,20 @@ class StacGraphicInspector(Vertical, can_focus=True):
         if row.get("kind") != "Item" or row.get("href") != href:
             return None
         from .stac_thumbnails import thumbnail_data_uri
-        # The thumbnail worker handles the disk cache and bounds COG requests.
-        result = await thumbnail_data_uri(row.get("details") or {}, href)
+        from .stac_asset_access import selected_candidates
+        details = row.get("details") or {}
+        setting = self.owner.preview_settings
+        options = selected_candidates(details, href, setting.get("source", "auto"))
+        headers = {}
+        # Credentials are resolved in Python, per asset, and never forwarded to
+        # Chromium page state, screenshots, thumbnails, or diagnostic history.
+        for option in options:
+            for _, _, url in option["assets"]:
+                if url not in headers:
+                    authorized = await self.owner.preview_asset_headers(url)
+                    if authorized:
+                        headers[url] = authorized
+        result = await thumbnail_data_uri(details, href, setting["source"], headers)
         if not self.is_mounted or index >= len(self.owner.rows):
             return None
         return result if self.owner.rows[index].get("href") == href else None
