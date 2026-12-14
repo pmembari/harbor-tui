@@ -3,7 +3,8 @@
 # when using Docker; the command then needs no Docker flags or mount options.
 set -eu
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+launcher_path=$(readlink -f -- "$0")
+script_dir=$(CDPATH= cd -- "$(dirname -- "$launcher_path")" && pwd)
 image="${TUI_PLATFORM_DOCKER_IMAGE:-tui-platform:kitty}"
 workspace_dir=$(pwd -P)
 
