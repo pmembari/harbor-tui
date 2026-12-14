@@ -617,15 +617,18 @@ class PlatformWorkspace(AwsBrowser):
             self.run_worker(self._load_code(), group="code-load", exclusive=True)
 
     async def _load_code(self):
-        import importlib.util
+        from .native_dock import NativeDock
+        from .desktop_apps import DesktopPicker
+        from pathlib import Path
         holder = self.query_one("#code-holder")
-        if holder.query("CodeWorkspace"):
+        docks = holder.query(NativeDock)
+        if docks:
+            dock = docks.first()
+            if not dock.query(DesktopPicker):
+                await dock.mount(DesktopPicker(dock))
             return
-        if importlib.util.find_spec("yaml") is None:
-            return
-        from .code_workspace import CodeWorkspace
         await holder.remove_children()
-        await holder.mount(CodeWorkspace())
+        await holder.mount(NativeDock(Path.cwd(), picker_only=True))
 
     async def _install_code(self):
         button = self.query_one("#code-install", Button)
@@ -750,21 +753,6 @@ class PlatformWorkspace(AwsBrowser):
         if name in ("desktop-manager", "code-platform"):
             event.stop()
             self.switch_platform("code")
-            await self._load_code()
-            from .native_dock import NativeDock
-            from .desktop_apps import DesktopPicker
-            from pathlib import Path
-            holder=self.query_one("#code-holder")
-            docks=holder.query(NativeDock)
-            if docks:
-                dock=docks.first()
-                if not dock.query(DesktopPicker):
-                    await dock.call("Visible","false")
-                    await dock.mount(DesktopPicker(dock))
-            else:
-                workspaces=holder.query("CodeWorkspace")
-                if workspaces:
-                    workspaces.first().open_foreground(NativeDock(Path.cwd(),picker_only=True))
             return
         if name == "context-actions":
             self._open_context_actions()
