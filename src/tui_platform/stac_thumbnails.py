@@ -477,7 +477,7 @@ def _raster_png(entries, spec, auth_headers=None):
     return output.getvalue()
 
 
-def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=None):
+def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=None, private=False):
     from .stac_asset_access import selected_candidates
     auth_headers = auth_headers or {}
     # The full source metadata is included in the hash so new or replaced
@@ -486,7 +486,7 @@ def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=Non
              sort_keys=True, default=str).encode()).hexdigest()
     path = _ROOT / key[:2] / (key + ".png")
     try:
-        if not auth_headers and source == "auto" and time.time() - path.stat().st_mtime < CACHE_AGE:
+        if not private and not auth_headers and source == "auto" and time.time() - path.stat().st_mtime < CACHE_AGE:
             cached = path.read_bytes()
             if len(cached) <= MAX_IMAGE_BYTES:
                 return cached
@@ -502,7 +502,7 @@ def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=Non
                 rendered = _raster_png(option["assets"], option["render"], auth_headers)
             if rendered:
                 try:
-                    if auth_headers or source != "auto":
+                    if private or auth_headers or source != "auto":
                         return rendered
                     path.parent.mkdir(parents=True, exist_ok=True)
                     temp = path.with_suffix(".tmp")
@@ -516,8 +516,8 @@ def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=Non
     return None
 
 
-async def thumbnail_data_uri(item: dict, item_url: str, source="auto", auth_headers=None) -> str | None:
+async def thumbnail_data_uri(item: dict, item_url: str, source="auto", auth_headers=None, private=False) -> str | None:
     """At most two concurrent blocking raster jobs for the whole application."""
     loop = asyncio.get_running_loop()
-    content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url, source, auth_headers)
+    content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url, source, auth_headers, private)
     return "data:image/png;base64," + base64.b64encode(content).decode("ascii") if content else None
