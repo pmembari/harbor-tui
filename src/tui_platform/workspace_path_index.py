@@ -39,10 +39,14 @@ class WorkspacePathIndex:
         self._directories = {}
         self._total_entries = 0
 
-    def _scan_directory(self, directory):
+    def _scan_directory(self, directory, *, limit=None, deadline=None):
         items = []
         with os.scandir(directory) as children:
             for entry in children:
+                if limit is not None and len(items) >= limit:
+                    break
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
                 try:
                     items.append(PathEntry(entry.name, entry.is_dir(follow_symlinks=False)))
                 except OSError:
@@ -63,7 +67,8 @@ class WorkspacePathIndex:
             visited.add(directory)
             try:
                 stamp = directory.stat().st_mtime_ns
-                items = self._scan_directory(directory)
+                items = self._scan_directory(
+                    directory, limit=self.max_entries - count, deadline=deadline)
             except OSError:
                 continue
             staged[directory] = (stamp, items)
@@ -94,7 +99,7 @@ class WorkspacePathIndex:
             if saved is not None and saved[0] == stamp:
                 return saved[1]
         try:
-            names = self._scan_directory(path)
+            names = self._scan_directory(path, limit=self.max_entries)
         except OSError:
             names = ()
         with self._lock:
