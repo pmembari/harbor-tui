@@ -38,6 +38,7 @@ from .harbor.support import CopyableInput, SupportBar, redact
 from .stac_browser import StacBrowser
 from .find_palette import FindPalette
 from .chromium_theme import TEXTUAL_CSS
+from .chromium_controls import ChromiumControlStrip
 
 
 def icon_platform(name):
@@ -383,6 +384,7 @@ class PlatformWorkspace(AwsBrowser):
             yield Button("Actions ▾", id="context-actions")
             yield Button("Information", id="workspace-info")
             yield Button("Authentication ▾", id="auth-toggle")
+        yield ChromiumControlStrip(self, group="top", id="chromium-toolbar")
         with VerticalScroll(id="auth-panel"):
             yield Static("Connection settings | credentials stay in memory only", id="auth-title")
             with Horizontal(classes="auth-row"):
@@ -419,6 +421,7 @@ class PlatformWorkspace(AwsBrowser):
                 yield Static("Session token", classes="auth-label")
                 yield CopyableInput(id="auth-token", password=True)
             with Horizontal(classes="auth-actions"):
+                yield ChromiumControlStrip(self, group="auth", id="chromium-auth-actions")
                 yield Button("Connect", id="auth-connect", variant="primary")
                 yield Button("Previous", id="auth-previous")
                 yield Button("Clear history", id="auth-clear-history")
@@ -553,8 +556,17 @@ class PlatformWorkspace(AwsBrowser):
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Not connected"
         )
-        self.query_one("#auth-toggle", Button).label = "Authentication ▴" if self.query_one("#auth-panel").display else "Authentication ▾"
-        self.query_one("#auth-toggle", Button).set_class(bool(self.query_one("#auth-panel").display), "menu-open")
+        from .stac_browser import StacProfiles
+        profiles = self.query(StacProfiles)
+        auth_open = bool(profiles and profiles.first().display) if stac else bool(self.query_one("#auth-panel").display)
+        self.query_one("#auth-toggle", Button).label = "Authentication ▴" if auth_open else "Authentication ▾"
+        self.query_one("#auth-toggle", Button).set_class(auth_open, "menu-open")
+        from .context_actions import ContextActions
+        self.query_one("#chromium-toolbar", ChromiumControlStrip).update_state(
+            active=self.active_platform, auth=auth_open,
+            actions=bool(self.query(ContextActions)),
+            connected=(bool(self.harbor_pane and self.harbor_pane.harbor) if harbor else self.aws_connected),
+            disabled=["auth-toggle"] if code else [])
 
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
@@ -670,7 +682,7 @@ class PlatformWorkspace(AwsBrowser):
             from .stac_browser import StacProfiles
             panel = self.query_one(StacProfiles)
             panel.display = not panel.display
-            self.query_one("#auth-toggle", Button).set_class(bool(panel.display), "menu-open")
+            self._render_platform()
             return
         self.query_one("#auth-panel").display = not self.query_one("#auth-panel").display
         self._render_platform()
@@ -714,9 +726,11 @@ class PlatformWorkspace(AwsBrowser):
         if existing:
             existing.first().remove()
             self.query_one("#context-actions", Button).remove_class("menu-open")
+            self._render_platform()
             return
         self.screen.mount(ContextActions(self))
         self.query_one("#context-actions", Button).add_class("menu-open")
+        self._render_platform()
 
     def _open_information(self):
         from .information_panel import InformationPanel
