@@ -817,11 +817,11 @@ class StacBrowser(Vertical):
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
     #stac-map-controls { layer: menus; dock: right; width: 16; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
-    StacHoverMenu { width: 1fr; height: auto; align: center top; background: #263238; border: round #46565e; }
-    StacHoverMenu .stac-menu-art { width: 8; height: 4; }
+    StacHoverMenu { width: 6; height: auto; align: center top; background: #263238; border: round #46565e; }
+    StacHoverMenu .stac-menu-art { width: 4; height: 2; }
     StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
     StacHoverMenu Button:hover { background: #40515a; }
-    StacHoverMenu.menu-open { background: #263238; }
+    StacHoverMenu.menu-open { width: 16; background: #263238; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
     #stac-zoom-label { width: 100%; height: 10; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
