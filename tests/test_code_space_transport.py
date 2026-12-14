@@ -72,7 +72,7 @@ def test_input_dispatcher_never_drops_keys_or_drag_release():
     async def scenario():
         page = FakePage()
         updates = []
-        dispatch = InputDispatcher(page, lambda: updates.append(True))
+        dispatch = InputDispatcher(page, lambda kind: updates.append(kind))
         for letter in "hello":
             dispatch.send("text", letter)
         dispatch.send("key", "Control+s")
@@ -160,7 +160,7 @@ def test_input_transport_recovers_after_transient_keyboard_failure():
             await original(key)
 
         page.keyboard.press = flaky
-        dispatcher = InputDispatcher(page, lambda: None)
+        dispatcher = InputDispatcher(page, lambda kind: None)
         dispatcher.send("key", "Control+p")
         dispatcher.send("text", "kept")
         dispatcher.send("key", "Enter")
