@@ -25,7 +25,8 @@ PAGE_SIZE = 12
 class AppIconTile(Vertical, can_focus=True):
     DEFAULT_CSS = """
     AppIconTile { height: 10; min-width: 13; padding: 0 1;
-                  background: transparent; border: none; }
+                  background: transparent; border: none;
+                  align: center top; }
     AppIconTile:hover, AppIconTile:focus {
         background: transparent;
         border: none;
@@ -34,7 +35,13 @@ class AppIconTile(Vertical, can_focus=True):
     AppIconTile:hover .app-name, AppIconTile:focus .app-name {
         color: #a6f4f3; text-style: bold;
     }
-    AppIconTile .app-image { height: 6; width: 100%; content-align: center middle; }
+    /* Kitty cells are roughly twice as tall as they are wide. A 12-cell
+       wide by 6-cell tall image occupies an approximately square pixel area.
+       width:100% stretched square PNGs across the entire rectangular tile. */
+    AppIconTile .app-image {
+        height: 6; width: 12; min-width: 12; max-width: 12;
+        content-align: center middle;
+    }
     AppIconTile .app-name { height: 2; width: 100%; text-align: center;
                             color: #e0edf5; }
     """
