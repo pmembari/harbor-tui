@@ -271,9 +271,8 @@ def _download_openvsx_package(identifier: str) -> bytes:
     return archive
 
 
-def _import_openvsx_theme(listing: ThemeListing, executable: str, env: dict) -> str:
+def _import_vsix_bytes(archive: bytes, executable: str, env: dict) -> str:
     """Extract only theme documents from a VSIX, never its extension code."""
-    archive = _download_openvsx_package(listing.identifier)
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         members = bundle.infolist()
         if len(members) > 4000:
@@ -321,6 +320,26 @@ def _import_openvsx_theme(listing: ThemeListing, executable: str, env: dict) -> 
                 raise RuntimeError("Selected Open VSX theme JSON was missing.")
             return _run_croft_import(executable, str(root.joinpath(*theme_path.parts)), env)
 
+def _import_openvsx_theme(listing: ThemeListing, executable: str, env: dict) -> str:
+    archive = _download_openvsx_package(listing.identifier)
+    return _import_vsix_bytes(archive, executable, env)
+
+
+def import_local_theme(filename: str, executable: str, environ=None) -> str:
+    """Import a user-selected JSON or VSIX file without running its code."""
+    source = Path(filename).expanduser().resolve(strict=True)
+    if not source.is_file():
+        raise ValueError("Selected theme path is not a regular file.")
+    env = croft_environment(environ)
+    limit = MAX_VSIX_BYTES if source.suffix.lower() == ".vsix" else 2 * 1024 * 1024
+    if source.stat().st_size > limit:
+        raise ValueError("Local theme file exceeds the size limit.")
+    if source.suffix.lower() == ".json":
+        return _run_croft_import(executable, str(source), env)
+    if source.suffix.lower() == ".vsix":
+        return _import_vsix_bytes(source.read_bytes(), executable, env)
+    raise ValueError("Choose a .json VS Code theme or a .vsix theme extension.")
+
 
 def import_theme(listing: ThemeListing, executable: str, environ=None) -> str:
     """Import using Croft itself and activate the verified native manifest."""
@@ -338,7 +357,7 @@ def theme_palette(theme_id: str, environ=None) -> dict[str, str]:
     path = (_config_root(environ) / "extensions"
             / ("theme-" + theme_id) / "extension.toml")
     try:
-        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        manifest = _parse_manifest(path)
         for palette in manifest.get("themes", []):
             if palette.get("id") == theme_id:
                 return {key: value for key, value in palette.items()
@@ -392,6 +411,7 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
             with Horizontal(id="theme-actions"):
                 yield Button("Install + apply", id="theme-install", variant="primary")
                 yield Button("Apply installed", id="theme-apply")
+                yield Button("Import file", id="theme-file")
                 yield Button("Refresh", id="theme-refresh")
                 yield Button("Close", id="theme-close")
 
@@ -503,6 +523,25 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
         self._show_installed()
         self._status(f"Theme {theme_id} activated. Restart Croft to apply.")
 
+
+    async def _import_file(self) -> None:
+        filename = self.query_one("#theme-query", Input).value.strip()
+        if not filename:
+            self._status("Enter a local .json or .vsix filename in the search field.")
+            return
+        executable = croft_executable()
+        if not executable:
+            self._status("Open Code Space once to install Croft, then retry.")
+            return
+        self._status("Importing local theme file through Croft...")
+        try:
+            theme_id = await asyncio.to_thread(import_local_theme, filename, executable)
+        except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
+            self._status("Local theme import failed: " + type(exc).__name__)
+            return
+        self._show_installed()
+        self._status(f"Imported {theme_id}. Restart Croft to apply.")
+
     async def _activate(self) -> None:
         item = self._current()
         if not item or not item.theme_id:
@@ -529,6 +568,9 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
                             exclusive=True, exit_on_error=False)
         elif name == "theme-install":
             self.run_worker(self._install(), group="croft-theme-install",
+                            exclusive=True, exit_on_error=False)
+        elif name == "theme-file":
+            self.run_worker(self._import_file(), group="croft-theme-file",
                             exclusive=True, exit_on_error=False)
         elif name == "theme-apply":
             self.run_worker(self._activate(), group="croft-theme-activate",
