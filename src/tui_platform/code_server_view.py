@@ -63,6 +63,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             yield Static("code-server | Embedded IDE", id="code-server-state")
             yield Button("Reload", id="code-server-reload")
             yield Button("Restart", id="code-server-restart")
+            yield Button("Close Code Space", id="code-server-close", variant="error")
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
@@ -301,9 +302,15 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             pass
 
     async def on_button_pressed(self, event: Button.Pressed):
-        if event.button.id not in ("code-server-reload", "code-server-restart"):
+        if event.button.id not in ("code-server-reload", "code-server-restart", "code-server-close"):
             return
         event.stop()
+        if event.button.id == "code-server-close":
+            # Closing the view must not quit Kitty or terminate the TUI.
+            # The editor stays mounted, preserving open files across tabs.
+            if hasattr(self.app, "close_code_space"):
+                self.app.close_code_space()
+            return
         if event.button.id == "code-server-reload" and self.page:
             await self.page.reload(wait_until="domcontentloaded")
             await self.capture(force=True)
