@@ -274,7 +274,7 @@ HTML_TEMPLATE = r"""<!doctype html><html lang="en"><head>
 body{background:#151d25;color:#e9f1f5;font:12px system-ui,"DejaVu Sans",sans-serif}
 .bar{width:100%;height:100%;display:flex;align-items:center;gap:5px;padding:4px 8px}
 .bar.vertical{flex-direction:column;align-items:stretch;padding:3px;gap:0;overflow:hidden}
-.bar.vertical button{width:100%;min-height:31px;height:31px;justify-content:flex-start;padding:0 6px;font-size:11px}
+.bar.vertical button{width:100%;flex:1;min-height:0;height:auto;justify-content:flex-start;padding:0 6px;font-size:11px}
 .bar.vertical .caption{display:inline !important}
 button{height:30px;min-height:30px;display:inline-flex;gap:6px;align-items:center;
   justify-content:center;padding:0 10px;white-space:nowrap;font-size:12px;border-radius:8px;
@@ -531,8 +531,9 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             region = widget.content_region
             if region.width < 5 or region.height < 2:
                 return
-            size = (max(220, min(1600, region.width * 7)),
-                    max(34, min(72, region.height * 14)))
+            vertical = self.has_class("chromium-auto-menu")
+            size = (max(145 if vertical else 220, min(1600, region.width * 7)),
+                    max(34, min(720 if vertical else 72, region.height * 14)))
             resized = size != self.viewport
             if resized:
                 await self.page.set_viewport_size({"width":size[0], "height":size[1]})
