@@ -64,10 +64,16 @@ def test_chromium_calendar_days_range_and_year_dropdown():
                     "viewDate":"2015-06-01",
                 })
                 assert (await page.locator("#year-button").text_content()).startswith("2015")
+                assert await page.locator("#apply").is_disabled()
                 assert await page.locator("button[aria-label='2015-06-26']").is_disabled()
                 assert await page.locator("button[aria-label='2015-06-27']").is_enabled()
                 await page.locator("button[aria-label='2015-06-27']").click()
                 await page.locator("button[aria-label='2015-06-30']").click()
+                assert await page.locator("#apply").is_enabled()
+                footer_box = await page.locator("#footer").bounding_box()
+                apply_box = await page.locator("#apply").bounding_box()
+                assert footer_box["y"] >= 0
+                assert apply_box["y"] + apply_box["height"] <= 420
                 await page.locator("#apply").click()
                 events = await page.evaluate("window.calendarEvents.splice(0)")
                 assert events == [{"type":"apply", "mode":"range",
@@ -98,6 +104,13 @@ def test_calendar_popover_does_not_change_map_or_results_geometry():
                 map_widget = browser.query_one("#stac-map")
                 panel = browser.query_one("#stac-inspector")
                 before = (body.region, map_widget.region, panel.region)
+                browser._set_search_overlay(False)
+                await pilot.pause()
+                closed_layout = (body.region, map_widget.region, panel.region)
+                assert closed_layout == before
+                browser._set_search_overlay(True)
+                await pilot.pause()
+                assert (body.region,map_widget.region,panel.region) == before
                 browser.document = {
                     "type":"Collection", "id":"sentinel-2-l2a",
                     "extent":{"temporal":{"interval":[["2015-06-27T00:00:00Z",None]]}},
@@ -114,6 +127,7 @@ def test_calendar_popover_does_not_change_map_or_results_geometry():
                 popup.mode = "range"
                 popup._apply()
                 assert not popup.display
+                assert browser.query_one("#stac-search").display
                 assert browser.query_one("#stac-datetime", Input).value.startswith("2025-01-01")
                 assert browser.query_one("#stac-date-mode", Select).value == "range"
                 await pilot.pause()
