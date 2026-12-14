@@ -23,6 +23,7 @@ tasks:
     cmds:
       - python -m pip install -e '.[stac-gui]'
       - python -m playwright install chromium
+      - task: code-server:install
 
   code-server:install:
     desc: Install the official code-server standalone release for local embedded Apps
