@@ -235,8 +235,11 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
         if (href, kind) in used:
             continue
         used.add((href, kind))
+        label = str(link.get("title") or "").strip()
+        if not label or label.casefold() in ("child", "collection", "item", "data", "items", "next", "link"):
+            label = urlsplit(href).path.rstrip("/").split("/")[-1] or kind
         rows.append({
-            "kind": kind, "title": str(link.get("title") or link.get("rel") or "Link"),
+            "kind": kind, "title": label,
             "href": href, "details": link, "navigate": True,
         })
     # Assets are listed but not downloaded (nor treated as STAC JSON).
@@ -1899,8 +1902,9 @@ class StacBrowser(Vertical):
             if self.rows and self.query_one("#stac-list-panel").display:
                 view.ensure_started()
         else:
-            self.run_worker(view.refresh_data(),
-                            group="stac-graphic-refresh", exclusive=True)
+            # One pending snapshot, consumed by the capture loop. Avoid spawning
+            # competing Playwright page.evaluate workers on every highlighted row.
+            view.queue_payload(self.graphic_payload())
 
     async def _graphic_page(self, number):
         """Follow real STAC next links; cache visited pages in the current list."""
@@ -1995,13 +1999,20 @@ class StacBrowser(Vertical):
         row = self.rows[index]
         if kind == "open":
             self._open_row(row)
+        elif kind == "navigate":
+            if row.get("navigate"):
+                self._open_row(row)
         elif kind == "highlight":
             self.selected_index = index
             self.selected_href = row["href"]
             self._inspect(row["details"])
             if row["kind"] == "Item":
                 self._zoom_selection(include_preview=True, preview_row=row)
-        elif kind == "toggle":
+            elif row.get("navigate"):
+                # Catalogs/collections are navigational; do not treat them
+                # as selectable satellite imagery footprints.
+                self._open_row(row)
+        elif kind == "toggle" and row["kind"] == "Item":
             self.selected_index = index
             self._activate_row(row)
         self._graphic_refresh()
