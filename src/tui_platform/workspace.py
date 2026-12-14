@@ -787,9 +787,12 @@ class PlatformWorkspace(AwsBrowser):
     def action_copy_logs(self):
         """Same sanitized clipboard export from Harbor, S3, STAC and Apps."""
         from . import runtime_logs
+        from .clipboard import copy_text
         text = runtime_logs.format_logs(runtime_logs.snapshot())
-        self.copy_to_clipboard(text)
-        self.notify("Runtime logs copied to clipboard.", severity="information")
+        provider = copy_text(self, text)
+        self.notify("Logs copied via " + provider if provider != "terminal-unverified"
+                    else "Log clipboard request sent to Kitty (unverified).",
+                    severity="information")
 
     def action_find_actions(self):
         if not isinstance(self.screen, FindPalette):
