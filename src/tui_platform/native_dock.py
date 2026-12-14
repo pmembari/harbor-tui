@@ -116,7 +116,7 @@ class NativeDock(Vertical):
         except Exception as exc:
             self.ready=False
             self.attached=False
-            self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)[:155]+" | Reinstall gnome-extension/install.sh")
+            self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)[:155]+" | Run: tui-platform dock install")
     async def sync(self):
         if not self.ready or self.syncing:
             return
