@@ -111,12 +111,11 @@ def placeholder(name, *, code_space=False):
     image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     if code_space:
-        draw.polygon([(34, 9), (57, 17), (57, 47), (34, 55),
-                      (34, 43), (46, 37), (46, 27), (34, 21)],
-                     fill="#28a8e8")
-        draw.line([(31, 14), (11, 32), (31, 50)], fill="#b9eeff", width=8,
-                  joint="curve")
-        draw.line([(46, 18), (46, 46)], fill="#8de1ff", width=5)
+        # Original Croft-inspired amber C mark instead of the VS Code ribbon.
+        draw.arc((12, 9, 53, 55), 48, 312, fill="#f3a05f", width=9)
+        draw.arc((18, 15, 47, 49), 48, 312, fill="#ffe1a8", width=3)
+        draw.rounded_rectangle((41, 12, 53, 22), radius=3, fill="#f3a05f")
+        draw.rounded_rectangle((41, 42, 53, 52), radius=3, fill="#f3a05f")
     else:
         letters = "".join(word[:1] for word in name.split()[:2]).upper() or "A"
         draw.text((32, 32), letters, anchor="mm", fill="#d8eff7",
