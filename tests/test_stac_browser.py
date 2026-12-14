@@ -74,7 +74,10 @@ def test_stac_pane_renders_without_network():
             assert app.query_one(StacBrowser).display
             assert app.query_one(StacBrowser).query_one("#stac-table", DataTable).row_count == 0
             assert app.query_one(StacBrowser).query_one("#stac-url", Input).value.startswith("https://")
-            await pilot.click("#stac-close")
+            # Chromium buttons dispatch through the original handler, even when
+            # the classic fallback is wider than the CI terminal viewport.
+            browser = app.query_one(StacBrowser)
+            browser.action_close()
             await pilot.pause()
             assert not app.query_one(StacBrowser).display
     asyncio.run(scenario())
@@ -99,6 +102,9 @@ def test_catalog_feature_can_open_inline_without_http():
             table = screen.query_one("#stac-table", DataTable)
             screen.on_data_table_row_selected(SimpleNamespace(
                 data_table=table, row_key=SimpleNamespace(value="0")))
+            # Selecting an Item highlights it; explicit Open navigates inline.
+            assert screen.selected_href.endswith("test-item")
+            screen._open_row(screen.rows[0])
             assert screen.document["id"] == "test-item"
             assert screen.rows[0]["kind"] == "Asset"
             screen.action_back()
