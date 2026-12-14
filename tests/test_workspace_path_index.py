@@ -67,8 +67,8 @@ def test_workspace_index_work_bound(tmp_path):
     index = WorkspacePathIndex(root, max_entries=30)
     stats = index.warm()
     assert stats["directories"] == 1
-    assert stats["entries"] == 120  # A single scandir is atomic.
-    assert index.directory(root)[0].name == "item-000.txt"
+    assert stats["entries"] == 30
+    assert len(index.directory(root)) == 30  # Even a giant single folder is bounded.
 
 
 def test_vscode_owns_authoritative_reads_and_watches():
