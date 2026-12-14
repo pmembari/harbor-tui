@@ -122,7 +122,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 window.baseZoom=map.getZoom();
                 map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.fraction))});
                 if(a.mode==='3D')map.setTerrain({source:'dem',exaggeration:a.exaggeration});
-                if(a.texture){map.addSource('stac-raster',{type:'image',url:a.texture.url,coordinates:a.texture.coordinates});map.addLayer({id:'stac-raster',type:'raster',source:'stac-raster',paint:{'raster-opacity':0.9}},'fill');}
+                if(a.texture){map.addSource('stac-raster',{type:'image',url:a.texture.url,coordinates:a.texture.coordinates});map.addLayer({id:'stac-raster',type:'raster',source:'stac-raster',paint:{'raster-opacity':a.texture.opacity===undefined?0.8:a.texture.opacity}},'fill');}
                 const pts=a.aoi||[];
                 const features=pts.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}}));
                 if(pts.length>=2)features.push({type:'Feature',properties:{},geometry:pts.length>=3?{type:'Polygon',coordinates:[[...pts,pts[0]]]}:{type:'LineString',coordinates:pts}});
