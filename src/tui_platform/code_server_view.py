@@ -16,6 +16,7 @@ import socket
 import time
 
 from PIL import Image
+from .code_space_transport import CDPFrameStream, InputDispatcher, decode_frame
 from textual import events
 from textual.containers import Vertical
 from textual.widgets import Button, Static
@@ -91,6 +92,15 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._capture_task = None
         self._dirty_generation = 0
         self._last_captured_generation = -1
+        self._input_dispatcher = None
+        self._frame_stream = None
+        self._frame_task = None
+        self._frame_ready = asyncio.Event()
+        self._latest_frame = None
+        self._stream_task = None
+        self._pause_task = None
+        self._resize_task = None
+        self._stream_failed = False
 
     def compose(self):
         from textual.containers import Horizontal
@@ -204,6 +214,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 raise RuntimeError("code-server did not become ready on localhost")
             self._status("code-server | Embedded | Ctrl+Shift+P: Command Palette")
             await self.capture(force=True)
+            # Input is handled by a separate ordered Playwright writer. Neither
+            # keyboard nor mouse events wait for screenshot/frame delivery.
+            self._input_dispatcher = InputDispatcher(self.page, self.request_capture)
+            self._frame_stream = CDPFrameStream(self.page, self._queue_frame)
+            self._frame_task = asyncio.create_task(self._deliver_frames())
+            await self._start_frame_stream()
             # Avoid competing for CPU/network with Chromium's initial load.
             # Extension setup runs only after the editor can be used.
             self.run_worker(
@@ -263,6 +279,88 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         split = self.app.query("#apps-split")
         return bool(split and split.first().has_class("code-space-fullscreen"))
 
+    def _frame_size(self):
+        frame = self.query_one("#code-server-frame")
+        region = frame.content_region
+        if region.width < 5 or region.height < 3:
+            return None
+        return (max(380, min(1200, region.width * 7)),
+                max(280, min(800, region.height * 14)))
+
+    def _queue_frame(self, encoded):
+        """One latest frame per editor; never queue a backlog of JPEGs."""
+        if not self._editor_visible():
+            self.pause_rendering()
+            return
+        self._latest_frame = encoded
+        self._frame_ready.set()
+
+    async def _deliver_frames(self):
+        """Keep decoding off the UI loop and limit costly terminal transfers."""
+        try:
+            while True:
+                await self._frame_ready.wait()
+                self._frame_ready.clear()
+                # A short throttle consolidates Chrome's bursty repaint events.
+                elapsed = time.monotonic() - self.last_frame
+                if elapsed < .065:
+                    await asyncio.sleep(.065 - elapsed)
+                encoded = self._latest_frame
+                self._latest_frame = None
+                if not encoded or not self._editor_visible():
+                    continue
+                try:
+                    image, digest = await asyncio.to_thread(decode_frame, encoded)
+                    if digest != self.digest and self._editor_visible():
+                        self.query_one("#code-server-frame").image = image
+                        self.digest = digest
+                    self.last_frame = time.monotonic()
+                except Exception as exc:
+                    from .runtime_logs import record
+                    record("stderr:code-server-frames", type(exc).__name__)
+        except asyncio.CancelledError:
+            raise
+
+    async def _start_frame_stream(self):
+        if self.page is None or not self._editor_visible() or self._stream_failed:
+            return
+        if self._frame_stream is None:
+            return
+        if await self._frame_stream.start(*self.viewport):
+            return
+        # Older Chromium/headless builds may not support screencasting.
+        # Retain the screenshot path instead of losing keyboard/display.
+        self._stream_failed = True
+        from .runtime_logs import record
+        record("code-server", "CDP screencast unavailable; using screenshot fallback")
+        self.request_capture()
+
+    def pause_rendering(self):
+        """Stop the frame producer when Apps or another workspace is visible."""
+        self._latest_frame = None
+        self._frame_ready.clear()
+        if self._frame_stream is not None and self._frame_stream.started:
+            if self._pause_task is None or self._pause_task.done():
+                self._pause_task = asyncio.create_task(self._frame_stream.stop())
+
+    def _resume_stream(self):
+        if self._stream_task is None or self._stream_task.done():
+            self._stream_task = asyncio.create_task(self._start_frame_stream())
+
+    async def _resize_browser(self):
+        await asyncio.sleep(.06)
+        if self.page is None or not self._editor_visible():
+            return
+        size = self._frame_size()
+        if size is None or size == self.viewport:
+            return
+        if self._frame_stream is not None:
+            await self._frame_stream.stop()
+        self.viewport = size
+        await self.page.set_viewport_size({"width": size[0], "height": size[1]})
+        self.digest = None
+        self.request_capture()
+
     async def capture(self, force=False):
         if self.busy or not self.page or not self._editor_visible():
             return
@@ -276,8 +374,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             if region.width < 5 or region.height < 3:
                 return
             # Keep terminal-cell aspect ratio but bound costly image transfers.
-            size = (max(380, min(1200, region.width * 7)),
-                    max(280, min(800, region.height * 14)))
+            size = self._frame_size()
+            if size is None:
+                return
             if size != self.viewport:
                 self.viewport = size
                 await self.page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -298,9 +397,13 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.busy = False
 
     def request_capture(self):
-        """Coalesce editor DOM and input events into a single visual refresh."""
+        """Use CDP paint notifications, with a screenshot fallback if needed."""
         self._dirty_generation += 1
         if self.page is None or not self._editor_visible():
+            return
+        if self._frame_stream is not None and not self._stream_failed:
+            if not self._frame_stream.started:
+                self._resume_stream()
             return
         if self._capture_task is None or self._capture_task.done():
             self._capture_task = asyncio.create_task(self._capture_after_input())
@@ -316,8 +419,10 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 break
 
     def on_resize(self, event: events.Resize):
-        # VS Code must recalculate its viewport after Kitty geometry changes.
-        self.request_capture()
+        # Resize the Chromium viewport and restart the bounded screencast.
+        if self.page is not None and self._editor_visible():
+            if self._resize_task is None or self._resize_task.done():
+                self._resize_task = asyncio.create_task(self._resize_browser())
 
     def point(self, event):
         frame = self.query_one("#code-server-frame")
@@ -327,81 +432,59 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         return ((event.screen_x - region.x) * self.viewport[0] / region.width,
                 (event.screen_y - region.y) * self.viewport[1] / region.height)
 
-    async def on_mouse_down(self, event: events.MouseDown):
+    def on_mouse_down(self, event: events.MouseDown):
         pos = self.point(event)
-        if pos is None or self.page is None:
+        if pos is None or self._input_dispatcher is None:
             return
         event.stop()
         self.focus()
         self._pressed = (pos, event.button)
         if event.button in (1, 3):
-            try:
-                await self.page.mouse.move(*pos)
-                await self.page.mouse.down(button="left" if event.button == 1 else "right")
-                self.request_capture()
-            except Exception:
-                pass
+            button = "left" if event.button == 1 else "right"
+            self._input_dispatcher.send("down", (pos, button))
 
-    async def on_mouse_move(self, event: events.MouseMove):
+    def on_mouse_move(self, event: events.MouseMove):
         pos = self.point(event)
-        if pos is None or self.page is None:
+        if pos is None or self._input_dispatcher is None:
             return
-        now = time.monotonic()
-        if now - self._last_mouse < .065:
-            return
-        self._last_mouse = now
-        try:
-            await self.page.mouse.move(*pos)
-            if self._pressed:
-                self.request_capture()
-        except Exception:
-            pass
+        # Never block the Textual event loop on individual Chromium RPCs.
+        # Coalesce excess pointer motion without dropping drag release events.
+        self._input_dispatcher.move(pos)
 
-    async def on_mouse_up(self, event: events.MouseUp):
+    def on_mouse_up(self, event: events.MouseUp):
         pressed = self._pressed
         self._pressed = None
         pos = self.point(event)
-        if not pressed or self.page is None:
+        if not pressed or self._input_dispatcher is None:
             return
         event.stop()
         if pressed[1] in (1, 3):
-            try:
-                if pos is not None:
-                    await self.page.mouse.move(*pos)
-                await self.page.mouse.up(button="left" if pressed[1] == 1 else "right")
-                self.request_capture()
-            except Exception:
-                pass
+            button = "left" if pressed[1] == 1 else "right"
+            self._input_dispatcher.send("up", (pos, button))
 
-    async def _scroll(self, event, delta):
+    def _scroll(self, event, delta):
         pos = self.point(event)
-        if pos is None or self.page is None:
+        if pos is None or self._input_dispatcher is None:
             return
         event.stop()
         event.prevent_default()
-        try:
-            await self.page.mouse.move(*pos)
-            await self.page.mouse.wheel(0, delta)
-            self.request_capture()
-        except Exception:
-            pass
+        self._input_dispatcher.send("wheel", (pos, delta))
 
-    async def on_mouse_scroll_down(self, event: events.MouseScrollDown):
-        await self._scroll(event, 125)
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown):
+        self._scroll(event, 125)
 
-    async def on_mouse_scroll_up(self, event: events.MouseScrollUp):
-        await self._scroll(event, -125)
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp):
+        self._scroll(event, -125)
 
-    async def on_key(self, event: events.Key):
-        if self.page is None or event.key == "ctrl+q":
+    def on_key(self, event: events.Key):
+        if self._input_dispatcher is None or event.key == "ctrl+q":
             return
         event.stop()
         event.prevent_default()
         if event.character and event.character.isprintable() and not any(
             x in event.key for x in ("ctrl+", "alt+", "meta+")
         ):
-            await self.page.keyboard.type(event.character)
-            self.request_capture()
+            self._input_dispatcher.send("text", event.character)
             return
         aliases = {"ctrl": "Control", "alt": "Alt", "meta": "Meta", "shift": "Shift",
                    "enter": "Enter", "backspace": "Backspace", "tab": "Tab",
@@ -412,11 +495,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                    "f4": "F4", "f5": "F5", "f6": "F6", "f7": "F7",
                    "f8": "F8", "f9": "F9", "f10": "F10", "f11": "F11",
                    "f12": "F12"}
-        try:
-            await self.page.keyboard.press("+".join(aliases.get(k, k) for k in event.key.split("+")))
-            self.request_capture()
-        except Exception:
-            pass
+        self._input_dispatcher.send(
+            "key", "+".join(aliases.get(k, k) for k in event.key.split("+")))
 
     async def on_button_pressed(self, event: Button.Pressed):
         if event.button.id not in ("code-server-reload", "code-server-restart",
@@ -437,9 +517,22 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.run_worker(self.start(), group="code-server-start", exclusive=True)
 
     async def stop(self):
-        if self._capture_task is not None:
-            self._capture_task.cancel()
-            self._capture_task = None
+        for name in ("_capture_task", "_stream_task", "_pause_task",
+                     "_resize_task", "_frame_task"):
+            task = getattr(self, name)
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                setattr(self, name, None)
+        if self._input_dispatcher is not None:
+            await self._input_dispatcher.close()
+            self._input_dispatcher = None
+        if self._frame_stream is not None:
+            await self._frame_stream.close()
+            self._frame_stream = None
+        self._latest_frame = None
+        self._frame_ready.clear()
+        self._stream_failed = False
         page, browser, driver, process = self.page, self.browser, self.driver, self.process
         output_tasks = self._output_tasks
         self._output_tasks = []
