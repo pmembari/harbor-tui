@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from .app_icons import icon_thumbnail
+
 
 SNAPSHOT = Path("/run/tui-platform/host-apps.json")
 
@@ -49,7 +51,9 @@ def _desktop_entry(path):
         name = entry.get("Name", "").strip()
         if not name or not entry.get("Exec", "").strip():
             return None
+        icon = entry.get("Icon", "").strip()
         return {"id": path.name, "name": name,
+                "icon_png": icon_thumbnail(icon) if icon else "",
                 "description": entry.get("Comment", "").strip()[:180],
                 "category": entry.get("Categories", "").split(";")[0] or "Application",
                 "source": "Snap" if str(path).startswith("/var/lib/snapd/")
@@ -96,7 +100,8 @@ def snapshot_applications(path=SNAPSHOT):
                        "name": name[:150],
                        "category": str(item.get("category", "Application"))[:80],
                        "source": str(item.get("source", "Host"))[:30],
-                       "description": str(item.get("description", ""))[:180]})
+                       "description": str(item.get("description", ""))[:180],
+                       "icon_png": str(item.get("icon_png", ""))[:100_000]})
     return sorted(result, key=lambda a: (a["name"].casefold(), a["id"]))
 
 
