@@ -297,6 +297,7 @@ class ChromiumCalendarSurface(Vertical, can_focus=True):
         self._image_hash = None
         self.viewport = (380, 420)
         self._pressed = None
+        self._hover_point = None
         self._pending_state = None
 
     def compose(self):
@@ -409,6 +410,23 @@ class ChromiumCalendarSurface(Vertical, can_focus=True):
             self._pressed = pos
             self.focus()
             event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove):
+        pos = self._point(event)
+        if pos is None or self.page is None:
+            return
+        rounded = (round(pos[0]/7), round(pos[1]/7))
+        if rounded == self._hover_point:
+            return
+        self._hover_point = rounded
+        self.run_worker(self._hover(*pos), group="stac-calendar-hover", exclusive=True)
+
+    async def _hover(self, x, y):
+        try:
+            await self.page.mouse.move(x, y)
+            await self.page.evaluate("window.calendarDirty=true")
+        except Exception:
+            pass
 
     async def on_mouse_up(self, event: events.MouseUp):
         pos, previous = self._point(event), self._pressed
