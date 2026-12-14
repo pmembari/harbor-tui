@@ -477,7 +477,9 @@ def _raster_png(entries, spec, auth_headers=None):
     return output.getvalue()
 
 
-def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=None):\n    from .stac_asset_access import selected_candidates\n    auth_headers = auth_headers or {}
+def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=None):
+    from .stac_asset_access import selected_candidates
+    auth_headers = auth_headers or {}
     # The full source metadata is included in the hash so new or replaced
     # assets do not accidentally reuse obsolete previews.
     key = hashlib.sha256(json.dumps([item_url, item.get("assets"), item.get("properties", {}).get("renders")],
