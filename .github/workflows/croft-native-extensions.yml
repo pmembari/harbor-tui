@@ -1,5 +1,9 @@
 name: Build Croft Chromium-style Native UI
 
+concurrency:
+  group: croft-chromium-ui-r2
+  cancel-in-progress: true
+
 on:
   push:
     branches: [develop]
@@ -40,7 +44,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: croft-src
-          key: croft-chromium-native-ui-0.2.264-r1
+          key: croft-chromium-native-ui-0.2.264-r2
       - name: Install Zig cross compiler
         run: |
           python3 -m pip install ziglang
@@ -79,10 +83,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="croft-chromium-ui-v0.2.264-r1"
+          tag="croft-chromium-ui-v0.2.264-r2"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-              --title "Croft native Chromium-style controls v0.2.264-r1" \
+              --title "Croft native Chromium-style controls v0.2.264-r2" \
               --notes "Built from pmembari/croft commit 79583f0. Native vector icon tiles, compact buttons, aligned STAC palette. No embedded Chromium runtime."
           fi
           gh release upload "$tag" \
