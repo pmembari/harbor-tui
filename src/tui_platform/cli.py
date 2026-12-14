@@ -138,14 +138,18 @@ def main(argv=None):
                 return status
         if args.workspace == "aws":
             if not remainder:
-                from .workspace import PlatformWorkspace
+from .workspace import PlatformWorkspace
+                from .runtime_logs import install as capture_runtime_output
+                capture_runtime_output()
                 PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url, "aws").run()
                 return 0
             cloud = Cloud(args.profile, args.region, args.endpoint_url)
             result = aws_command(cloud, remainder)
         elif args.workspace == "harbor":
             if not remainder:
-                from .workspace import PlatformWorkspace
+from .workspace import PlatformWorkspace
+                from .runtime_logs import install as capture_runtime_output
+                capture_runtime_output()
                 PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url, "harbor").run()
                 return 0
             if not args.registry:
@@ -155,6 +159,8 @@ def main(argv=None):
             return harbor_main(["--registry", args.registry, *remainder]) or 0
         else:
             from .workspace import PlatformWorkspace
+            from .runtime_logs import install as capture_runtime_output
+            capture_runtime_output()
             PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url).run()
             return 0
         if isinstance(result, int):
