@@ -22,7 +22,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install package and tests
-        run: python -m pip install -e . 'pytest>=8,<10'
+        run: python -m pip install -e '.[stac-gui]' 'pytest>=8,<10'
+      - name: Install Chromium for graphical interaction test
+        run: python -m playwright install --with-deps chromium
       - name: Compile graphical inspector and STAC browser
         run: python -m compileall -q src/tui_platform/stac_browser.py src/tui_platform/stac_graphic.py
       - name: Run graphical STAC state smoke tests
