@@ -1,0 +1,159 @@
+"""Small, repeatable Code Space setup: editor preferences, extensions and EO tools.
+
+No APEx bootstrap, cloud credentials, sample repos, Jupyter environments,
+or unrelated scientific packages are installed by this module.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from urllib.request import Request, urlopen
+
+EXTENSIONS = (
+    "ms-python.python",
+    "redhat.vscode-yaml",
+    "sbg-rabix.benten-cwl",
+    "ms-toolsai.jupyter",
+)
+EOAP_REPOS = (
+    "eoap-validator-vscode",
+    "cwl-metadata-editor",
+    "cwl-uml-viewer",
+)
+TOOLS = ("cwltool", "rasterio", "transpiler-mate")
+PREFERENCES = {"workbench.colorTheme": "Default Dark Modern"}
+KEYBINDINGS = (
+    {"key": "ctrl+c", "command": "workbench.action.terminal.copySelection",
+     "when": "terminalFocus && terminalTextSelected"},
+    {"key": "ctrl+v", "command": "workbench.action.terminal.paste",
+     "when": "terminalFocus"},
+)
+
+
+def user_data_dir(home=None):
+    return (Path.home() if home is None else Path(home)) / ".local/share/tui-platform/code-server"
+
+
+def extensions_dir(home=None):
+    return user_data_dir(home) / "extensions"
+
+
+def _read_json(path, default):
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(result, type(default)):
+            return result
+    except (OSError, ValueError):
+        pass
+    return default
+
+
+def configure_code_space(home=None):
+    """Merge defaults; do not erase existing themes, settings or keybindings."""
+    root = user_data_dir(home)
+    folder = root / "User"
+    folder.mkdir(parents=True, exist_ok=True)
+    settings = folder / "settings.json"
+    values = _read_json(settings, {})
+    for key, value in PREFERENCES.items():
+        values.setdefault(key, value)
+    settings.write_text(json.dumps(values, indent=2) + "\n", encoding="utf-8")
+
+    keyfile = folder / "keybindings.json"
+    bindings = _read_json(keyfile, [])
+    for new_binding in KEYBINDINGS:
+        if not any(existing.get("key") == new_binding["key"]
+                   and existing.get("when") == new_binding["when"]
+                   for existing in bindings if isinstance(existing, dict)):
+            bindings.append(dict(new_binding))
+    keyfile.write_text(json.dumps(bindings, indent=2) + "\n", encoding="utf-8")
+    return root
+
+
+def _run_extension_command(executable, *args):
+    command = [str(executable), "--user-data-dir", str(user_data_dir()),
+               "--extensions-dir", str(extensions_dir()), *args]
+    result = subprocess.run(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, timeout=100, check=False,
+    )
+    if result.returncode:
+        # Never pass downloaded response bodies or tokens to user-facing text.
+        raise RuntimeError(f"Extension CLI failed with exit code {result.returncode}")
+
+
+def _latest_vsix(repo):
+    url = f"https://api.github.com/repos/eoap/{repo}/releases/latest"
+    req = Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "tui-platform-code-space",
+    })
+    with urlopen(req, timeout=20) as response:
+        release = json.load(response)
+    assets = [asset for asset in release.get("assets", ())
+              if str(asset.get("name", "")).lower().endswith(".vsix")]
+    if len(assets) != 1:
+        raise RuntimeError(f"{repo}: expected exactly one release VSIX")
+    return assets[0]["browser_download_url"]
+
+
+def install_extensions(executable, *, include_eoap=True):
+    """Install requested extensions; collect failures without crashing Code Space."""
+    configure_code_space()
+    extensions_dir().mkdir(parents=True, exist_ok=True)
+    errors = []
+    for extension in EXTENSIONS:
+        try:
+            _run_extension_command(executable, "--install-extension", extension)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            errors.append(f"{extension}: {type(exc).__name__}")
+    if include_eoap:
+        with tempfile.TemporaryDirectory(prefix="tui-code-vsix-") as directory:
+            for repo in EOAP_REPOS:
+                try:
+                    url = _latest_vsix(repo)
+                    req = Request(url, headers={"User-Agent": "tui-platform-code-space"})
+                    with urlopen(req, timeout=45) as response:
+                        data = response.read(50_000_001)
+                    if len(data) > 50_000_000 or not data.startswith(b"PK"):
+                        raise RuntimeError("Invalid or oversize VSIX archive")
+                    destination = Path(directory) / (repo + ".vsix")
+                    destination.write_bytes(data)
+                    _run_extension_command(executable, "--install-extension",
+                                           str(destination))
+                except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                    errors.append(f"{repo}: {type(exc).__name__}")
+    return errors
+
+
+def install_python_tools(*, home=None):
+    """Only three direct EO tools, in their own venv; not in the TUI's interpreter."""
+    if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
+        return ["Python tool environment is managed by the Docker build"]
+    import venv
+    base = (Path.home() if home is None else Path(home)) / ".local/share/tui-platform/code-space-tools"
+    python = base / "bin/python"
+    if not python.is_file():
+        venv.EnvBuilder(with_pip=True).create(base)
+    cmd = [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+           "--no-input", "--no-cache-dir", *TOOLS]
+    completed = subprocess.run(cmd, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True,
+                               timeout=480, check=False)
+    if completed.returncode:
+        return ["CWL/rasterio/Transpiler-Mate tools could not be installed"]
+    return []
+
+
+async def setup_code_space(executable, *, install_tools=True):
+    """Keep downloads and extension installations off Textual's event loop."""
+    configure_code_space()
+    errors = await asyncio.to_thread(install_extensions, executable)
+    if install_tools:
+        errors.extend(await asyncio.to_thread(install_python_tools))
+    return errors
