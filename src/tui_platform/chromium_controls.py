@@ -64,6 +64,17 @@ BUTTON_SETS = {
         ("workspace-info", "Information", "info", "utility"),
         ("auth-toggle", "Authentication", "shield", "utility"),
     ),
+    "stac_search": (
+        ("stac-find-place", "Find place", "search", "primary"),
+        ("stac-search-draw-aoi", "Draw AOI", "map", "utility"),
+        ("stac-search-use-aoi", "Use AOI", "layers", "utility"),
+        ("stac-search-use-extent", "Map extent", "maximize", "utility"),
+        ("stac-search-clear-area", "Clear area", "trash", "utility"),
+        ("stac-calendar", "Calendar", "calendar", "utility"),
+        ("stac-search-run", "Search STAC", "search", "primary"),
+        ("stac-advanced-toggle", "Filters", "filter", "utility"),
+        ("stac-search-close", "Close", "close", "utility"),
+    ),
     "stac": (
         ("stac-open-url", "Open", "folder", "primary"),
         ("stac-auth", "Auth", "shield", "utility"),
@@ -270,6 +281,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
     ChromiumControlStrip { display: none; height: 3; min-height: 3; width: 100%; }
     ChromiumControlStrip > #chromium-control-frame { height: 3; min-height: 3; width: 100%; }
     #stac-toolbar ChromiumControlStrip { width: 1fr; min-width: 32; }
+    #stac-search-actions ChromiumControlStrip { width: 100%; min-width: 0; }
     #auth-panel ChromiumControlStrip { width: 100%; }
     #toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
     #harbor-toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
