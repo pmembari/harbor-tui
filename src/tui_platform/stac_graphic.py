@@ -82,7 +82,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 <div class="footer"><div class="page-line"><span id="range"></span><span id="more"></span></div>
 <div class="pager" id="pager"></div>
 <div class="jump"><span>Go to page</span><input type="number" min="1" id="jump" value="1"><button id="go">Go</button><span class="small" id="notice"></span></div>
-<div class="actions"><button id="back">← Back</button><button id="fit">▣ Fit map</button><button id="open" class="primary">▢ Open item</button></div>
+<div class="actions"><button id="back">← Back</button><button id="fit">▣ Fit map</button><button id="layer">◈ Map layer</button><button id="open" class="primary">▢ Open item</button></div>
 </div></div>
 <script>
 "use strict";
@@ -223,6 +223,8 @@ function updateLabels(){
  byId("range").textContent="Page "+data.page+" · "+data.items.length+" loaded";
  byId("more").textContent=data.more?"More results available":"End of results";
  byId("notice").textContent=data.notice||"";
+ byId("layer").textContent=data.layerLoading?"Loading layer…":data.layerActive?"Hide imagery":"◈ Map layer";
+ byId("layer").disabled=!!data.layerLoading||!data.items.some(x=>x.kind==="Item");
 }
 window.__stacDirty=true;
 window.stacSet=(payload)=>{
@@ -243,7 +245,7 @@ byId("filterButton").onclick=()=>{byId("filterRow").classList.toggle("open");win
 byId("cloud").oninput=(e)=>{maxCloud=e.target.value===""?null:Number(e.target.value);applyFilters();};
 byId("sort").onclick=()=>send("sort");
 byId("clear").onclick=()=>send("clear");
-byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("open").onclick=()=>send("open");
+byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("layer").onclick=()=>send("layer",{index:data.selected});byId("open").onclick=()=>send("open");
 document.addEventListener("scroll",()=>window.__stacDirty=true,true);
 window.stacSet(data);
 window.stacHit = coords => {
@@ -253,9 +255,10 @@ window.stacHit = coords => {
  if(node.dataset.stacIndex!==undefined)action.index=Number(node.dataset.stacIndex);
  if(node.dataset.stacPage!==undefined)action.page=Number(node.dataset.stacPage);
  if(action.type==="jump"){action.type="page";action.page=Number(byId("jump").value);}
+ if(action.type==="layer")action.index=data.selected;
  return action;
 };
-for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["clear","clear"],["sort","sort"],["go","jump"]]){
+for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","layer"],["clear","clear"],["sort","sort"],["go","jump"]]){
  const button=byId(id);if(button)button.dataset.stacAction=type;
 }
 </script></body></html>"""
@@ -351,7 +354,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
             return
-        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear"}:
+        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","layer"}:
             return
         self.last_activity = time.monotonic()
         self.owner.run_worker(self.owner.graphic_action(payload),
