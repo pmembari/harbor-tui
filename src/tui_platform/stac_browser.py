@@ -1617,6 +1617,115 @@ class StacBrowser(Vertical):
                 view.append(json.dumps(value, indent=2, ensure_ascii=False)+"\n")
         self.query_one("#stac-details", Static).update(view)
 
+    def _apply_calendar_dates(self, mode, days):
+        self._remember()
+        self.query_one("#stac-datetime", Input).value = date_filter(mode, days)
+        self.query_one("#stac-date-mode", Select).value = mode
+        self.query_one("#stac-area-status", Static).update(
+            "Acquisition time set: " + self.query_one("#stac-datetime", Input).value[:90])
+
+    def _use_search_bbox(self, box, label, *, focus=True):
+        self._search_area_bbox = validate_bbox(box)
+        self._search_polygon = None
+        self.query_one("#stac-bbox", Input).value = bbox_string(self._search_area_bbox)
+        self.query_one("#stac-area-status", Static).update(label[:130])
+        if focus:
+            west, south, east, north = self._search_area_bbox
+            midpoint = (west+east)/2 if west < east else ((west+east+360)/2+180)%360-180
+            self.map_center = [midpoint, (south+north)/2]
+            self.map_zoom = zoom_for_bbox(self._search_area_bbox)
+            self.map_fit = False
+            self.map_percent = 100
+            self.query_one("#stac-zoom-label", StacZoomSlider).sync(100)
+            self.query_one("#stac-map").display = True
+        self._refresh_map_view()
+
+    async def _geocode_location(self):
+        field = self.query_one("#stac-location", Input)
+        status = self.query_one("#stac-area-status", Static)
+        query = field.value.strip()
+        status.update("Finding place…")
+        try:
+            key = query.casefold()
+            result = self._place_cache.get(key)
+            if result is None:
+                result = await geocode_place(query)
+                if len(self._place_cache) >= 30:
+                    self._place_cache.pop(next(iter(self._place_cache)))
+                self._place_cache[key] = result
+            if not self.is_mounted or field.value.strip() != query:
+                return
+            self._remember()
+            self._use_search_bbox(result["bbox"], "Location: " + result["label"])
+        except (ValueError, httpx.HTTPError):
+            status.update("Place not found or geocoder unavailable; try a different name or enter a bbox.")
+
+    def _search_drawn_aoi(self):
+        status = self.query_one("#stac-area-status", Static)
+        try:
+            if self.aoi_drawing:
+                raise ValueError("Finish the current AOI polygon before searching")
+            from .geo_operations import drawn_multipolygon
+            from shapely.geometry import mapping
+            geometry = drawn_multipolygon(self.aoi_polygons)
+            self._remember()
+            self._use_search_bbox(geometry.bounds, "AOI selected · exact polygon when POST search is supported")
+            self._search_polygon = mapping(geometry)
+        except ValueError as exc:
+            status.update(str(exc)[:150])
+
+    def _search_map_extent(self):
+        status = self.query_one("#stac-area-status", Static)
+        try:
+            self._remember()
+            box = grid_bbox(getattr(self, "aoi_grid", None))
+            self._use_search_bbox(box, "Current visible map extent selected", focus=False)
+        except ValueError as exc:
+            status.update(str(exc)[:150])
+
+    def _search_request(self):
+        """Prefer exact polygon POST where advertised; otherwise use bbox GET."""
+        target = self._search_target()
+        parts = urlsplit(target)
+        params = dict(parse_qsl(parts.query))
+        polygon = self._search_polygon
+        if polygon is not None and self._search_area_bbox is not None:
+            current_bbox = params.get("bbox", "")
+            if not current_bbox or bbox_string(current_bbox) != bbox_string(self._search_area_bbox):
+                polygon = None  # The user has edited the bbox since choosing the AOI.
+        use_post = bool(self.search_post_url and (polygon is not None or not self.search_url))
+        if not use_post:
+            if polygon is not None:
+                self.query_one("#stac-area-status", Static).update(
+                    "This catalog only advertises GET search: using the AOI bounding box.")
+            return target, None
+        post_url = resolve_href(target, self.search_post_url)
+        if urlsplit(post_url).hostname != parts.hostname:
+            raise ValueError("Search POST endpoint must use the current STAC host")
+        body = {"limit": int(params.get("limit", 50))}
+        for key in ("collections", "ids"):
+            if params.get(key):
+                body[key] = [part.strip() for part in params[key].split(",") if part.strip()]
+        for key in ("datetime", "filter", "filter-lang"):
+            if params.get(key):
+                body[key] = params[key]
+        if params.get("query"):
+            body["query"] = json.loads(params["query"])
+        if params.get("sortby"):
+            fields = []
+            for item in params["sortby"].split(","):
+                name = item.strip()
+                if name:
+                    fields.append({"field": name.lstrip("+-"),
+                                   "direction": "desc" if name.startswith("-") else "asc"})
+            if fields:
+                body["sortby"] = fields
+        if polygon is not None:
+            body["intersects"] = polygon
+        elif params.get("bbox"):
+            body["bbox"] = validate_bbox(params["bbox"])
+        return post_url, body
+
     def _search_target(self):
         def value(key):
             return self.query_one("#stac-"+key, Input).value.strip()
