@@ -60,12 +60,17 @@ class AppIconTile(Vertical, can_focus=True):
     def on_click(self, event: events.Click):
         event.stop()
         self.owner.select(self.item)
+        # Match the Ubuntu app launcher: a single click opens an app.
+        # Code Space is already opened by select().
+        if self.item["id"] != "__code_space__":
+            self.owner.launch_selected()
 
     def on_key(self, event: events.Key):
         if event.key in ("enter", "space"):
             event.stop()
             self.owner.select(self.item)
-            self.owner.launch_selected()
+            if self.item["id"] != "__code_space__":
+                self.owner.launch_selected()
 
 
 class HostAppsCatalog(Vertical):
@@ -245,15 +250,25 @@ class HostAppsCatalog(Vertical):
             self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)
             return
         if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
-            self.app.notify("Host apps can be launched from native Kitty, not from Docker.",
-                            severity="information")
+            self.app.notify("Host apps are view-only inside Docker. Open native Kitty to launch them.",
+                            severity="warning", timeout=8)
             return
         app = next((item for item in self.items if item["id"] == self.selected_id), None)
         if app is None:
             self.app.notify("Select an app icon first.", severity="warning")
             return
+        self.run_worker(self._launch_host_app(app), group="apps-launch", exit_on_error=False)
+
+    async def _launch_host_app(self, app):
+        # Desktop entry validation and gio startup can touch the filesystem;
+        # never block the Textual event loop or freeze STAC/S3 navigation.
+        self.query_one("#apps-catalog-status", Static).update(f"Opening {app['name']}…")
         try:
-            launch_host_application(app)
-            self.app.notify(f"Launching {app['name']} on Ubuntu")
-        except (OSError, RuntimeError) as exc:
-            self.app.notify(str(exc), severity="error")
+            await asyncio.to_thread(launch_host_application, app)
+        except (OSError, RuntimeError, TimeoutError) as exc:
+            self.query_one("#apps-catalog-status", Static).update(
+                f"Cannot open {app['name']}: {exc}")
+            self.app.notify(f"Cannot open {app['name']}: {exc}",
+                            severity="error", timeout=12)
+        else:
+            self.app.notify(f"Opened {app['name']} on Ubuntu", timeout=5)
