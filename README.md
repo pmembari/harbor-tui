@@ -2,10 +2,30 @@
 
 TUI Platform combines **Harbor registry browsing**, **AWS/S3 storage**, and **GeoKit 2D/3D Earth mapping** in one terminal workspace, with separate CLI support for automation.
 
-## Installation
+## Installation with Task
+
+Install [Task](https://taskfile.dev/installation/) once using your system package manager, then run these commands from the repository root:
 
 ```bash
-pip install -e .
+task install          # Local TUI Platform + STAC graphics + Chromium
+task dock:install     # Optional host GNOME IDE docking
+task run              # Launch locally in the current terminal
+```
+
+For the Docker image rendered through your host Kitty terminal:
+
+```bash
+task docker:install   # Builds Dockerfile.kitty as tui-platform:kitty
+task docker:run       # Runs the image with an interactive TTY
+```
+
+Use `task docker:rebuild` for a clean Docker image rebuild, and `task --list` to see all available operations. Docker rendering needs a real interactive Kitty host terminal; GNOME docking remains host-side.
+
+## Manual Python installation (alternative)
+
+```bash
+python -m pip install -e '.[stac-gui]'
+python -m playwright install chromium
 ```
 
 ## Launch the platform workspace
