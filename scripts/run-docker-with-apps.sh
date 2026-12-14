@@ -40,6 +40,7 @@ chmod 644 "$snapshot_dir/apps.json"
 # being created as an unrelated container account when the directory is writable.
 docker run --rm -it \
     --user "$(id -u):$(id -g)" \
+    --group-add "$(id -g)" \
     --mount "type=bind,source=$workspace_dir,target=/workspace" \
     --workdir /workspace \
     --mount "type=bind,source=$snapshot_dir/apps.json,target=/run/tui-platform/host-apps.json,readonly" \
