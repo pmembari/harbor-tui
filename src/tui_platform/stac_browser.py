@@ -630,6 +630,8 @@ class StacDateCalendar(Vertical):
         self.mode = mode if mode in ("single", "range", "multiple") else "range"
         self.selected = set(parse_calendar_dates(self.mode, current))
         focus = date.fromisoformat(sorted(self.selected)[0]) if self.selected else date.today()
+        focus = max(date.fromisoformat(self.bounds["min"]),
+                    min(date.fromisoformat(self.bounds["max"]), focus))
         self.year, self.month = focus.year, focus.month
         self.display = True
         self.refresh_days()
