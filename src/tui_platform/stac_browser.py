@@ -2642,7 +2642,7 @@ class StacBrowser(Vertical):
                      else str(summary["returned"]) + " returned")
             text = ("No matching satellite items. Adjust the AOI, dates, collection or filters."
                     if summary["empty"] else
-                    f"{label} · {summary[\u0027returned\u0027]} loaded · footprints shown on map.")
+                    f"{label} · {summary['returned']} loaded · footprints shown on map.")
             self._search_progress(text)
             if not summary["empty"]:
                 self._set_search_overlay(False)
