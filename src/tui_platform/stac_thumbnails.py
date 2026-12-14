@@ -169,11 +169,11 @@ def candidates(item: dict, base: str) -> list[dict]:
     return options
 
 
-def _fetch_image(url: str) -> bytes | None:
+def _fetch_image(url: str, headers=None) -> bytes | None:
     try:
         with httpx.Client(timeout=httpx.Timeout(6, connect=3), follow_redirects=False,
                           trust_env=False) as client:
-            with client.stream("GET", url, headers={"Accept": "image/webp,image/png,image/jpeg"}) as response:
+            with client.stream("GET", url, headers={"Accept": "image/webp,image/png,image/jpeg", **(headers or {})}) as response:
                 if response.status_code != 200:
                     return None
                 declared = response.headers.get("content-length")
@@ -216,17 +216,17 @@ def _decode_image(content: bytes) -> bytes | None:
         return None
 
 
-def _raster_sample(url: str):
-    """Read a 96px overview through HTTP ranges. Requires optional rasterio."""
+def _raster_sample(url: str, headers=None):
+    """Read a small COG overview with bounded HTTP ranges and scoped headers."""
+    import tempfile
     import numpy as np
     import rasterio
     from rasterio.enums import Resampling
 
-    # Only public GeoTIFFs are supported; JPEG2000 and non-COGs can cause
-    # unexpectedly large remote downloads.
     if not urlsplit(url).path.lower().endswith(_SAFE_EXT):
         return None
-    with rasterio.Env(
+    headers = headers or {}
+    options = dict(
         GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
         GDAL_HTTP_MAX_RETRY="0",
         GDAL_HTTP_TIMEOUT="8",
@@ -234,19 +234,41 @@ def _raster_sample(url: str):
         VSI_CACHE="FALSE",
         GDAL_PAM_ENABLED="NO",
         CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff",
-    ):
-        with rasterio.open("/vsicurl/" + url) as dataset:
-            if dataset.count < 1:
-                return None
-            if (dataset.width * dataset.height > 2_000_000 and
-                    (not dataset.is_tiled or not dataset.overviews(1))):
-                return None
-            bands = [1, 2, 3] if dataset.count >= 3 else [1]
-            array = dataset.read(
-                indexes=bands, out_shape=(len(bands), SIZE, SIZE),
-                resampling=Resampling.average, masked=True,
-            )
-            return array
+        CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT="NO",
+    )
+    header_path = None
+    try:
+        if headers:
+            # Older GDAL versions can forward Authorization on cross-host
+            # redirects. Do not send secrets through those versions.
+            version = tuple(int(v) for v in rasterio.__gdal_version__.split(".")[:2])
+            if version < (3, 10):
+                raise ValueError("Authenticated COG preview requires GDAL >= 3.10")
+            authorization = headers.get("Authorization", "")
+            if not authorization or any(c in authorization for c in "\r\n"):
+                raise ValueError("Invalid asset Authorization header")
+            with tempfile.NamedTemporaryFile(mode="w", prefix="tui-stac-header-",
+                                             delete=False, encoding="utf-8") as file:
+                file.write("Authorization: " + authorization + "\n")
+                header_path = file.name
+            options["GDAL_HTTP_HEADER_FILE"] = header_path
+        with rasterio.Env(**options):
+            with rasterio.open("/vsicurl/" + url) as dataset:
+                if dataset.count < 1:
+                    return None
+                if (dataset.width * dataset.height > 2_000_000 and
+                        (not dataset.is_tiled or not dataset.overviews(1))):
+                    return None
+                bands = [1, 2, 3] if dataset.count >= 3 else [1]
+                return dataset.read(
+                    indexes=bands, out_shape=(len(bands), SIZE, SIZE),
+                    resampling=Resampling.average, masked=True)
+    finally:
+        if header_path is not None:
+            try:
+                os.unlink(header_path)
+            except OSError:
+                pass
 
 
 def _stretch(array, bounds=None):
@@ -396,12 +418,12 @@ def _colorize(gray, name, mapping=None):
     ], axis=-1)
 
 
-def _raster_png(entries, spec):
+def _raster_png(entries, spec, auth_headers=None):
     import numpy as np
 
     arrays = []
     for name, asset, url in entries:
-        image = _raster_sample(url)
+        image = _raster_sample(url, (auth_headers or {}).get(url))
         if image is None:
             return None
         if len(entries) == 1 and image.shape[0] >= 3:
@@ -455,28 +477,31 @@ def _raster_png(entries, spec):
     return output.getvalue()
 
 
-def _cached_or_render(item: dict, item_url: str):
+def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=None):\n    from .stac_asset_access import selected_candidates\n    auth_headers = auth_headers or {}
     # The full source metadata is included in the hash so new or replaced
     # assets do not accidentally reuse obsolete previews.
     key = hashlib.sha256(json.dumps([item_url, item.get("assets"), item.get("properties", {}).get("renders")],
              sort_keys=True, default=str).encode()).hexdigest()
     path = _ROOT / key[:2] / (key + ".png")
     try:
-        if time.time() - path.stat().st_mtime < CACHE_AGE:
+        if not auth_headers and source == "auto" and time.time() - path.stat().st_mtime < CACHE_AGE:
             cached = path.read_bytes()
             if len(cached) <= MAX_IMAGE_BYTES:
                 return cached
     except OSError:
         pass
-    for option in candidates(item, item_url):
+    for option in selected_candidates(item, item_url, source):
         try:
             if option["kind"] == "image":
-                payload = _fetch_image(option["assets"][0][2])
+                url = option["assets"][0][2]
+                payload = _fetch_image(url, auth_headers.get(url))
                 rendered = _decode_image(payload) if payload else None
             else:
-                rendered = _raster_png(option["assets"], option["render"])
+                rendered = _raster_png(option["assets"], option["render"], auth_headers)
             if rendered:
                 try:
+                    if auth_headers or source != "auto":
+                        return rendered
                     path.parent.mkdir(parents=True, exist_ok=True)
                     temp = path.with_suffix(".tmp")
                     temp.write_bytes(rendered)
@@ -489,8 +514,8 @@ def _cached_or_render(item: dict, item_url: str):
     return None
 
 
-async def thumbnail_data_uri(item: dict, item_url: str) -> str | None:
+async def thumbnail_data_uri(item: dict, item_url: str, source="auto", auth_headers=None) -> str | None:
     """At most two concurrent blocking raster jobs for the whole application."""
     loop = asyncio.get_running_loop()
-    content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url)
+    content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url, source, auth_headers)
     return "data:image/png;base64," + base64.b64encode(content).decode("ascii") if content else None
