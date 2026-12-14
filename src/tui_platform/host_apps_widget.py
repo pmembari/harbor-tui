@@ -14,7 +14,7 @@ from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Static
 
 from .app_icons import image_for_app
-from .geo_apps_plate import GeoAppsPlate
+from .geo_apps_plate import GeoAppsScroll
 from .host_apps import list_applications, launch_host_application
 
 PAGE_SIZE = 48
@@ -75,8 +75,8 @@ class HostAppsCatalog(Vertical):
                                    color: #e4f6fa; }
     HostAppsCatalog #apps-scroll { height: 1fr; min-height: 8;
                                    overflow-y: auto; overflow-x: hidden;
-                                   background: #0b1420;
-                                   layers: cartography icons; }
+                                   background: transparent;
+                                   layers: wallpaper icons; }
     HostAppsCatalog #apps-grid { height: auto; min-height: 8;
                                  grid-size: 6; grid-gutter: 1 1;
                                  background: transparent; layer: icons; }
@@ -96,8 +96,7 @@ class HostAppsCatalog(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Input(placeholder="Search apps · Calculator, QGIS, Firefox, Snap...", id="apps-search")
-        with VerticalScroll(id="apps-scroll"):
-            yield GeoAppsPlate(id="apps-geo-plate")
+        with GeoAppsScroll(id="apps-scroll"):
             yield Grid(id="apps-grid")
         with Horizontal(id="apps-actions"):
             yield Button("Open selected", id="apps-launch", variant="primary")
