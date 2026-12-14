@@ -44,6 +44,24 @@ RUN set -eu; \
       *) echo "INSTALL_CODE_SERVER must be true or false" >&2; exit 2 ;; \
     esac
 
+# Build the Python environment outside the runtime image.  Rocky's system
+# python3-pip may bring older setuptools metadata into image layers; keeping
+# that RPM confined to this stage avoids stale scanner findings.
+FROM ${ROCKY_IMAGE} AS python-venv
+RUN microdnf -y update && \
+    microdnf -y install python3 python3-pip ca-certificates libatomic && \
+    microdnf clean all
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+RUN python3.12 -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' 'setuptools>=84.1.0' && \
+    /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' && \
+    /opt/venv/bin/python -m playwright install chromium && \
+    chmod -R a+rX /ms-playwright && \
+    /opt/venv/bin/python -m pip check
+
 FROM ${ROCKY_IMAGE}
 
 ENV PYTHONUNBUFFERED=1 \
@@ -57,7 +75,7 @@ ENV PYTHONUNBUFFERED=1 \
 # install Chromium's native shared libraries via microdnf instead.
 RUN microdnf -y update && \
     microdnf -y install \
-      python3 python3-pip \
+      python3 \
       ca-certificates curl tar gzip shadow-utils \
       libatomic libstdc++ \
       alsa-lib atk at-spi2-atk cairo cups-libs \
@@ -68,14 +86,9 @@ RUN microdnf -y update && \
     microdnf clean all
 
 WORKDIR /app
-COPY pyproject.toml README.md ./
-COPY src/ ./src/
-RUN python3.12 -m venv /opt/venv && \
-    /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' 'setuptools>=84.1.0' && \
-    /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' && \
-    /opt/venv/bin/python -m playwright install chromium && \
-    chmod -R a+rX /ms-playwright && \
-    tui-platform --help
+COPY --from=python-venv /opt/venv/ /opt/venv/
+COPY --from=python-venv /ms-playwright/ /ms-playwright/
+RUN /opt/venv/bin/python -m pip check && tui-platform --help
 
 # The editor was fully patched in the separate build stage. Copy only its
 # assembled filesystem, not the original vulnerable standalone archive.
