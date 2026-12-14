@@ -49,7 +49,7 @@ def app_icon(name):
         except (OSError, subprocess.SubprocessError):
             pass
     if not path.is_file():
-        roots = [Path.home()/".local/share/icons",Path("/usr/share/icons"),Path("/usr/share/pixmaps"),Path("/var/lib/snapd/desktop/icons")]
+        roots = [Path.home()/".local/share/icons",Path("/usr/share/icons"),Path("/usr/share/pixmaps"),Path("/var/lib/snapd/desktop/icons"),Path("/usr/share/code/resources/app/resources/linux"),Path("/usr/local/share/icons")]
         for root in roots:
             if not name or "/" in name:
                 break
@@ -91,8 +91,9 @@ class AppTile(Vertical, can_focus=True):
         if not frames:
             return
         async with self.parent.parent.icon_slots:
-            image=await asyncio.to_thread(app_icon,self.icon)
-        if self.is_mounted:
+            icon=self.icon
+            image=await asyncio.to_thread(app_icon,icon)
+        if self.is_mounted and self.icon==icon:
             frames.first().image=image
     async def on_click(self,event):
         event.stop()
@@ -135,6 +136,15 @@ class DesktopPicker(VerticalScroll):
             return
         self.apps=apps
         grid=self.query_one("#desktop-grid",Grid)
+        # Resolve the pinned tile from the installed desktop entry, just as GNOME does.
+        vscode=next((a for a in apps if a[4].casefold() in
+                     {"code","code_code","visual-studio-code","com.visualstudio.code"}
+                     or a[0].casefold()=="visual studio code"),None)
+        if vscode:
+            pinned=next((tile for tile in grid.query(AppTile) if tile.index==-1),None)
+            if pinned is not None:
+                pinned.icon=vscode[3]
+                pinned.run_worker(pinned.load_icon(),group="app-icon",exclusive=True)
         for start in range(0,len(apps),12):
             if not self.is_mounted:
                 return
