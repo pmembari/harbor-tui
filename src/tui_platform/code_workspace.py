@@ -171,6 +171,7 @@ class CodeWorkspace(Vertical):
         with Horizontal():
             yield Button("Web browser", id="code-browser")
             yield Button("Resources", id="code-resources")
+            yield Button("Native Dock", id="code-dock")
             yield Button("Stream IDE", id="code-stream")
             yield Select([("VS Code","code"),("Antigravity","antigravity"),("VSCodium","codium")], value="code", allow_blank=False, id="code-stream-ide")
             yield Button("Neovim", id="code-neovim")
@@ -221,7 +222,10 @@ class CodeWorkspace(Vertical):
     def on_mount(self):
         self.refresh_runtime()
         self.set_interval(0.25, self.check_runtime_menu)
-        self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=True)
+        if os.environ.get("XDG_SESSION_TYPE") == "wayland" and shutil.which("code"):
+            self.call_after_refresh(self.open_native_dock)
+        else:
+            self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=True)
 
     def check_runtime_menu(self):
         import time
@@ -550,11 +554,17 @@ class CodeWorkspace(Vertical):
         subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.status("Launched "+backend+" in a separate window. Refresh files after external edits.")
 
+    def open_native_dock(self):
+        from .native_dock import NativeDock
+        root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
+        self.open_foreground(NativeDock(root, str(self.query_one("#code-stream-ide", Select).value)))
+
     def open_foreground(self, view):
         from .browser_view import BrowserView
         from .ide_stream import IDEStream
+        from .native_dock import NativeDock
         for child in list(self.children):
-            if isinstance(child, (BrowserView, IDEStream)):
+            if isinstance(child, (BrowserView, IDEStream, NativeDock)):
                 child.remove()
             else:
                 child.display = False
@@ -567,7 +577,9 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-browser":
+            if key == "code-dock":
+                self.open_native_dock()
+            elif key == "code-browser":
                 from .browser_view import BrowserView
                 self.open_foreground(BrowserView())
             elif key == "code-resources":
