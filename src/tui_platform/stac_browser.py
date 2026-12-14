@@ -832,7 +832,7 @@ class StacHoverMenu(Vertical):
         graphic = next((child for child in self.children
                         if isinstance(child, ChromiumControlStrip)
                         and child.has_class("chromium-auto-menu")), None)
-        graphical = bool(graphic and graphic.page and graphic.display)
+        graphical = bool(graphic and graphic.page)
         for child in self.children:
             if not child.has_class("stac-menu-trigger") and not child.has_class("stac-menu-art"):
                 child.display = opened and not (
