@@ -24,7 +24,7 @@ _URL = re.compile(r"https?://[^\s<>'\"]+", re.IGNORECASE)
 _SENSITIVE = re.compile(
     r"(?i)((?:aws_)?(?:secret_access_key|access_key_id|session_token|"
     r"client_secret|password|secret|access[_-]?token|api[_-]?key|"
-    r"authorization|x-amz-signature|x-amz-credential|token)"
+    r"x-amz-signature|x-amz-credential|token)"
     r"\s*[:=]\s*[\"]?)[^\s,;&\"]+"
 )
 _LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
