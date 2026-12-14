@@ -1,0 +1,93 @@
+name: Build Custom Croft Extensions UI
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "scripts/patch-croft-extensions.py"
+      - "src/tui_platform/croft_extension_marketplace.py"
+      - ".github/workflows/croft-native-extensions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  native-croft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - name: Checkout TUI Platform
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Checkout pinned Croft source
+        uses: actions/checkout@v4
+        with:
+          repository: vitali87/croft
+          ref: v0.2.258
+          path: croft-src
+          persist-credentials: false
+      - name: Apply native Extensions redesign
+        run: python3 scripts/patch-croft-extensions.py croft-src
+      - name: Verify native Rust UI patch
+        run: |
+          grep -q TUI_PLATFORM_EXTENSIONS_V1 croft-src/src/widgets/extensions.rs
+          grep -q marketplace_caption croft-src/src/widgets/extensions.rs
+          python3 -m py_compile scripts/patch-croft-extensions.py src/tui_platform/croft_extension_marketplace.py
+      - name: Configure pinned Rust toolchain
+        working-directory: croft-src
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-linux-musl
+      - name: Cache Rust compilation
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: croft-src
+          key: croft-extensions-v0.2.258-x86_64-musl
+      - name: Install zig cross linker
+        run: |
+          python3 -m pip install ziglang
+          cargo install cargo-zigbuild --locked
+      - name: Build custom native Croft
+        working-directory: croft-src
+        run: cargo zigbuild --release --locked --bin croft --target x86_64-unknown-linux-musl
+      - name: Verify and package Linux binary
+        working-directory: croft-src
+        run: |
+          set -eux
+          bin=target/x86_64-unknown-linux-musl/release/croft
+          test -s "$bin"
+          file "$bin" | grep -qE 'ELF 64-bit LSB.*x86-64'
+          mkdir -p dist/croft-x86_64-unknown-linux-musl
+          cp "$bin" dist/croft-x86_64-unknown-linux-musl/croft
+          tar -czf dist/croft-x86_64-unknown-linux-musl.tar.gz -C dist croft-x86_64-unknown-linux-musl
+          cd dist
+          sha256sum croft-x86_64-unknown-linux-musl.tar.gz > SHA256SUMS
+      - name: Upload compiled Croft
+        uses: actions/upload-artifact@v4
+        with:
+          name: croft-native-extensions-linux-x86_64
+          path: |
+            croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz
+            croft-src/dist/SHA256SUMS
+      - name: Publish vetted build for the on-demand installer
+        if: github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/branches/develop" --jq .commit.sha)
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "Newer develop commit exists; skip publishing an obsolete build."
+            exit 0
+          fi
+          tag="croft-ui-v0.2.258-r1"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+              --title "Croft native Extensions UI v0.2.258-r1" \
+              --notes "Custom Croft built from upstream v0.2.258 with native Extensions panel redesign and Marketplace metadata bridge. Linux x86_64."
+          fi
+          gh release upload "$tag" \
+            croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz \
+            croft-src/dist/SHA256SUMS --clobber
