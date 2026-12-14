@@ -1,0 +1,95 @@
+import asyncio
+import shutil
+import uuid
+from pathlib import Path
+from textual.containers import Vertical, Horizontal
+from textual.widgets import Static, Button
+
+class NativeDock(Vertical):
+    DEFAULT_CSS = "NativeDock { height: 1fr; } NativeDock Horizontal { height: 3; }"
+    def __init__(self, root, executable="code"):
+        super().__init__()
+        self.root=root
+        self.executable=executable
+        self.token="TUI-IDE-"+uuid.uuid4().hex[:12]
+        self.host="TUI-Host-"+uuid.uuid4().hex[:12]
+        self.last=None
+        self.ready=False
+    def compose(self):
+        with Horizontal():
+            yield Button("Back to editor",id="dock-close")
+            yield Static("Native IDE | GNOME Wayland")
+        yield Static("Connecting to GNOME docking extension...",id="dock-status")
+    async def call(self,method,*args):
+        proc=await asyncio.create_subprocess_exec("gdbus","call","--session","--dest","org.gnome.Shell","--object-path","/org/tuiplatform/Dock","--method","org.tuiplatform.Dock."+method,*map(str,args),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+        _,err=await proc.communicate()
+        if proc.returncode:
+            raise OSError(err.decode(errors="replace").strip())
+    def on_mount(self):
+        self.run_worker(self.start())
+        self.set_interval(0.5,self.sync)
+    async def start(self):
+        try:
+            if not shutil.which(self.executable):
+                raise OSError("IDE executable not found: "+self.executable)
+            await self.call("Visible","false")
+            self.app.title=self.host
+            # Kitty accepts OSC 2 title changes.
+            import sys
+            sys.__stdout__.write("\\033]2;"+self.host+"\\007")
+            sys.__stdout__.flush()
+            profile=Path.home()/".local/share/tui-platform/dock"/self.executable
+            profile.mkdir(parents=True,exist_ok=True)
+            import json
+            settings=profile/"User/settings.json"
+            settings.parent.mkdir(parents=True,exist_ok=True)
+            data=json.loads(settings.read_text()) if settings.exists() else {}
+            data["window.title"]=self.token
+            settings.write_text(json.dumps(data,indent=2))
+            from .resource_budget import scoped_command
+            args=scoped_command([self.executable,"--new-window","--user-data-dir",str(profile),str(self.root)],"ide",self.root)
+            self.process=await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+            self.ready=True
+            await self.sync()
+            self.query_one("#dock-status",Static).update("Waiting for native IDE window. Back to editor detaches it.")
+        except Exception as exc:
+            self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)+" | Install gnome-extension/install.sh")
+    async def sync(self):
+        if not self.ready:
+            return
+        try:
+            visible=getattr(self.app,"active_platform","")=="code"
+            r=self.content_region
+            size=self.app.size
+            if not size.width or not size.height:
+                return
+            rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(r.width*1000/size.width),round(max(1,r.height-3)*1000/size.height))
+            state=(visible,rect)
+            if state!=self.last:
+                if visible:
+                    await self.call("Attach",self.host,self.token,*rect)
+                else:
+                    await self.call("Visible","false")
+                self.last=state
+        except Exception as exc:
+            self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc))
+    async def on_button_pressed(self,event):
+        if event.button.id=="dock-close":
+            event.stop()
+            self.ready=False
+            try:
+                await self.call("Detach")
+            except OSError:
+                pass
+            parent=self.parent
+            if parent:
+                for child in parent.children:
+                    if child is not self:
+                        child.display=True
+            self.remove()
+    async def on_unmount(self):
+        if self.ready:
+            try:
+                await self.call("Detach")
+            except OSError:
+                pass
