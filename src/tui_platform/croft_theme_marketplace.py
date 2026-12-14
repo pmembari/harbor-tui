@@ -515,6 +515,12 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
         self._show_installed()
         self._status(f"Theme {item.name} activated. Restart Croft to apply.")
 
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "theme-query":
+            event.stop()
+            self.run_worker(self._search(), group="croft-theme-search",
+                            exclusive=True, exit_on_error=False)
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         name = event.button.id
