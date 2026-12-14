@@ -83,7 +83,7 @@ tasks:
     desc: Launch TUI Platform Docker image inside Kitty, opening Kitty automatically
     interactive: true
     cmds:
-      - sh scripts/run-in-kitty.sh docker run --rm -it -v "${PWD}:/workspace" -w /workspace -e TERM=xterm-kitty -e COLORTERM=truecolor -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
+      - sh scripts/run-in-kitty.sh sh scripts/run-docker-with-apps.sh {{.DOCKER_IMAGE}}
 
   docker:rebuild:
     desc: Rebuild the image without cached layers
