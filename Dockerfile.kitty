@@ -90,7 +90,10 @@ RUN microdnf -y update && \
 WORKDIR /app
 COPY --from=python-venv /opt/venv/ /opt/venv/
 COPY --from=python-venv /ms-playwright/ /ms-playwright/
-RUN /opt/venv/bin/python -m pip check && tui-platform --help
+# pip is deliberately removed after dependency verification in python-venv.
+# Runtime smoke checks must not depend on the build-only package manager.
+RUN /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('pip') is None" && \
+    tui-platform --help
 
 # The editor was fully patched in the separate build stage. Copy only its
 # assembled filesystem, not the original vulnerable standalone archive.
