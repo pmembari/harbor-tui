@@ -1,0 +1,121 @@
+"""On-demand, georeferenced STAC COG preview layer for the 2D map.
+
+The raster is sampled once through a public HTTP-range-readable COG. Later map
+frames warp this small local overview; panning never repeats remote raster I/O.
+An overview/thumbnail JPEG without a geotransform is *never* treated as a
+georeferenced layer.
+"""
+from __future__ import annotations
+
+import io
+import math
+
+from PIL import Image
+
+from .stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch, candidates
+
+
+def prepare_layer(item: dict, item_url: str, max_side: int = 384):
+    import numpy as np
+    import rasterio
+    from rasterio.enums import Resampling
+    from affine import Affine
+
+    raster_candidates = [entry for entry in candidates(item, item_url)
+                         if entry["kind"] == "raster" and len(entry["assets"]) == 1]
+    for entry in raster_candidates:
+        name, asset, url = entry["assets"][0]
+        if not url.lower().split("?", 1)[0].endswith((".tif", ".tiff")):
+            continue
+        try:
+            with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+                              GDAL_HTTP_TIMEOUT="8", GDAL_HTTP_CONNECTTIMEOUT="3",
+                              GDAL_HTTP_MAX_RETRY="0", VSI_CACHE="FALSE",
+                              GDAL_PAM_ENABLED="NO"):
+                with rasterio.open("/vsicurl/" + url) as src:
+                    if not src.crs or src.count < 1:
+                        continue
+                    if (src.width * src.height > 2_000_000 and
+                            (not src.is_tiled or not src.overviews(1))):
+                        continue
+                    factor = min(1.0, max_side / max(src.width, src.height))
+                    width = max(1, round(src.width * factor))
+                    height = max(1, round(src.height * factor))
+                    bands = [1, 2, 3] if src.count >= 3 else [1]
+                    data = src.read(indexes=bands, out_shape=(len(bands), height, width),
+                                    masked=True, resampling=Resampling.average)
+                    transform = src.transform * Affine.scale(src.width / width,
+                                                             src.height / height)
+                    crs = str(src.crs)
+            if data.shape[0] >= 3:
+                channels = [_stretch(data[i], _statistics_bounds(asset)) for i in range(3)]
+                rgb = np.stack(channels, axis=-1)
+            else:
+                gray = data[0]
+                palette = _classification_colors(asset, name)
+                if palette:
+                    rgb = np.zeros((height, width, 3), dtype=np.uint8)
+                    raw = np.asarray(gray.filled(-99999))
+                    for value, color in palette.items():
+                        rgb[raw == value] = color
+                else:
+                    scaled = _stretch(gray, _statistics_bounds(asset))
+                    rgb = np.stack([scaled] * 3, axis=-1)
+            mask = np.ma.getmaskarray(data)
+            valid = np.all(~mask, axis=0).astype(np.uint8) * 255
+            rgba = np.dstack((rgb, valid))
+            output = io.BytesIO()
+            Image.fromarray(rgba).save(output, "PNG")
+            return {"png": output.getvalue(), "crs": crs,
+                    "transform": tuple(transform)[:6], "item_url": item_url,
+                    "source_name": name}
+        except (OSError, ValueError, ImportError, RuntimeError):
+            continue
+    return None
+
+
+def composite_2d(base: Image.Image, layer: dict, center, zoom: float,
+                 bearing: float, fraction: float = 1.0, opacity: float = 0.8):
+    """Warp a small georeferenced local preview onto the current 2D OSM view."""
+    import numpy as np
+    from affine import Affine
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    from .stac_tiles import mercator
+    if not layer or "png" not in layer:
+        return base
+    w, h = base.size
+    cx, cy = mercator(*center)
+    scale = 512 * 2 ** max(-2, min(19, zoom + math.log2(max(0.01, fraction))))
+    angle = math.radians(bearing)
+    cosine, sine = math.cos(angle), math.sin(angle)
+    world = 40075016.68557849
+    a = world * cosine / scale
+    b = -world * sine / scale
+    d = -world * sine / scale
+    e = -world * cosine / scale
+    x0 = world * (cx - .5) - a * w / 2 - b * h / 2
+    y0 = world * (.5 - cy) - d * w / 2 - e * h / 2
+    target = Affine(a, b, x0, d, e, y0)
+
+    with Image.open(io.BytesIO(layer["png"])) as im:
+        source = np.asarray(im.convert("RGBA")).copy()
+    output = np.zeros((h, w, 4), dtype=np.uint8)
+    source_affine = Affine(*layer["transform"])
+    for channel in range(4):
+        reproject(source=source[:, :, channel],
+                  destination=output[:, :, channel],
+                  src_transform=source_affine, src_crs=layer["crs"],
+                  dst_transform=target, dst_crs="EPSG:3857",
+                  src_nodata=None, dst_nodata=0,
+                  resampling=Resampling.nearest if channel == 3 else Resampling.bilinear,
+                  num_threads=1)
+    output[:, :, 3] = (output[:, :, 3].astype(np.float32) *
+                       max(0.0, min(1.0, opacity))).astype(np.uint8)
+    layer_image = Image.fromarray(output, "RGBA")
+    result = base.convert("RGBA")
+    result.alpha_composite(layer_image)
+    rgb = result.convert("RGB")
+    rgb.info.update(base.info)
+    return rgb
