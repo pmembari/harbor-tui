@@ -2063,6 +2063,10 @@ class StacBrowser(Vertical):
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
             source = self.map_doc
             geometry = footprints(source)
+            if self._search_area_bbox is not None:
+                # The selected spatial filter is geographic, not a satellite asset.
+                geometry = {**geometry, "features": [*geometry["features"],
+                            bbox_feature(self._search_area_bbox)]}
             layer = self._preview_layer
             texture = None
             if self.map_mode == "3D" and layer is not None:
@@ -2105,6 +2109,9 @@ class StacBrowser(Vertical):
             self.query_one("#stac-preload-status", Static).update("Preload: idle")
             self.auth, endpoint = result
             self.search_url = ""
+            self.search_post_url = ""
+            self._search_polygon = None
+            self._search_area_bbox = None
             self.query_one("#stac-search-url", Input).value = ""
             self.map_doc = {}
             self.inspected = {}
@@ -2130,7 +2137,7 @@ class StacBrowser(Vertical):
         url = self.query_one("#stac-url", Input).value.strip()
         self.run_worker(self._navigate(url), group="stac-preload", exclusive=True)
 
-    async def _navigate(self, url: str) -> None:
+    async def _navigate(self, url: str, *, search_body=None) -> None:
         self.preload_running = True
         status = self.query_one("#stac-preload-status", Static)
         status.update("Requesting results…")
@@ -2138,13 +2145,14 @@ class StacBrowser(Vertical):
             target = resolve_href(url, url)
             parts = urlsplit(target)
             params = dict(parse_qsl(parts.query))
-            if parts.path.rstrip("/").endswith(("/items", "/search")) and "limit" not in params:
+            if search_body is None and parts.path.rstrip("/").endswith(("/items", "/search")) and "limit" not in params:
                 params["limit"] = str(PAGE_SIZE)
                 target = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), ""))
-            elif parts.path.rstrip("/").endswith("/collections") and "limit" not in params:
+            elif search_body is None and parts.path.rstrip("/").endswith("/collections") and "limit" not in params:
                 params["limit"] = str(COLLECTION_PAGE_SIZE)
                 target = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), ""))
-            dates = params.get("datetime", "").split(",")
+            values = search_body.get("datetime", "") if search_body else params.get("datetime", "")
+            dates = values.split(",") if isinstance(values, str) else []
             if len(dates) > 1:
                 if len(dates) > 31:
                     raise ValueError("Select at most 31 dates per search")
@@ -2152,18 +2160,26 @@ class StacBrowser(Vertical):
                 document = None
                 async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
                     for day in dates:
-                        date.fromisoformat(day)
-                        params["datetime"] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
-                        query = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
-                        result = await fetch_stac(query, auth=self.auth, client=client)
+                        selected_day = date.fromisoformat(day).isoformat()
+                        interval = selected_day+"T00:00:00Z/"+selected_day+"T23:59:59.999Z"
+                        if search_body is not None:
+                            body = {**search_body, "datetime": interval}
+                            result = await fetch_stac(target, auth=self.auth, client=client,
+                                                      method="POST", json_body=body)
+                        else:
+                            params["datetime"] = interval
+                            query = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
+                            result = await fetch_stac(query, auth=self.auth, client=client)
                         if document is None:
                             document = dict(result)
                         for item in result.get("features", []):
                             merged[(item.get("collection"),item.get("id"))] = item
                 document["features"] = list(merged.values())
-                document["links"] = [l for l in document.get("links",[]) if l.get("rel") != "next"]
+                document["links"] = [link for link in document.get("links", [])
+                                     if isinstance(link, dict) and link.get("rel") != "next"]
             else:
-                document = await fetch_stac(target, auth=self.auth)
+                document = await fetch_stac(target, auth=self.auth, method="POST" if search_body else "GET",
+                                            json_body=search_body)
         except Exception as exc:
             status.update("Cannot open catalog: " + type(exc).__name__)
             return
@@ -2183,13 +2199,25 @@ class StacBrowser(Vertical):
         self.current_url = url
         self.document = document
         self.map_doc = {"type": "FeatureCollection", "features": []} if isinstance(document.get("features"), list) else document
+        # Preserve a search endpoint across result pages, but not across hosts.
+        if self.search_url and urlsplit(self.search_url).hostname != urlsplit(url).hostname:
+            self.search_url = ""
+            self.search_post_url = ""
         for link in document.get("links", []) or []:
-            if isinstance(link,dict) and link.get("rel")=="search" and link.get("method","GET").upper()=="GET":
-                try:
-                    self.search_url = resolve_href(url,link.get("href",""))
-                    self.query_one("#stac-search-url", Input).value = self.search_url
-                except ValueError:
-                    pass
+            if not isinstance(link, dict) or link.get("rel") != "search":
+                continue
+            try:
+                search_link = resolve_href(url, link.get("href", ""))
+            except ValueError:
+                continue
+            method = link.get("method", "GET").upper()
+            if method == "POST":
+                self.search_post_url = search_link
+            elif method == "GET":
+                self.search_url = search_link
+        advertised = self.search_url or self.search_post_url
+        if advertised:
+            self.query_one("#stac-search-url", Input).value = advertised
         self.rows = catalog_rows(document, url)
         self.next_batch_url = next_batch_url(document, url) if (
             isinstance(document.get("features"), list)
