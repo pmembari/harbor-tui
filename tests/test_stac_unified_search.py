@@ -85,13 +85,13 @@ def test_no_results_and_failure_preserve_previous_search_state():
                 with patch("tui_platform.stac_browser.fetch_stac",new_callable=AsyncMock,return_value=empty):
                     await browser._execute_item_search(browser._search_generation)
                 assert browser.document["features"]==[]
-                assert "No matching" in browser.query_one("#stac-search-progress",Static).renderable
+                assert "No matching" in str(browser.query_one("#stac-search-progress",Static).render())
                 original=browser.document
                 with patch("tui_platform.stac_browser.fetch_stac",side_effect=ValueError("Invalid STAC filter")):
                     await browser._execute_item_search(browser._search_generation)
                 assert browser.document is original
-                assert "Search failed" in browser.query_one("#stac-search-progress",Static).renderable
+                assert "Search failed" in str(browser.query_one("#stac-search-progress",Static).render())
                 browser._cancel_item_search()
-                assert "cancelled" in browser.query_one("#stac-search-progress",Static).renderable
+                assert "cancelled" in str(browser.query_one("#stac-search-progress",Static).render())
                 await pilot.pause()
     asyncio.run(scenario())
