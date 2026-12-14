@@ -219,6 +219,15 @@ byId("clear").onclick=()=>send("clear");
 byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("open").onclick=()=>send("open");
 document.addEventListener("scroll",()=>window.__stacDirty=true,true);
 window.stacSet(data);
+window.stacHit = coords => {
+ const node=document.elementFromPoint(coords[0],coords[1])?.closest('[data-stac-action]');
+ if(!node || node.disabled)return null;
+ const action={type:node.dataset.stacAction};
+ if(node.dataset.stacIndex!==undefined)action.index=Number(node.dataset.stacIndex);
+ if(node.dataset.stacPage!==undefined)action.page=Number(node.dataset.stacPage);
+ if(action.type==="jump"){action.type="page";action.page=Number(byId("jump").value);}
+ return action;
+};
 for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["clear","clear"],["sort","sort"],["go","jump"]]){
  const button=byId(id);if(button)button.dataset.stacAction=type;
 }
@@ -381,16 +390,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         try:
             # Native Textual input -> one browser hit-test -> Python action.
             # Do not wait for a Chromium click -> exposed binding round trip.
-            action=await self.page.evaluate("""coords => {
-                const target=document.elementFromPoint(coords[0],coords[1]);
-                const node=target && target.closest('[data-stac-action]');
-                if(!node || node.disabled)return null;
-                const action={type:node.dataset.stacAction};
-                if(node.dataset.stacIndex!==undefined)action.index=Number(node.dataset.stacIndex);
-                if(node.dataset.stacPage!==undefined)action.page=Number(node.dataset.stacPage);
-                if(action.type==="jump"){action.type="page";action.page=Number(document.getElementById("jump").value);}
-                return action;
-            }""",list(pos))
+            action=await self.page.evaluate("(pos)=>window.stacHit(pos)",list(pos))
             if action:
                 self.owner.run_worker(self.owner.graphic_action(action),
                                       group="stac-graphic-event",exclusive=False)
