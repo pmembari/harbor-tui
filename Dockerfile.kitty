@@ -28,6 +28,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 RUN python3.12 -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' && \
     /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' && \
     /opt/venv/bin/python -m playwright install chromium && \
     chmod -R a+rX /ms-playwright && \
