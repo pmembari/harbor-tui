@@ -53,14 +53,31 @@ python -m playwright install chromium
 
 **Code Space extensions and shortcuts:** `task code-server:install` installs the standalone code-server editor plus Python, YAML, Benten CWL and Jupyter extensions; it also installs the latest VSIX releases of `eoap/eoap-validator-vscode`, `eoap/cwl-metadata-editor` and `eoap/cwl-uml-viewer`. The user settings default to Dark Modern and add Ctrl+C to copy selected terminal text and Ctrl+V to paste into the terminal. Existing user settings and keybindings are preserved. Only `cwltool`, `rasterio` and `transpiler-mate` are explicitly installed in a separate native Python environment (`~/.local/share/tui-platform/code-space-tools`). Other Python packages may be resolved transitively by pip. No APEx sample repository, OpenEO environment, AWS bucket or example dataset is bootstrapped. Opening Code Space in native Kitty triggers the same optional setup asynchronously if it has not been configured yet. In Docker, the Python tools are installed in the build stage; code-server extension state is retained in the named volume `tui-platform-code-space` by `task docker:run`, without adding editor extension packages to the scanned base image layers.
 
-## Apps: embedded editor and installed Ubuntu applications
+## Apps: emerald launcher, Ubuntu applications and Code Space
 
-The Apps icon gallery now uses **transparent, borderless icon artwork on a dark geospatial plate** with subtle contour isolines and map-graticule dots. Icon labels remain high-contrast and hover/focus states are expressed through text, not colored rectangles. The cartographic texture is a local, noninteractive terminal surface beneath the icon layer, so no remote imagery, overlay clicks or additional graphical browser is required.\n\nThe Apps screen uses a searchable **icon grid** modelled on the Ubuntu application launcher, not a row-oriented table. Each installed app is represented by its desktop icon and name; SVG desktop icons are rasterized via CairoSVG to 64-pixel PNG previews. The **Code Space** tile opens the dark-themed embedded VS Code editor in a panel alongside the icon grid. The full-width grid becomes a side catalog only after Code Space opens. The Next/Previous controls limit how many icon images are held in the terminal at one time. Docker receives only bounded icon PNGs through the existing read-only JSON snapshot; the host does not share icon directories or execution privileges.
+The **Apps** screen implements the approved dark-emerald, planet-themed
+launcher. Its artwork is bundled inside the Python package and does not
+require downloading a wallpaper at runtime. Installed applications retain
+their *actual desktop icons*, centered within smaller, consistently sized
+rounded emerald-glass tiles with soft shadows and high-contrast names.
+Each page shows up to 24 app tiles; background catalog discovery and
+Chromium's optional high-DPI icon rendering do not block navigation.
+The planetary banner has a fixed height so it never displaces the
+interactive icon grid.
 
+A single click on an application icon or label opens the installed desktop
+app in native `kitty --hold tui-platform`. The catalog discovers standard
+XDG, Snap and Flatpak `.desktop` entries and launches them through
+Ubuntu's `gio launch`. Select **Code Space** to open the embedded code-server
+editor full-width within the TUI; **Close Code Space** returns to the
+launcher without quitting Kitty or discarding the editor session.
+STAC, Harbor and S3 remain accessible.
 
-The **Apps** tab provides a searchable application catalogue alongside the embedded VS Code editor. Native `kitty --hold tui-platform` discovers graphical `.desktop` entries from standard XDG application directories, Snap exports (`/var/lib/snapd/desktop/applications`) and Flatpak exports. Select an app and choose **Launch** to open it on Ubuntu using the native `gio launch` desktop launcher; the application runs on the host.
+Running `task docker:run` shows the same styled icon catalog from
+a read-only snapshot of host app names and icon thumbnails, but does not
+give the container permission to launch Ubuntu desktop applications.
+Code Space is available inside the container.
 
-For `task docker:run`, the repository's Kitty launcher exports names and categories from the host into a temporary JSON snapshot. Only the metadata snapshot is bind-mounted **read-only**. Docker lists and searches the host apps but cannot execute them; use the native Kitty app for host launching. No X11/Wayland socket, host command mount or Docker socket is exposed. Host-app discovery requires using `task docker:run`; a raw `docker run tui-platform:kitty` has no host catalogue snapshot. The embedded code-server editor is still fully functional in both modes and now defaults to a dark theme unless a custom theme is already configured.
 
 ## Launch the platform workspace
 
