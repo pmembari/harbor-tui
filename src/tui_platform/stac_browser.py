@@ -1049,6 +1049,8 @@ class StacBrowser(Vertical):
             ("stac-aoi-tab", aoi),
         ):
             self.query_one("#" + button, Button).variant = "primary" if active else "default"
+        if not (info or aoi):
+            self._graphic_refresh()
 
     def action_close(self) -> None:
         self.workers.cancel_group(self, "stac-preload")
