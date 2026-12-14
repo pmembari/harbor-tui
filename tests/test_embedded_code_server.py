@@ -208,10 +208,13 @@ def test_docker_uses_same_chromium_toolbar_as_native_kitty():
 
 def test_code_server_input_refreshes_without_waiting_for_idle_frame():
     source = (Path(__file__).parents[1] / "src/tui_platform/code_server_view.py").read_text()
-    assert "self.set_interval(0.8, self.capture)" in source
+    assert "self.set_interval(0.8, self.capture)" not in source
+    assert 'await self.page.add_init_script(script=_WORKBENCH_CHANGE_SCRIPT)' in source
+    assert 'await self.page.expose_binding(' in source
+    assert "def _editor_visible(self):" in source
     assert "asyncio.create_task(self._capture_after_input())" in source
     assert "self.request_capture()" in source
-    assert 'self.page.screenshot(type="jpeg", quality=82' in source
+    assert 'self.page.screenshot(type="jpeg", quality=76' in source
     assert 'event.key == "ctrl+q"' in source  # Escape reaches VS Code.
     assert "self._capture_task.cancel()" in source
 
