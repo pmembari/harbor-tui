@@ -101,8 +101,8 @@ def test_desktop_icon_data_is_safe_for_read_only_container(tmp_path):
     apps = snapshot_applications(snapshot)
     assert apps[0]["icon_png"] == encoded
     assert "Exec" not in apps[0]
-    assert image_for_app(apps[0]).size == (64, 64)
-    assert placeholder("Code Space", code_space=True).size == (64, 64)
+    assert image_for_app(apps[0]).size == (160, 160)
+    assert placeholder("Code Space", code_space=True).size == (160, 160)
 
 
 def test_apps_grid_uses_borderless_icons_and_dark_geospatial_plate():
@@ -150,3 +150,20 @@ def test_catalog_loading_yields_to_stac_and_storage_navigation():
     assert PAGE_SIZE <= 12
     assert "self.run_worker(self._load_catalog()" in source
     assert "async def _render(self)" not in source
+
+
+def test_apps_use_nonblocking_high_dpi_chromium_icon_compositor():
+    root = Path(__file__).parents[1]
+    widget = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    source = (root / "src/tui_platform/chromium_app_icons.py").read_text()
+    installer = (root / "src/tui_platform/native_code_space.py").read_text()
+    editor = (root / "src/tui_platform/code_server_view.py").read_text()
+    assert "device_scale_factor=DEVICE_SCALE" in source
+    assert 'await page.screenshot(type="png", omit_background=True' in source
+    assert "await render_icons_with_chromium(remaining)" in widget
+    assert "self.run_worker(" in widget
+    assert 'tile.query(".app-image")' in widget
+    assert '["sh", str(script), "--method=standalone"]' in installer
+    assert "await asyncio.to_thread(_install_user_code_server)" in installer
+    assert "await ensure_code_server()" in editor
+    assert "TUI_PLATFORM_HOST_APPS_SNAPSHOT" in installer
