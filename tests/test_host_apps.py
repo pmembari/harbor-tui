@@ -153,17 +153,16 @@ def test_catalog_loading_yields_to_stac_and_storage_navigation():
     assert "async def _render(self)" not in source
 
 
-def test_apps_use_nonblocking_high_dpi_chromium_icon_compositor():
+def test_apps_render_cached_tiles_without_second_chromium_pass():
     root = Path(__file__).parents[1]
     widget = (root / "src/tui_platform/host_apps_widget.py").read_text()
-    source = (root / "src/tui_platform/chromium_app_icons.py").read_text()
     installer = (root / "src/tui_platform/native_code_space.py").read_text()
     editor = (root / "src/tui_platform/code_server_view.py").read_text()
-    assert "device_scale_factor=DEVICE_SCALE" in source
-    assert 'await page.screenshot(type="png", omit_background=True' in source
-    assert "await render_icons_with_chromium(remaining)" in widget
-    assert "self.run_worker(" in widget
-    assert 'tile.query(".app-image")' in widget
+    assert "def icon_for(self, item):" in widget
+    assert "self._icon_cache[icon_id] = (token, icon)" in widget
+    assert "render_icons_with_chromium" not in widget
+    assert "apps-chromium-icons" not in widget
+    assert "for start in range(0, len(subset), 8):" in widget
     assert '["sh", str(script), "--method=standalone"]' in installer
     assert "await asyncio.to_thread(_install_user_code_server)" in installer
     assert "await ensure_code_server()" in editor
@@ -339,7 +338,7 @@ def test_approved_planet_hero_does_not_replace_interactive_grid():
     assert 'yield GeoAppsHero(id="apps-hero")' in widget
     assert 'yield Grid(id="apps-grid")' in widget
     assert widget.index('yield GeoAppsHero(id="apps-hero")') < widget.index('yield Grid(id="apps-grid")')
-    assert "launcher_image_for_app(self.item)" in widget
+    assert "launcher_image_for_app(item)" in widget
     chromium = (root / "src/tui_platform/chromium_app_icons.py").read_text()
     assert "launcher_image_for_app(item)" in chromium
     assert "self.owner.launch_selected()" in widget
