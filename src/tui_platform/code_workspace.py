@@ -169,6 +169,7 @@ class CodeWorkspace(Vertical):
     def compose(self):
         yield Static("Code | Local files and STAC context")
         with Horizontal():
+            yield Button("Resources", id="code-resources")
             yield Button("Stream IDE", id="code-stream")
             yield Select([("VS Code","code"),("Antigravity","antigravity"),("VSCodium","codium")], value="code", allow_blank=False, id="code-stream-ide")
             yield Button("Neovim", id="code-neovim")
@@ -554,7 +555,10 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-stream":
+            if key == "code-resources":
+                from .resource_budget import ResourceBudget
+                self.app.push_screen(ResourceBudget())
+            elif key == "code-stream":
                 from .ide_stream import IDEStream
                 root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
                 if not root.is_dir():
@@ -639,6 +643,8 @@ class CodeWorkspace(Vertical):
             if not args or not shutil.which(args[0]):
                 self.status("Unsupported file or missing system runtime.")
                 return
+            from .resource_budget import scoped_command
+            args = scoped_command(args, "processing", p.parent)
             self.process = await asyncio.create_subprocess_exec(*args,cwd=p.parent,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
             while True:
                 chunk = await self.process.stdout.read(4096)
@@ -646,7 +652,7 @@ class CodeWorkspace(Vertical):
                     break
                 output.write(chunk.decode(errors="replace"))
             self.status("Exit code "+str(await self.process.wait()))
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.status(str(exc))
         finally:
             self.running = False
