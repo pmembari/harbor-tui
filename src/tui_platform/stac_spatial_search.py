@@ -202,6 +202,53 @@ def calendar_date_bounds(collections, *, today=None):
             "source": "No collection extent: broad historical selection"}
 
 
+
+def normalize_search_datetime(value):
+    """Validate a STAC Item Search date expression before network access."""
+    from datetime import datetime
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    def part(raw):
+        if raw == "..":
+            return raw
+        try:
+            if len(raw) == 10:
+                return date.fromisoformat(raw).isoformat()
+            if "T" in raw:
+                datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                return raw
+        except ValueError:
+            pass
+        raise ValueError("Use a valid ISO date or UTC datetime")
+    if "," in text:
+        days = [part(piece.strip()) for piece in text.split(",")]
+        if len(days) > 31 or any(len(d) != 10 for d in days):
+            raise ValueError("Choose at most 31 distinct ISO days")
+        return ",".join(sorted(set(days)))
+    if "/" in text:
+        pieces = text.split("/")
+        if len(pieces) != 2:
+            raise ValueError("Date interval must contain one slash")
+        beginning, end = [part(p.strip()) for p in pieces]
+        if beginning != ".." and end != ".." and beginning[:10] > end[:10]:
+            raise ValueError("Starting acquisition date must precede ending date")
+        return beginning + "/" + end
+    return part(text)
+
+
+def search_result_summary(document):
+    """Never mistake a STAC Catalog or Collection listing for matching items."""
+    if not isinstance(document, dict) or not isinstance(document.get("features"), list):
+        raise ValueError("STAC Item Search returned no FeatureCollection")
+    features = document["features"]
+    if any(not isinstance(item, dict) or item.get("type") != "Feature" for item in features):
+        raise ValueError("Search returned invalid item features")
+    matched = document.get("numberMatched")
+    return {"returned": len(features),
+            "matched": matched if type(matched) is int and matched >= 0 else None,
+            "empty": len(features) == 0}
+
 def parse_calendar_dates(mode, current):
     """Convert existing STAC datetime forms to editable ISO calendar dates."""
     current = str(current or "").strip()
