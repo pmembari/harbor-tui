@@ -1,0 +1,336 @@
+"""Pixel-rendered STAC item explorer embedded in the existing Textual inspector.
+
+Optional Playwright/Chromium, no new desktop windows, no STAC fetches in the
+renderer. Actions are forwarded to StacBrowser's authoritative Python state.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import time
+from urllib.parse import urlsplit
+
+from PIL import Image
+from textual import events
+from textual.containers import Vertical
+from textual.widgets import Static
+
+
+PAGE_HTML = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#18232c;--panel:#1d2b35;--panel2:#263845;--line:#3a515c;--muted:#a0b7c1;--accent:#5ce2d0}
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:#eaf2f4;font:13px/1.35 system-ui,"DejaVu Sans",sans-serif}
+button,input{font:inherit}button{cursor:pointer;color:inherit;background:#25343e;border:1px solid #425965;border-radius:10px;padding:8px 11px}
+button:hover{border-color:var(--accent);background:#304851}button:disabled{opacity:.35;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent)}
+.shell{display:flex;flex-direction:column;gap:9px;padding:12px;width:100%;height:100%}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px}
+.title{font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.count{color:var(--accent);font-size:11px;white-space:nowrap}
+.searchline{display:flex;gap:7px;min-height:33px}.searchline input{background:#15232c;border:1px solid var(--line);border-radius:18px;color:#fff;padding:6px 12px;width:100%;min-width:0}
+.content{display:grid;grid-template-columns:1fr 1fr;gap:9px;min-height:0;flex:1}
+.panel{display:flex;min-width:0;min-height:0;flex-direction:column;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--panel)}
+.heading{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--accent);background:var(--panel2);padding:10px;display:flex;justify-content:space-between;gap:6px}
+.list,.details{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}
+.item{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 6px;border-bottom:1px solid #2a3c46;cursor:pointer}
+.item:hover{background:#283d45}.item.active{background:#24494d;border-left:3px solid var(--accent);padding-left:3px}
+.item input{appearance:none;flex:none;width:15px;height:15px;border:1.5px solid #6f8995;border-radius:50%;margin:0;cursor:pointer}
+.item input:checked{background:var(--accent);border-color:var(--accent)}
+.item input:checked:after{content:"✓";color:#15313a;display:block;font-weight:900;text-align:center;line-height:12px}
+.thumb{width:34px;height:34px;border-radius:5px;flex:none;object-fit:cover;border:1px solid #4c625f;background:linear-gradient(140deg,#566f5a,#344c57 55%,#68744e)}
+.item-info{flex:1;min-width:0}.item-name{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+.item-meta{font-size:10px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail-top{padding:10px 9px;border-bottom:1px solid var(--line)}.detail-id{font-size:12px;font-weight:700;overflow-wrap:anywhere}
+.detail-sub{font-size:11px;color:var(--muted);margin-top:4px}
+.sections{padding:6px;display:flex;flex-direction:column;gap:5px}
+details{border-radius:7px;background:#24353f;border:1px solid transparent;overflow:hidden}
+details[open]{border-color:#37505a;background:#202e38}
+summary{list-style:none;padding:9px 10px;cursor:pointer;font-size:12px;font-weight:650}
+summary::-webkit-details-marker{display:none}summary:before{content:"›";display:inline-block;color:var(--accent);margin-right:8px;transition:transform .12s}
+details[open]>summary:before{transform:rotate(90deg)}
+.section-body{padding:3px 11px 11px;font-size:11px;color:#e3edf0;overflow-wrap:anywhere}
+.kv{padding:5px 0;border-bottom:1px solid #30414b}.k{font-size:10px;color:#9eb8c2;margin-bottom:3px}
+.v{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.nested{padding:4px 0}.nested summary{padding:5px;font-weight:500;font-size:11px}
+.nested .section-body{padding:4px 9px}.note{font-size:11px;color:var(--muted);padding:5px 0}
+.hist{width:100%;height:65px;display:block}
+.footer{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:7px}
+.page-line,.pager,.actions{display:flex;align-items:center;gap:5px}
+.page-line{justify-content:space-between;font-size:11px;color:var(--muted)}
+.pager{justify-content:center;flex-wrap:wrap}
+.pager button{min-width:27px;padding:4px 6px;border-radius:7px}
+.pager button.active{background:#dce7e9;color:#142129;border-color:#dce7e9;font-weight:700}
+.jump{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.jump input{width:56px;padding:5px;color:#fff;background:#1a2934;border:1px solid var(--line);border-radius:8px}
+.actions{padding-top:6px;border-top:1px solid var(--line)}.actions button{flex:1;padding:8px 5px;font-size:12px}
+.actions .primary{background:#d9e8e9;color:#14252f;font-weight:700}
+.small{font-size:10px;color:var(--muted)}.error{color:#ffb48e}
+::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:#58717c;border-radius:6px}
+@media(max-width:450px){body{font-size:11px}.shell{padding:6px;gap:5px}.content{gap:5px}.heading{padding:6px}.item{padding:5px 3px;gap:4px}.thumb{width:26px;height:28px}.item-name{font-size:10px}.sections{padding:3px}summary{padding:7px 5px}.detail-top{padding:7px 5px}.footer{gap:4px}.actions button{font-size:10px;padding:6px 3px}}
+</style></head><body>
+<div class="shell">
+<div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div class="count" id="selectedCount"></div></div>
+<div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"></div>
+<div class="content">
+<section class="panel"><div class="heading"><span>IMAGERY / ITEMS</span><span id="rowCount">0</span></div><div class="list" id="items"></div></section>
+<section class="panel"><div class="heading">ITEM INSPECTOR</div><div class="details" id="inspector"></div></section>
+</div>
+<div class="footer"><div class="page-line"><span id="range"></span><span id="more"></span></div>
+<div class="pager" id="pager"></div>
+<div class="jump"><span>Go to page</span><input type="number" min="1" id="jump" value="1"><button id="go">Go</button><span class="small" id="notice"></span></div>
+<div class="actions"><button id="back">← Back</button><button id="fit">▣ Fit map</button><button id="open" class="primary">▢ Open item</button></div>
+</div></div>
+<script>
+"use strict";
+let data={items:[],page:1,pages:1,more:false,selected:-1,checked:[],document:{},title:"STAC Explorer"};
+let expanded={};let filterText="";
+const byId=id=>document.getElementById(id);
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
+function send(type,extra){window.stacAction({type,...(extra||{})}).catch(()=>{});}
+function safeUrl(url){try{let u=new URL(url);return (u.protocol==="https:"||u.protocol==="http:")&&!u.username&&!u.password?u.href:null;}catch(e){return null;}}
+function thumb(item){const assets=item.details&&item.details.assets||{};for(const [key,a] of Object.entries(assets)){if(!a||typeof a!=="object")continue;let roles=a.roles||[];if(roles.includes("thumbnail")||roles.includes("overview")||key==="thumbnail"||key==="preview"){const url=safeUrl(a.href);if(url)return url;}}return null;}
+function fmt(value){if(value===null)return "null";if(typeof value==="string")return value;if(typeof value==="number"||typeof value==="boolean")return String(value);return JSON.stringify(value);}
+function formatDate(value){if(!value)return "";const d=new Date(value);return isNaN(d.getTime())?"":d.toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric",timeZone:"UTC"});}
+function section(parent,title,value,path,defaultOpen){const d=el("details");d.open=expanded[path]===undefined?!!defaultOpen:expanded[path];const sum=el("summary",null,title);d.appendChild(sum);const body=el("div","section-body");d.appendChild(body);let filled=false;function fill(){if(filled)return;filled=true;renderValue(body,value,path,0);}
+d.addEventListener("toggle",()=>{expanded[path]=d.open;if(d.open)fill();window.__stacDirty=true;});if(d.open)fill();parent.appendChild(d);return d;}
+function renderValue(parent,value,path,level){
+ if(level>9){parent.appendChild(el("div","note","Further nesting available in Raw JSON"));return;}
+ if(value===null||typeof value!=="object"){parent.appendChild(el("div","v",fmt(value)));return;}
+ const entries=Array.isArray(value)?value.map((v,i)=>[String(i),v]):Object.entries(value);
+ if(entries.length===0){parent.appendChild(el("div","note","No fields provided"));return;}
+ for(const [key,val] of entries){
+  if(val!==null&&typeof val==="object"){section(parent,String(key)+" ("+(Array.isArray(val)?val.length:Object.keys(val).length)+")",val,path+"/"+key,false).classList.add("nested");}
+  else {let row=el("div","kv");row.appendChild(el("div","k",key));row.appendChild(el("div","v",fmt(val)));parent.appendChild(row);}
+ }
+}
+function chart(parent,hist){let counts=hist&&hist.buckets;if(!Array.isArray(counts)||!counts.length)return false;
+ const canvas=el("canvas","hist");canvas.width=260;canvas.height=65;parent.appendChild(canvas);
+ const ctx=canvas.getContext("2d");let max=Math.max(1,...counts.filter(Number.isFinite));
+ counts.forEach((v,i)=>{const h=60*Math.max(0,v)/max;ctx.fillStyle="#5ce2d0";ctx.fillRect(i*260/counts.length,65-h,Math.max(1,260/counts.length-.5),h);});return true;
+}
+function renderInspector(){
+ const host=byId("inspector");host.replaceChildren();
+ const item=data.items.find(x=>x.index===data.selected)||data.items[0];
+ if(!item){host.appendChild(el("div","note","Choose a STAC item to inspect its metadata."));return;}
+ const doc=item.details||{};let head=el("div","detail-top");head.appendChild(el("div","detail-id",item.id));
+ let props=doc.properties||{};head.appendChild(el("div","detail-sub",[props.platform,formatDate(props.datetime||props.start_datetime),doc.collection].filter(Boolean).join(" · ")));host.appendChild(head);
+ let sections=el("div","sections");host.appendChild(sections);const key=item.href||item.id;
+ const overview={id:doc.id,collection:doc.collection,datetime:props.datetime||props.start_datetime,platform:props.platform,instruments:props.instruments,"eo:cloud_cover":props["eo:cloud_cover"],"gsd":props.gsd,stac_version:doc.stac_version};
+ for(const k of Object.keys(overview)){if(overview[k]===undefined)delete overview[k];}
+ section(sections,"Overview",overview,key+"/Overview",true);
+ section(sections,"Properties",props,key+"/Properties",false);
+ section(sections,"Geometry & CRS",{geometry:doc.geometry,bbox:doc.bbox,projection:Object.fromEntries(Object.entries(props).filter(([k])=>k.startsWith("proj:")))},key+"/Geometry",false);
+ section(sections,"Assets",doc.assets||{} ,key+"/Assets",false);
+ const stats={};const histogram={};
+ for(const [name,asset] of Object.entries(doc.assets||{})){if(!asset||typeof asset!=="object")continue;
+ const bands=asset["raster:bands"]||asset["eo:bands"]||[];
+ bands.forEach((band,i)=>{if(band.statistics)stats[name+" band "+(i+1)]=band.statistics;if(band.histogram)histogram[name+" band "+(i+1)]=band.histogram;});}
+ section(sections,"Statistics",stats,key+"/Statistics",false);
+ let hs=section(sections,"Histograms",histogram,key+"/Histograms",false);
+ hs.addEventListener("toggle",()=>{if(!hs.open)return;const body=hs.querySelector(".section-body");if(body&&Object.keys(histogram).length){let wrap=el("div");for(const [name,h] of Object.entries(histogram)){wrap.appendChild(el("div","k",name));chart(wrap,h);}body.prepend(wrap);}}, {once:true});
+ section(sections,"Links",doc.links||[],key+"/Links",false);
+ section(sections,"Extensions",doc.stac_extensions||[],key+"/Extensions",false);
+ section(sections,"Raw JSON",doc,key+"/Raw",false);
+}
+function renderItems(){
+ const host=byId("items");const scroll=host.scrollTop;host.replaceChildren();
+ let rows=data.items.filter(x=>(x.id+" "+(x.details&&x.details.collection||"")).toLowerCase().includes(filterText));
+ for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;
+ let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);
+ check.addEventListener("click",ev=>{ev.stopPropagation();send("toggle",{index:item.index});});row.appendChild(check);
+ let url=thumb(item),img=el("img","thumb");img.alt="";img.referrerPolicy="no-referrer";img.loading="lazy";if(url){img.src=url;img.onerror=()=>{img.removeAttribute("src");};img.onload=()=>window.__stacDirty=true;}row.appendChild(img);
+ let info=el("div","item-info");info.appendChild(el("div","item-name",item.id));
+ let p=item.details&&item.details.properties||{};info.appendChild(el("div","item-meta",[formatDate(p.datetime||p.start_datetime),p.platform,p["eo:cloud_cover"]!=null?Math.round(p["eo:cloud_cover"])+"% cloud":""].filter(Boolean).join(" · ")));
+ row.appendChild(info);row.addEventListener("click",()=>send("highlight",{index:item.index}));host.appendChild(row);}
+ if(!rows.length)host.appendChild(el("div","note", "No items match the current search."));
+ host.scrollTop=scroll;
+}
+function renderPager(){
+ const p=byId("pager");p.replaceChildren();let page=data.page;
+ const btn=(label,n,disabled=false,active=false)=>{let b=el("button",active?"active":"",label);b.disabled=disabled;b.onclick=()=>send("page",{page:n});p.appendChild(b);};
+ btn("«",1,page===1);btn("‹",page-1,page===1);
+ for(let i=Math.max(1,page-2);i<=Math.max(1,page-2)+4;i++){if(i>data.pages+Number(data.more))break;btn(String(i),i,false,i===page);}
+ btn("›",page+1,!data.more&&page>=data.pages);byId("jump").value=String(page);
+}
+function render(){
+ byId("heading").textContent=data.title||"STAC Explorer";
+ byId("subtitle").textContent=data.subtitle||"STAC items and assets";
+ byId("selectedCount").textContent=data.checked.length+" selected";
+ byId("rowCount").textContent=data.items.length;
+ byId("range").textContent="Page "+data.page+" · "+data.items.length+" loaded";
+ byId("more").textContent=data.more?"More results available":"End of results";
+ byId("notice").textContent=data.notice||"";
+ renderItems();renderInspector();renderPager();window.__stacDirty=true;
+}
+window.__stacDirty=true;
+window.stacSet=(payload)=>{data=payload;render();};
+byId("filter").addEventListener("input",e=>{filterText=e.target.value.toLowerCase();renderItems();window.__stacDirty=true;});
+byId("jump").addEventListener("keydown",e=>{if(e.key==="Enter")send("page",{page:Number(e.target.value)});});
+byId("go").onclick=()=>send("page",{page:Number(byId("jump").value)});
+byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("open").onclick=()=>send("open");
+document.addEventListener("scroll",()=>window.__stacDirty=true,true);
+render();
+</script></body></html>"""
+
+
+class StacGraphicInspector(Vertical, can_focus=True):
+    """Graphical STAC inspector. Disables itself if Chromium is unavailable."""
+
+    DEFAULT_CSS = """
+    StacGraphicInspector { width: 100%; height: 1fr; display: none; }
+    StacGraphicInspector #stac-graphic-frame { height: 1fr; width: 100%; }
+    """
+
+    def __init__(self, owner, **kwargs):
+        super().__init__(**kwargs)
+        self.owner = owner
+        self.driver = self.browser = self.page = None
+        self.viewport = (640, 800)
+        self.busy = False
+        self.last_digest = None
+        self.last_activity = 0.0
+        self.last_capture = 0.0
+
+    def compose(self):
+        from .aws.app import TGPImage
+        yield TGPImage(Image.new("RGB", self.viewport), id="stac-graphic-frame")
+
+    def on_mount(self):
+        self.run_worker(self.start(), group="stac-graphic-start", exclusive=True)
+        self.set_interval(.20, self.capture)
+
+    async def start(self):
+        try:
+            from playwright.async_api import async_playwright
+            self.driver = await async_playwright().start()
+            self.browser = await self.driver.chromium.launch(headless=True)
+            self.page = await self.browser.new_page(viewport={"width":640, "height":800})
+            await self.page.expose_binding("stacAction", self.dispatch)
+            await self.page.set_content(PAGE_HTML, wait_until="domcontentloaded")
+            await self.refresh_data()
+            if self.is_mounted:
+                self.display = True
+                self.parent.add_class("stac-graphic-active")
+                self.last_activity = time.monotonic()
+        except Exception as exc:
+            self.display = False
+            self.owner.query_one("#stac-status", Static).update(
+                "Graphical inspector unavailable ("+type(exc).__name__+"); native STAC controls remain available.")
+
+    async def dispatch(self, source, payload):
+        if not isinstance(payload, dict) or not self.is_mounted:
+            return
+        if payload.get("type") not in {"toggle","highlight","open","fit","back","page"}:
+            return
+        self.last_activity = time.monotonic()
+        self.owner.run_worker(self.owner.graphic_action(payload),
+                              group="stac-graphic-event", exclusive=False)
+
+    async def refresh_data(self):
+        if self.page and self.is_mounted:
+            try:
+                await self.page.evaluate("(data)=>window.stacSet(data)",self.owner.graphic_payload())
+                self.last_activity = time.monotonic()
+            except Exception:
+                pass
+
+    async def capture(self):
+        if self.busy or not self.page or not self.display or not self.parent.display:
+            return
+        now=time.monotonic()
+        if now-self.last_capture < .18:
+            return
+        self.busy=True
+        try:
+            widget=self.query_one("#stac-graphic-frame")
+            region=widget.content_region
+            if region.width<4 or region.height<3:
+                return
+            size=(max(240,region.width*9),max(180,region.height*18))
+            if size!=self.viewport:
+                await self.page.set_viewport_size({"width":size[0],"height":size[1]})
+                self.viewport=size
+                self.last_activity=now
+            dirty=await self.page.evaluate("window.__stacDirty")
+            if not dirty and now-self.last_activity>1:
+                return
+            await self.page.evaluate("window.__stacDirty=false")
+            raw=await self.page.screenshot(type="jpeg",quality=88,timeout=4000)
+            digest=hashlib.blake2b(raw,digest_size=16).digest()
+            if digest!=self.last_digest:
+                widget.image=Image.open(io.BytesIO(raw)).copy()
+                self.last_digest=digest
+            self.last_capture=now
+        except Exception:
+            pass
+        finally:
+            self.busy=False
+
+    def point(self,event):
+        frame=self.query_one("#stac-graphic-frame")
+        region=frame.content_region
+        if not region.width or not region.height or not region.contains(event.screen_x,event.screen_y):
+            return None
+        x=(event.screen_x-region.x)*self.viewport[0]/region.width
+        y=(event.screen_y-region.y)*self.viewport[1]/region.height
+        return x,y
+
+    async def on_mouse_down(self,event:events.MouseDown):
+        pos=self.point(event)
+        if pos and self.page:
+            event.stop()
+            self.focus()
+            self.last_activity=time.monotonic()
+            await self.page.mouse.move(*pos)
+            await self.page.mouse.down(button={1:"left",2:"middle",3:"right"}.get(event.button,"left"))
+
+    async def on_mouse_up(self,event:events.MouseUp):
+        pos=self.point(event)
+        if pos and self.page:
+            event.stop()
+            self.last_activity=time.monotonic()
+            await self.page.mouse.move(*pos)
+            await self.page.mouse.up(button={1:"left",2:"middle",3:"right"}.get(event.button,"left"))
+
+    async def on_mouse_move(self,event:events.MouseMove):
+        pos=self.point(event)
+        if pos and self.page:
+            await self.page.mouse.move(*pos)
+
+    async def on_mouse_scroll_down(self,event:events.MouseScrollDown):
+        if self.page and self.point(event):
+            self.last_activity=time.monotonic()
+            await self.page.mouse.wheel(0,125)
+            event.stop()
+
+    async def on_mouse_scroll_up(self,event:events.MouseScrollUp):
+        if self.page and self.point(event):
+            self.last_activity=time.monotonic()
+            await self.page.mouse.wheel(0,-125)
+            event.stop()
+
+    async def on_key(self,event:events.Key):
+        if not self.page or event.key in ("escape","ctrl+q","left_control","right_control","left_shift","right_shift","left_alt","right_alt"):
+            return
+        event.stop()
+        event.prevent_default()
+        self.last_activity=time.monotonic()
+        if event.character and event.character.isprintable():
+            await self.page.keyboard.type(event.character)
+        else:
+            aliases={"ctrl":"Control","alt":"Alt","shift":"Shift","enter":"Enter","backspace":"Backspace","tab":"Tab","up":"ArrowUp","down":"ArrowDown","left":"ArrowLeft","right":"ArrowRight","delete":"Delete","home":"Home","end":"End","pageup":"PageUp","pagedown":"PageDown","space":"Space"}
+            try:
+                await self.page.keyboard.press("+".join(aliases.get(k,k) for k in event.key.split("+")))
+            except Exception:
+                pass
+
+    async def on_unmount(self):
+        self.parent.remove_class("stac-graphic-active")
+        if self.browser:
+            await self.browser.close()
+        if self.driver:
+            await self.driver.stop()
