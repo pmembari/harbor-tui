@@ -63,10 +63,16 @@ tasks:
       - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
-    desc: Build and verify the Kitty image; fail installation if Trivy detects vulnerabilities
+    desc: Build and verify Kitty image, then install the one-command Docker launcher
     cmds:
       - task: docker:build
       - task: docker:scan
+      - sh scripts/install-docker-launcher.sh
+
+  docker:launcher:install:
+    desc: Install Docker-mode tui-platform entrypoint after the image has been built
+    cmds:
+      - sh scripts/install-docker-launcher.sh
 
   docker:scan:
     desc: Scan the complete Kitty image with Trivy (all severities; no hidden unfixed CVEs)
