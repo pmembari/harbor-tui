@@ -69,6 +69,7 @@ RUN case "$INSTALL_VSCODE" in \
 RUN useradd --create-home --uid 1000 tui && mkdir -p /workspace && \
     chown -R tui:tui /workspace
 USER tui
+ENV HOME=/home/tui
 WORKDIR /workspace
 
 # The host Kitty terminal interprets the images written through the TTY.
