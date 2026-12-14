@@ -429,7 +429,7 @@ def _raster_png(entries, spec):
         band, meta, name = arrays[0]
         palette = _classification_colors(meta, name)
         if palette:
-            raw = np.asarray(band.filled(-99999))
+            raw = np.asarray(band.astype(np.int32).filled(-99999))
             rgb = np.zeros((SIZE, SIZE, 3), dtype=np.uint8)
             for value, color in palette.items():
                 rgb[raw == value] = color
