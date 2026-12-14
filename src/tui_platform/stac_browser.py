@@ -1720,7 +1720,7 @@ class StacBrowser(Vertical):
         x = (event.screen_x - region.x + .5)*image.width/region.width
         y = (event.screen_y - region.y + .5)*image.height/region.height
         action = hit_test(x,y)
-        return action, y if action else None
+        return (action, y) if action else None
 
     def on_mouse_move(self, event):
         if getattr(self,"_nav_dragging",False):
