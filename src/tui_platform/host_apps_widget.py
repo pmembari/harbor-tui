@@ -1,79 +1,168 @@
-"""Searchable host application catalogue displayed beside the embedded IDE."""
+"""Responsive, searchable application icon launcher for Kitty and Docker.
+
+One page of icon tiles is mounted at a time to bound terminal graphics memory.
+The Docker catalogue is read-only and never executes host applications.
+"""
 from __future__ import annotations
 
+import math
 import os
 
+from textual import events
 from textual.app import ComposeResult
-from textual.containers import Vertical, Horizontal
-from textual.widgets import Button, DataTable, Input, Static
+from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+from textual.widgets import Button, Input, Static
 
+from .app_icons import image_for_app
 from .host_apps import list_applications, launch_host_application
+
+PAGE_SIZE = 48
+
+
+class AppIconTile(Vertical, can_focus=True):
+    DEFAULT_CSS = """
+    AppIconTile { height: 10; min-width: 13; padding: 0 1;
+                  background: transparent; border: round transparent; }
+    AppIconTile:hover, AppIconTile:focus { background: #233848;
+                                           border: round #4aaac6; }
+    AppIconTile .app-image { height: 6; width: 100%; content-align: center middle; }
+    AppIconTile .app-name { height: 2; width: 100%; text-align: center;
+                            color: #e0edf5; }
+    """
+
+    def __init__(self, owner, item, **kwargs):
+        super().__init__(**kwargs)
+        self.owner = owner
+        self.item = item
+
+    def compose(self):
+        from .aws.app import TGPImage, SixelImage, native_backend
+        backend = native_backend()
+        kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+        if kind is not None:
+            yield kind(image_for_app(self.item), classes="app-image")
+        else:
+            yield Static("▣", classes="app-image")
+        name = self.item["name"]
+        if len(name) > 25:
+            name = name[:22] + "…"
+        yield Static(name, classes="app-name", markup=False)
+
+    def on_click(self, event: events.Click):
+        event.stop()
+        self.owner.select(self.item)
+
+    def on_key(self, event: events.Key):
+        if event.key in ("enter", "space"):
+            event.stop()
+            self.owner.select(self.item)
+            self.owner.launch_selected()
 
 
 class HostAppsCatalog(Vertical):
     DEFAULT_CSS = """
     HostAppsCatalog { height: 1fr; min-height: 0; width: 100%; }
-    HostAppsCatalog #apps-search { height: 3; }
-    HostAppsCatalog #apps-table { height: 1fr; min-height: 4; width: 100%; }
+    HostAppsCatalog #apps-search { height: 3; margin-bottom: 1; }
+    HostAppsCatalog #apps-scroll { height: 1fr; min-height: 8;
+                                   overflow-y: auto; overflow-x: hidden; }
+    HostAppsCatalog #apps-grid { height: auto; min-height: 8;
+                                 grid-size: 6; grid-gutter: 1 1; }
     HostAppsCatalog #apps-actions { height: 3; }
-    HostAppsCatalog #apps-actions Button { width: 1fr; min-width: 10; }
-    HostAppsCatalog #apps-catalog-status { height: auto; min-height: 1; color: #a4bdc7; }
+    HostAppsCatalog #apps-actions Button { width: auto; min-width: 10; margin-right: 1; }
+    HostAppsCatalog #apps-catalog-status { height: auto; min-height: 1;
+                                           color: #a4bdc7; }
     """
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.items = []
         self.selected_id = None
+        self.page = 0
+        self._query = ""
+        self._columns = 6
 
     def compose(self) -> ComposeResult:
-        yield Input(placeholder="Search Calculator, QGIS, Snap, Firefox...", id="apps-search")
-        yield DataTable(id="apps-table", cursor_type="row")
+        yield Input(placeholder="Search apps · Calculator, QGIS, Firefox, Snap...", id="apps-search")
+        with VerticalScroll(id="apps-scroll"):
+            yield Grid(id="apps-grid")
         with Horizontal(id="apps-actions"):
-            yield Button("Launch", id="apps-launch", variant="primary")
+            yield Button("Open selected", id="apps-launch", variant="primary")
+            yield Button("Previous", id="apps-page-prev")
+            yield Button("Next", id="apps-page-next")
             yield Button("Refresh", id="apps-refresh")
         yield Static("Discovering installed applications...", id="apps-catalog-status", markup=False)
 
     def on_mount(self):
-        self.query_one("#apps-table", DataTable).add_columns("Application", "Source")
         self.refresh_catalog()
 
     def refresh_catalog(self):
-        self.items = list_applications()
-        self.render_catalog()
+        self.items = [self.code_space(), *[app for app in list_applications()
+                        if app.get("name", "").casefold() not in ("code space",)]]
+        self.page = 0
+        self._schedule_render()
 
-    def render_catalog(self):
-        query = self.query_one("#apps-search", Input).value.strip().casefold()
-        table = self.query_one("#apps-table", DataTable)
-        table.clear()
-        matches = [item for item in self.items
-                   if query in (item["name"] + " " + item["category"] + " " +
-                                item["source"] + " " + item.get("description", "")).casefold()]
-        self.selected_id = None
-        for item in matches[:1500]:
-            table.add_row(item["name"], item["source"], key=item["id"])
-        docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
-        self.query_one("#apps-launch", Button).disabled = docker or not bool(matches)
-        label = f"{len(matches)} applications"
-        label += " · Host list (launch on Ubuntu from native Kitty)" if docker else " · Double-click or select Launch"
-        if not matches:
-            label = "No matching desktop applications. Refresh after installing apps."
-        self.query_one("#apps-catalog-status", Static).update(label)
+    @staticmethod
+    def code_space():
+        return {"id": "__code_space__", "name": "Code Space",
+                "description": "Embedded VS Code editor", "category": "Development",
+                "source": "Built in"}
+
+    def _matches(self):
+        query = self._query
+        return [app for app in self.items
+                if query in (app["name"] + " " + app.get("category", "") + " " +
+                             app.get("source", "") + " " +
+                             app.get("description", "")).casefold()]
+
+    def _schedule_render(self):
+        if self.is_mounted:
+            self.run_worker(self._render(), group="apps-icon-grid", exclusive=True)
+
+    async def _render(self):
+        matches = self._matches()
+        pages = max(1, math.ceil(len(matches) / PAGE_SIZE))
+        self.page = min(self.page, pages - 1)
+        subset = matches[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
+        grid = self.query_one("#apps-grid", Grid)
+        columns = max(2, min(9, max(1, self.size.width) // 17))
+        if self._columns != columns:
+            self._columns = columns
+        grid.styles.grid_size_columns = columns
+        await grid.remove_children()
+        await grid.mount_all([AppIconTile(self, item) for item in subset])
+        in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
+        can_open = self.selected_id == "__code_space__" or not in_docker
+        self.query_one("#apps-launch", Button).disabled = not can_open or not subset
+        self.query_one("#apps-page-prev", Button).disabled = self.page == 0
+        self.query_one("#apps-page-next", Button).disabled = self.page >= pages - 1
+        status = f"{len(matches)} apps · Page {self.page + 1}/{pages}"
+        if in_docker:
+            status += " · Host apps are view-only inside Docker"
+        self.query_one("#apps-catalog-status", Static).update(status)
+
+    def on_resize(self, event: events.Resize):
+        columns = max(2, min(9, max(1, self.size.width) // 17))
+        if columns != self._columns:
+            self._schedule_render()
 
     def on_input_changed(self, event: Input.Changed):
         if event.input.id == "apps-search":
             event.stop()
-            self.render_catalog()
+            self._query = event.value.strip().casefold()
+            self.selected_id = None
+            self.page = 0
+            self._schedule_render()
 
-    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted):
-        if event.data_table.id == "apps-table":
-            event.stop()
-            self.selected_id = str(event.row_key.value) if event.row_key.value else None
-
-    def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        if event.data_table.id == "apps-table":
-            event.stop()
-            self.selected_id = str(event.row_key.value) if event.row_key.value else None
+    def select(self, item):
+        self.selected_id = item["id"]
+        if item["id"] == "__code_space__":
             self.launch_selected()
+            return
+        in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
+        self.query_one("#apps-launch", Button).disabled = in_docker
+        self.query_one("#apps-catalog-status", Static).update(
+            item["name"] + (" · Available on Ubuntu host" if in_docker
+                            else " · Select Open or press Enter to launch"))
 
     def on_button_pressed(self, event: Button.Pressed):
         if event.button.id == "apps-refresh":
@@ -82,14 +171,22 @@ class HostAppsCatalog(Vertical):
         elif event.button.id == "apps-launch":
             event.stop()
             self.launch_selected()
+        elif event.button.id in ("apps-page-next", "apps-page-prev"):
+            event.stop()
+            self.page += 1 if event.button.id == "apps-page-next" else -1
+            self._schedule_render()
 
     def launch_selected(self):
+        if self.selected_id == "__code_space__":
+            self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)
+            return
         if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
-            self.app.notify("This is a read-only host application list. Launch host apps from native Kitty.", severity="information")
+            self.app.notify("Host apps can be launched from native Kitty, not from Docker.",
+                            severity="information")
             return
         app = next((item for item in self.items if item["id"] == self.selected_id), None)
         if app is None:
-            self.app.notify("Select an installed application first.", severity="warning")
+            self.app.notify("Select an app icon first.", severity="warning")
             return
         try:
             launch_host_application(app)
