@@ -1841,6 +1841,9 @@ class StacBrowser(Vertical):
         """One-page, JSON-safe snapshot for the local Chromium surface."""
         size = display_page_size(self.document)
         start = self.page_index * size
+        selected = self.selected_index
+        if selected is None or selected < start or selected >= start + size:
+            selected = start if start < len(self.rows) else -1
         items = []
         for i in range(start, min(start + size, len(self.rows))):
             row = self.rows[i]
@@ -1859,15 +1862,25 @@ class StacBrowser(Vertical):
                         break
                     except ValueError:
                         continue
+            # Only transfer the full STAC JSON for the focused row. Sending
+            # 50 complete geometries and asset dictionaries on every click is
+            # expensive and unnecessary for the thumbnail list.
+            if i == selected:
+                view_details = details
+            else:
+                props = details.get("properties") or {}
+                view_details = {
+                    "collection": details.get("collection"),
+                    "properties": {k: props[k] for k in (
+                        "datetime", "start_datetime", "platform", "eo:cloud_cover")
+                        if k in props},
+                }
             items.append({
                 "index": i, "id": str(details.get("id") or row["title"]),
-                "href": row["href"], "kind": row["kind"], "details": details,
-                "thumbnail": preview_url,
+                "href": row["href"], "kind": row["kind"],
+                "details": view_details, "thumbnail": preview_url,
             })
         total = max(1, (len(self.rows) + size - 1) // size)
-        selected = self.selected_index
-        if selected is None or selected < start or selected >= start + size:
-            selected = items[0]["index"] if items else -1
         return {
             "items": items, "page": self.page_index + 1,
             "pages": total, "more": bool(self.next_batch_url),
