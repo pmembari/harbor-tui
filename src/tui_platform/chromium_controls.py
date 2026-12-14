@@ -200,6 +200,22 @@ BUTTON_SETS = {
 }
 
 
+def display_label(control_id: str, label: str) -> str:
+    """Strip legacy arrow glyphs when the SVG already communicates the action."""
+    value = str(label or "").strip()
+    if value in ("×", "✕", "✖", "X"):
+        return "Close"
+    if value in ("‹", "←"):
+        return "Previous"
+    if value in ("›", "→"):
+        return "Next"
+    for prefix in ("← ", "→ ", "‹ ", "› ", "▣ ", "◈ ", "▢ ", "⚲ "):
+        if value.startswith(prefix):
+            value = value[len(prefix):].strip()
+    return value or control_id.replace("-", " ").title()
+
+
+
 def svg_icon(name: str) -> str:
     """Return a locally bundled, non-interactive SVG for Chromium markup."""
     paths = ICON_PATHS.get(name, ICON_PATHS["info"])
@@ -475,7 +491,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 runtime["pages"] += 1
             if self.group == "auto":
                 self._automatic_buttons = tuple(
-                    (button.id, button.label.plain,
+                    (button.id, display_label(button.id, button.label.plain),
                      icon_for_action(button.id, button.label.plain),
                      "primary" if button.variant == "primary" else "utility")
                     for button in self._native_buttons())
