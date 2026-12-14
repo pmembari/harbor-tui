@@ -196,12 +196,11 @@ class HostAppsCatalog(Vertical):
         if not self.is_mounted:
             return
         self._chromium_icons.update(rendered)
-        from .aws.app import TGPImage, SixelImage
         grid = self.query_one("#apps-grid", Grid)
         for tile in grid.query(AppIconTile):
             enhanced = self._chromium_icons.get(tile.item["id"])
             if enhanced is not None:
-                image_widgets = tile.query(TGPImage, SixelImage)
+                image_widgets = tile.query(".app-image")
                 if image_widgets:
                     image_widgets.first().image = enhanced
 
