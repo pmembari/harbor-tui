@@ -698,6 +698,13 @@ class PlatformWorkspace(AwsBrowser):
                 except (OSError, RuntimeError, TimeoutError):
                     # Theme servers must never prevent offline editing.
                     self.notify("Croft theme setup unavailable; opening the editor with its existing theme.", severity="warning", timeout=7)
+            # Default suggestion settings only; do not override existing
+            # language-extension toggles, user settings or external binaries.
+            from .croft_code_intelligence import prepare_completion_preferences
+            try:
+                await asyncio.to_thread(prepare_completion_preferences)
+            except (OSError, RuntimeError, ValueError):
+                self.notify("Code completion preferences could not be initialized.", severity="warning", timeout=7)
             self._croft_install_status("", state="idle")
             # Textual releases the alternate screen/input modes while Croft
             # receives the original tty, not a second GUI or screenshot stream.
