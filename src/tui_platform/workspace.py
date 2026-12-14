@@ -207,7 +207,7 @@ class PlatformWorkspace(AwsBrowser):
     CSS = AwsBrowser.CSS + """
     #bar-platform { height: 4; background: #171d25; padding: 0 1; }
     #bar-platform Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
-    #icon-harbor-platform, #icon-aws-platform { width: 5; height: 3; margin-right: 1; }
+    #icon-harbor-platform, #icon-aws-platform, #icon-stac-platform { width: 5; height: 3; margin-right: 1; }
     #bar-platform Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
     #title-platform { width: 1fr; color: #94a3b8; content-align: left middle; }
     #auth-toggle { min-width: 21; }
@@ -372,7 +372,10 @@ class PlatformWorkspace(AwsBrowser):
                 if image_type is not None:
                     yield image_type(icon_platform(name), id="icon-" + name + "-platform")
                 yield Button(("⚓ " if name == "harbor" else "▣ ") + title, id=name + "-platform")
-            stac_button = Button("◉ STAC", id="stac-open")
+            from .toolbar_icons import toolbar_icon
+            if image_type is not None:
+                yield image_type(toolbar_icon("stac"), id="icon-stac-platform")
+            stac_button = Button("STAC", id="stac-open")
             stac_button.tooltip = "Browse STAC catalogs and APIs without installing a web application."
             yield stac_button
             yield Static("Data Workspace", id="title-platform")
@@ -578,7 +581,7 @@ class PlatformWorkspace(AwsBrowser):
 
     def on_click(self, event: events.Click):
         widget = event.widget
-        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform"):
+        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform", "icon-stac-platform"):
             self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
 
     def switch_platform(self, target):
