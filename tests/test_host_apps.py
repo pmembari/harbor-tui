@@ -103,3 +103,27 @@ def test_desktop_icon_data_is_safe_for_read_only_container(tmp_path):
     assert "Exec" not in apps[0]
     assert image_for_app(apps[0]).size == (64, 64)
     assert placeholder("Code Space", code_space=True).size == (64, 64)
+
+
+def test_apps_grid_uses_borderless_icons_and_dark_geospatial_plate():
+    root = Path(__file__).parents[1]
+    widget = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    plate = (root / "src/tui_platform/geo_apps_plate.py").read_text()
+    artwork = (root / "src/tui_platform/app_icons.py").read_text()
+    assert "yield GeoAppsPlate(id=\"apps-geo-plate\")" in widget
+    assert "layers: cartography icons" in widget
+    assert "layer: icons" in widget
+    assert "background: transparent; border: none" in widget
+    assert "layer: cartography" in plate
+    assert "math.sin" in plate and "math.cos" in plate
+    assert 'Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))' in artwork
+
+
+def test_code_space_and_missing_icon_backgrounds_are_transparent():
+    from tui_platform.app_icons import placeholder
+    for code_space in (False, True):
+        icon = placeholder("Code Space" if code_space else "QGIS",
+                           code_space=code_space)
+        assert icon.getpixel((0, 0))[3] == 0
+        assert icon.getpixel((63, 63))[3] == 0
+        assert icon.getbbox() is not None
