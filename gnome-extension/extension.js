@@ -2,7 +2,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const IFACE = '<node><interface name="org.tuiplatform.Dock"><method name="Attach"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="Visible"><arg type="b" direction="in"/></method><method name="Detach"/></interface></node>';
+const IFACE = '<node><interface name="org.tuiplatform.Dock"><method name="Attach"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="Visible"><arg type="b" direction="in"/></method><method name="Detach"/><method name="Status"><arg type="s" direction="out"/></method></interface></node>';
 export default class Dock extends Extension {
     enable() {
         this.visible = false;
@@ -16,6 +16,7 @@ export default class Dock extends Extension {
     Attach(host, ide, x,y,w,h) {
         this.hostToken=host; this.ideToken=ide; this.rect=[x,y,w,h]; this.visible=true;
     }
+    Status() { return this.status || 'Waiting for attachment'; }
     Visible(value) { this.visible=value; }
     Detach() { if(this.ide) this.ide.unminimize(); this.hostToken=null; this.ideToken=null; this.ide=null; }
     sync() {
@@ -23,12 +24,14 @@ export default class Dock extends Extension {
         const windows=global.get_window_actors().map(a=>a.meta_window);
         const host=windows.find(w=>(w.get_title()||'').includes(this.hostToken));
         const ide=windows.find(w=>(w.get_title()||'').includes(this.ideToken));
-        if(!ide) return;
+        if(!ide) { this.status='IDE window not found'; return; }
         this.ide=ide;
-        if(!host || host.minimized || !this.visible || host.get_workspace()!==global.workspace_manager.get_active_workspace()) {
+        if(!host) { this.status='Kitty host not found'; return; }
+        if(host.minimized || !this.visible || host.get_workspace()!==global.workspace_manager.get_active_workspace()) {
             if(!ide.minimized) ide.minimize();
             return;
         }
+        this.status='Both windows found';
         if(ide.minimized) ide.unminimize();
         const r=host.get_frame_rect();
         const [x,y,w,h]=this.rect;
