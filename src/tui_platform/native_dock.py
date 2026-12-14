@@ -6,7 +6,7 @@ from textual.containers import Vertical, Horizontal
 from textual.widgets import Static, Button
 
 class NativeDock(Vertical):
-    DEFAULT_CSS = "NativeDock { height: 1fr; } NativeDock Horizontal { height: 3; }"
+    DEFAULT_CSS = "NativeDock { height: 1fr; } NativeDock Horizontal { height: 3; } NativeDock #dock-status { height: 1; } NativeDock #dock-viewport { height: 1fr; width: 100%; }"
     def __init__(self, root, executable="code", picker_only=False):
         super().__init__()
         self.root=root
@@ -24,7 +24,8 @@ class NativeDock(Vertical):
             yield Button("Apps ▾",id="dock-apps")
             yield Button("VS Code runtimes",id="dock-runtimes")
             yield Static("Native IDE | GNOME Wayland")
-        yield Static("Connecting to GNOME docking extension...",id="dock-status")
+        yield Static("Select an application",id="dock-status")
+        yield Static("",id="dock-viewport")
     async def call(self,method,*args):
         proc=await asyncio.create_subprocess_exec("gdbus","call","--session","--dest","org.gnome.Shell","--object-path","/org/tuiplatform/Dock","--method","org.tuiplatform.Dock."+method,*map(str,args),stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
         try:
@@ -38,6 +39,7 @@ class NativeDock(Vertical):
         return out.decode(errors="replace").strip()
     def on_mount(self):
         if self.picker_only:
+            self.query_one("#dock-viewport").display=False
             from .desktop_apps import DesktopPicker
             self.mount(DesktopPicker(self))
         else:
@@ -96,7 +98,9 @@ class NativeDock(Vertical):
             visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen)
             if self.query("DesktopPicker") or self.query("RuntimeSettings"):
                 visible=False
-            r=self.region
+            viewport=self.query_one("#dock-viewport",Static)
+            viewport.display=not bool(self.query("DesktopPicker") or self.query("RuntimeSettings"))
+            r=viewport.region
             size=self.app.size
             if not size.width or not size.height:
                 return
@@ -106,7 +110,12 @@ class NativeDock(Vertical):
                 menu=menus.first().region
                 if menu.width and menu.x>r.x:
                     width=min(width,menu.x-r.x)
-            rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(max(1,width)*1000/size.width),round(max(1,r.height-3)*1000/size.height))
+            left=max(0,r.x)
+            top=max(0,r.y)
+            right=min(size.width,r.x+width)
+            bottom=min(size.height,r.y+r.height)
+            visible=visible and right>left and bottom>top
+            rect=(round(left*1000/size.width),round(top*1000/size.height),round(right*1000/size.width)-round(left*1000/size.width),round(bottom*1000/size.height)-round(top*1000/size.height))
             state=(visible,rect)
             if state!=self.last:
                 if visible:
@@ -115,7 +124,7 @@ class NativeDock(Vertical):
                     await self.call("Visible","false")
                 self.last=state
             status=await self.call("Status")
-            self.attached="Dock attached:" in status or "Both windows found" in status
+            self.attached="Dock tracking v2:" in status or "Dock attached:" in status or "Both windows found" in status
             self.query_one("#dock-status",Static).update(status)
         except Exception as exc:
             self.last=None
@@ -143,6 +152,7 @@ class NativeDock(Vertical):
         if picker:
             await picker.first().remove()
         self.ready=False
+        self.query_one("#dock-viewport").display=True
         if self.picker_only:
             self.picker_only=False
             if app is None:
@@ -209,8 +219,9 @@ class NativeDock(Vertical):
         if event.button.id=="dock-close":
             event.stop()
             self.ready=False
+            self.query_one("#dock-viewport").display=False
             try:
-                await self.call("Detach")
+                await self.call("Visible","false")
             except OSError:
                 pass
             from .desktop_apps import DesktopPicker
