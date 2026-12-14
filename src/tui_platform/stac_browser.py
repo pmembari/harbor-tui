@@ -2218,7 +2218,11 @@ class StacBrowser(Vertical):
         self._undo_history.clear()
         self.current_url = url
         self.document = document
-        self.map_doc = {"type": "FeatureCollection", "features": []} if isinstance(document.get("features"), list) else document
+        # Show a bounded set of acquired-item footprints immediately on the
+        # map, without forcing a large collection download or tile refresh.
+        features = document.get("features")
+        self.map_doc = ({"type":"FeatureCollection","features":features[:150]}
+                        if isinstance(features, list) else document)
         # Preserve a search endpoint across result pages, but not across hosts.
         if self.search_url and urlsplit(self.search_url).hostname != urlsplit(url).hostname:
             self.search_url = ""
