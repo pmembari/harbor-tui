@@ -200,6 +200,8 @@ for _name, _method in vars(HarborBrowser).items():
         setattr(HarborPane, _name, _method)
 
 
+from .shortcut_settings import load as load_shortcuts, ShortcutSettings
+
 class PlatformWorkspace(AwsBrowser):
     """A permanent explorer with two in-place backends and one auth dropdown."""
 
@@ -232,14 +234,14 @@ class PlatformWorkspace(AwsBrowser):
     """
     BINDINGS = [
         *AwsBrowser.BINDINGS,
-        Binding("ctrl+f", "find_text", "Find", priority=True),
-        Binding("ctrl+shift+f", "find_global", "Find all", priority=True),
-        Binding("ctrl+shift+p", "find_actions", "Actions", priority=True),
-        Binding("ctrl+1", "harbor_platform", "Harbor"),
-        Binding("ctrl+2", "aws_platform", "S3"),
-        Binding("ctrl+4", "code_platform", "Code"),
-        Binding("ctrl+3", "stac_platform", "STAC"),
-        Binding("ctrl+a", "toggle_auth", "Authentication"),
+        Binding(load_shortcuts()["find_text"], "find_text", "Find", priority=True),
+        Binding(load_shortcuts()["find_global"], "find_global", "Find all", priority=True),
+        Binding(load_shortcuts()["find_actions"], "find_actions", "Actions", priority=True),
+        Binding(load_shortcuts()["harbor_platform"], "harbor_platform", "Harbor"),
+        Binding(load_shortcuts()["aws_platform"], "aws_platform", "S3"),
+        Binding(load_shortcuts()["code_platform"], "code_platform", "Code"),
+        Binding(load_shortcuts()["stac_platform"], "stac_platform", "STAC"),
+        Binding(load_shortcuts()["toggle_auth"], "toggle_auth", "Authentication"),
         Binding("m", "harbor_manage", "Harbor operations"),
         Binding("t", "harbor_tree", "Harbor tree"),
         Binding("p", "harbor_pull", "Harbor pull"),
@@ -382,6 +384,7 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
             yield Button("History", id="diagnostic-history")
+            yield Button("Shortcuts", id="shortcut-settings")
             yield Button("Copy diagnostics", id="copy-diagnostics")
             yield Button("Authentication ▾", id="auth-toggle")
         with VerticalScroll(id="auth-panel"):
@@ -672,6 +675,9 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "shortcut-settings":
+            self.push_screen(ShortcutSettings())
+            return
         if name == "code-platform":
             self.switch_platform("code")
             return
