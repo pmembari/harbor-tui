@@ -56,6 +56,6 @@ def test_build_workflow_pins_user_owned_croft_fork():
     workflow = (Path(__file__).parents[1]
                 / ".github/workflows/croft-native-extensions.yml").read_text()
     assert "repository: pmembari/croft" in workflow
-    assert "ref: 70e4caf7933d7e6d0390f4215d970279326404b3" in workflow
+    assert "ref: 79583f094eef163b1663e6203b378df615ac7a10" in workflow
     assert "cargo test --locked --bin croft chromium_ui::tests" in workflow
     assert icon_installer.UI_TAG in workflow
