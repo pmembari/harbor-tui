@@ -2,7 +2,7 @@ name: STAC graphical inspector smoke
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, 'refactor/modular-architecture']
     paths:
       - 'src/tui_platform/stac_browser.py'
       - 'src/tui_platform/stac_nav_graphic.py'
