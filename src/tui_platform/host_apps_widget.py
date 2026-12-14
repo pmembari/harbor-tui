@@ -227,15 +227,28 @@ class HostAppsCatalog(Vertical):
                 return
             await grid.mount_all([AppIconTile(self, item) for item in subset[start:start + 8]])
             await asyncio.sleep(0)
+        # The Apps workspace can disappear while an icon page is mounting
+        # (e.g. launching Code Space). A cancelled worker must never query
+        # controls whose parent has already been torn down.
+        if not self.is_mounted:
+            return
+        from textual.css.query import NoMatches
+        try:
+            launch = self.query_one("#apps-launch", Button)
+            previous = self.query_one("#apps-page-prev", Button)
+            following = self.query_one("#apps-page-next", Button)
+            catalog_status = self.query_one("#apps-catalog-status", Static)
+        except NoMatches:
+            return
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
         can_open = self.selected_id == "__code_space__" or not in_docker
-        self.query_one("#apps-launch", Button).disabled = not can_open or not subset
-        self.query_one("#apps-page-prev", Button).disabled = self.page == 0
-        self.query_one("#apps-page-next", Button).disabled = self.page >= pages - 1
+        launch.disabled = not can_open or not subset
+        previous.disabled = self.page == 0
+        following.disabled = self.page >= pages - 1
         status = f"{len(matches)} apps · Page {self.page + 1}/{pages}"
         if in_docker:
             status += " · Host apps are view-only inside Docker"
-        self.query_one("#apps-catalog-status", Static).update(status)
+        catalog_status.update(status)
 
     def on_resize(self, event: events.Resize):
         columns = max(2, min(10, max(1, self.size.width) // 14))
