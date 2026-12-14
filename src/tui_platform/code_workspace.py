@@ -171,6 +171,8 @@ class CodeWorkspace(Vertical):
         with Horizontal():
             yield Button("Neovim", id="code-neovim")
             yield Button("Code Desktop", id="code-desktop")
+            yield Button("Install code-server", id="code-server-install")
+            yield Button("Open code-server", id="code-server-open")
             yield Button("OpenCode", id="code-agent")
         with Horizontal():
             yield Input(placeholder="Local file path", id="code-path")
@@ -443,6 +445,40 @@ class CodeWorkspace(Vertical):
         except Exception:
             editor.language = None
 
+    def code_server_binary(self):
+        local = Path.home()/".local/bin/code-server"
+        return shutil.which("code-server") or (str(local) if local.is_file() else None)
+
+    def launch_code_server(self):
+        import webbrowser
+        import socket
+        import secrets
+        root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
+        if not root.is_dir():
+            raise ValueError("Choose an existing project directory.")
+        executable = self.code_server_binary()
+        if not executable:
+            self.status("Install code-server first using the installation button.")
+            return
+        if getattr(self, "server_process", None) and self.server_process.poll() is None:
+            webbrowser.open(self.server_url)
+            return
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = os.environ.copy()
+        env["PASSWORD"] = secrets.token_urlsafe(24)
+        self.server_url = f"http://127.0.0.1:{port}/"
+        self.server_process = subprocess.Popen([executable, "--bind-addr", f"127.0.0.1:{port}", "--auth", "password", str(root)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.query_one("#code-output", RichLog).write("code-server login password: "+env["PASSWORD"])
+        self.set_timer(2, lambda: webbrowser.open(self.server_url))
+        self.status("Starting local code-server in browser; password in Code output.")
+
+    def on_unmount(self):
+        proc = getattr(self, "server_process", None)
+        if proc and proc.poll() is None:
+            proc.terminate()
+
     def launch_ide(self, backend):
         root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
         if not root.is_dir():
@@ -487,7 +523,13 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key in ("code-neovim", "code-desktop", "code-agent"):
+            if key == "code-server-install":
+                import webbrowser
+                webbrowser.open("https://coder.com/docs/code-server/install")
+                self.status("Follow the official installation instructions, then Open code-server.")
+            elif key == "code-server-open":
+                self.launch_code_server()
+            elif key in ("code-neovim", "code-desktop", "code-agent"):
                 self.launch_ide(key.removeprefix("code-"))
             elif key == "code-runtime-toggle":
                 panel = self.query_one("#code-runtime-options")
