@@ -17,6 +17,7 @@ from textual.containers import Vertical
 from textual.widgets import Static
 
 from .chromium_theme import CHROMIUM_CSS
+from .chromium_controls import markup_for_icons
 
 
 PAGE_HTML = r"""<!doctype html>
@@ -347,6 +348,8 @@ for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","
 </script></body></html>"""
 # Keep Chromium-rendered controls aligned with the terminal design tokens.
 PAGE_HTML = PAGE_HTML.replace("</style></head>", CHROMIUM_CSS + "</style></head>")
+# All static and lazily generated controls receive offline SVG icons.
+PAGE_HTML = PAGE_HTML.replace("</body></html>", markup_for_icons() + "</body></html>")
 
 
 
