@@ -1702,8 +1702,13 @@ class StacBrowser(Vertical):
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
             source = self.map_doc
             geometry = footprints(source)
-            image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [])
-            if self.map_doc is not source:
+            layer = self._preview_layer
+            texture = None
+            if self.map_mode == "3D" and layer is not None:
+                from .stac_preview_layer import terrain_texture
+                texture = await asyncio.to_thread(terrain_texture, layer)
+            image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [], texture)
+            if self.map_doc is not source or self._preview_layer is not layer:
                 return
             layer = self._preview_layer
             if (self.map_mode == "2D" and layer is not None and
@@ -2032,7 +2037,6 @@ class StacBrowser(Vertical):
                         "No georeferenced public COG could be previewed; check asset availability.")
                 else:
                     self._preview_layer = layer
-                    self.map_mode = "2D"
                     self._zoom_selection(include_preview=True, preview_row=row)
                     self.query_one("#stac-status", Static).update(
                         "Georeferenced imagery layer enabled: " + layer["source_name"])
