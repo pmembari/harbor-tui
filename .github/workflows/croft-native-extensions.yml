@@ -23,7 +23,7 @@ jobs:
         with:
           repository: pmembari/croft
           # Freeze audited Rust source so binary and SHA-256 are reproducible.
-          ref: 70e4caf7933d7e6d0390f4215d970279326404b3
+          ref: 79583f094eef163b1663e6203b378df615ac7a10
           path: croft-src
           persist-credentials: false
       - name: Verify native Croft UI and bundled palette
@@ -83,7 +83,7 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
               --title "Croft native Chromium-style controls v0.2.264-r1" \
-              --notes "Built from pmembari/croft commit 70e4caf. Native vector icon tiles, compact buttons, aligned STAC palette. No embedded Chromium runtime."
+              --notes "Built from pmembari/croft commit 79583f0. Native vector icon tiles, compact buttons, aligned STAC palette. No embedded Chromium runtime."
           fi
           gh release upload "$tag" \
             croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz \
