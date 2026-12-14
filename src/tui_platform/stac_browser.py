@@ -615,6 +615,13 @@ class StacHoverMenu(Vertical):
         self._close_timer = None
 
     def compose(self):
+        from .aws.app import TGPImage, SixelImage, native_backend
+        from .toolbar_icons import toolbar_icon
+        backend = native_backend()
+        image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+        name = {"◈": "view", "⬠": "aoi", "▤": "items", "⚒": "tools"}.get(self.menu_label)
+        if image_type is not None and name:
+            yield image_type(toolbar_icon(name), classes="stac-menu-art")
         yield Button(self.menu_label + " ▾", classes="stac-menu-trigger")
 
     def on_mount(self):
@@ -636,7 +643,7 @@ class StacHoverMenu(Vertical):
                     sibling._set_open(False)
         self.set_class(opened, "menu-open")
         for child in self.children:
-            if not child.has_class("stac-menu-trigger"):
+            if not child.has_class("stac-menu-trigger") and not child.has_class("stac-menu-art"):
                 child.display = opened
         self.query_one(".stac-menu-trigger", Button).label = self.menu_label + (" ▴" if opened else " ▾")
 
@@ -659,6 +666,11 @@ class StacHoverMenu(Vertical):
             event.stop()
             self._set_open(False)
             self.query_one(".stac-menu-trigger").focus()
+
+    def on_click(self, event):
+        if event.widget is not None and event.widget.has_class("stac-menu-art"):
+            event.stop()
+            self._set_open(not self.has_class("menu-open"))
 
     def on_button_pressed(self, event):
         if event.button.has_class("stac-menu-trigger"):
@@ -803,6 +815,7 @@ class StacBrowser(Vertical):
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
     #stac-map-controls { layer: menus; dock: right; width: 16; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
     StacHoverMenu { width: 1fr; height: auto; background: #263238; border: round #46565e; }
+    StacHoverMenu .stac-menu-art { width: 100%; height: 3; }
     StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
     StacHoverMenu Button:hover { background: #40515a; }
     StacHoverMenu.menu-open { background: #263238; }
