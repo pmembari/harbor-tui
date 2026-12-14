@@ -59,12 +59,9 @@ def _read_icon(path):
         with stream:
             with Image.open(stream) as image:
                 image.load()
-                image.thumbnail((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
-                output = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
-                output.alpha_composite(image.convert("RGBA"),
-                                       ((ICON_SIZE - image.width) // 2,
-                                        (ICON_SIZE - image.height) // 2))
-                return output
+                # Normalize before exporting the host snapshot so native
+                # Kitty and the Docker catalog share the exact same geometry.
+                return normalize_icon(image)
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
 
@@ -94,7 +91,13 @@ def normalize_icon(image, *, target=ICON_SIZE, content_fraction=0.76):
         return output
     cropped = image.crop(bounds)
     extent = max(1, round(target * content_fraction))
-    cropped.thumbnail((extent, extent), Image.Resampling.LANCZOS)
+    # thumbnail() only *shrinks*. Small SVG marks and low-resolution desktop
+    # icons must also be enlarged or they render much smaller than other apps.
+    scale = min(extent / cropped.width, extent / cropped.height)
+    width = max(1, min(extent, round(cropped.width * scale)))
+    height = max(1, min(extent, round(cropped.height * scale)))
+    if cropped.size != (width, height):
+        cropped = cropped.resize((width, height), Image.Resampling.LANCZOS)
     output.alpha_composite(
         cropped, ((target - cropped.width) // 2, (target - cropped.height) // 2))
     return output
