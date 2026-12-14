@@ -1,0 +1,427 @@
+"""Headless-Chromium raster controls embedded inside the single Kitty screen.
+
+The existing Textual Buttons remain the authoritative action targets. This
+widget only draws and hit-tests SVG icon buttons; no credentials, URLs, or
+resource metadata enter the Chromium page. If graphics or Chromium is missing,
+the original accessible Textual buttons remain visible and functional.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import time
+
+from PIL import Image
+from textual import events
+from textual.containers import Horizontal
+from textual.widgets import Button, Static
+
+from .chromium_theme import CHROMIUM_CSS
+
+
+# Original local vector glyphs, using a consistent 24x24/round-stroke style.
+# No remote icon font, browser window, CDN or network request is required.
+ICON_PATHS = {
+    "container": '<path d="M4 5h16v14H4z"/><path d="M4 10h16M8 5v5M12 5v5M16 5v5"/><path d="M8 15h3"/>',
+    "database": '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    "satellite": '<path d="m6 11 7 7M8 6l10 10M5 8l3-3 11 11-3 3z"/><path d="M3 3l4 4M17 17l4 4M3 10l4-4M14 20l4-4"/>',
+    "grid": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    "search": '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/>',
+    "zap": '<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>',
+    "shield": '<path d="M12 2 4.5 5v6.2C4.5 16 7.6 19.7 12 22c4.4-2.3 7.5-6 7.5-10.8V5z"/><path d="m9 12 2 2 4-4"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+    "folder": '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v3"/><path d="M3 11h18l-3 9H6z"/>',
+    "map": '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/>',
+    "layers": '<path d="m12 2 9 5-9 5-9-5zM3 12l9 5 9-5M3 17l9 5 9-5"/>',
+    "calendar": '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2"/>',
+    "arrow-left": '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+    "undo": '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 1 1-6 9"/>',
+    "close": '<path d="M5 5 19 19M19 5 5 19"/>',
+    "maximize": '<path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/>',
+    "eye": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    "download": '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
+    "copy": '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+    "filter": '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+    "refresh": '<path d="M20 6v6h-6M4 18v-6h6"/><path d="M5 10a8 8 0 0 1 14-4l1 6M4 12l1 6a8 8 0 0 0 14-4"/>',
+    "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1m0-14.2L17 7M7 17l-2.1 2.1"/>',
+    "chevron": '<path d="m6 9 6 6 6-6"/>',
+    "cloud": '<path d="M6 19a4 4 0 0 1-1-7.9A7 7 0 0 1 18 9a5 5 0 0 1 1 10z"/>',
+    "key": '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9 2 2-2 2 1 1-2 2-2-2-4 4"/>',
+    "check": '<path d="m4 12 5 5L20 6"/>',
+    "trash": '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
+}
+
+BUTTON_SETS = {
+    "top": (
+        ("harbor-platform", "Harbor", "container", "nav"),
+        ("aws-platform", "S3", "database", "nav"),
+        ("stac-open", "STAC", "satellite", "nav"),
+        ("code-platform", "Apps", "grid", "nav"),
+        ("global-find", "Find", "search", "utility"),
+        ("context-actions", "Actions", "zap", "utility"),
+        ("workspace-info", "Information", "info", "utility"),
+        ("auth-toggle", "Authentication", "shield", "utility"),
+    ),
+    "stac": (
+        ("stac-open-url", "Open", "folder", "primary"),
+        ("stac-auth", "Auth", "shield", "utility"),
+        ("stac-search-toggle", "Search", "search", "utility"),
+        ("stac-geokit", "GeoKit", "layers", "utility"),
+        ("stac-map-toggle", "Map", "map", "utility"),
+        ("stac-focus-map", "Focus", "maximize", "utility"),
+        ("stac-back", "Back", "arrow-left", "utility"),
+        ("stac-undo", "Undo", "undo", "utility"),
+        ("stac-close", "Close", "close", "utility"),
+    ),
+    "auth": (
+        ("auth-connect", "Connect", "check", "primary"),
+        ("auth-previous", "Previous", "undo", "utility"),
+        ("auth-clear-history", "Clear history", "trash", "utility"),
+        ("auth-configure", "AWS configure", "settings", "utility"),
+        ("auth-sso", "SSO login", "key", "utility"),
+        ("auth-close", "Close", "close", "utility"),
+    ),
+}
+
+
+def svg_icon(name: str) -> str:
+    """Return a locally bundled, non-interactive SVG for Chromium markup."""
+    paths = ICON_PATHS.get(name, ICON_PATHS["info"])
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
+            'viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" '
+            'aria-hidden="true">' + paths + '</svg>')
+
+
+def markup_for_icons() -> str:
+    """Inject consistent SVG glyphs into all STAC inspector HTML buttons.
+
+    MutationObserver handles lazily added COG asset controls. Labels remain
+    ordinary DOM text and existing action IDs are never modified.
+    """
+    icons = {
+        "back": "arrow-left", "fit": "maximize", "layer": "layers",
+        "open": "folder", "clear": "trash", "sort": "map",
+        "go": "arrow-left", "filterButton": "filter",
+        "asset-preview": "eye", "asset-layer": "layers",
+        "Preview": "eye", "Render on map": "layers",
+    }
+    return (
+        "<style>button.has-svg-icon{display:inline-flex;align-items:center;"
+        "justify-content:center;gap:6px;white-space:nowrap}"
+        "button.has-svg-icon>svg{flex:none}</style><script>"
+        "const __icons=" + json.dumps({key: svg_icon(value) for key, value in icons.items()}) + ";"
+        "function decorateButtons(){for(const b of document.querySelectorAll('button')){"
+        "if(b.classList.contains('has-svg-icon'))continue;"
+        "const key=b.dataset.stacAction||b.id||b.textContent.trim();"
+        "const svg=__icons[key];if(!svg)continue;"
+        "b.classList.add('has-svg-icon');b.insertAdjacentHTML('afterbegin',svg);"
+        "}}"
+        "new MutationObserver(decorateButtons).observe(document.body,"
+        "{subtree:true,childList:true});decorateButtons();"
+        "</script>"
+    )
+
+
+HTML_TEMPLATE = r"""<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{background:#151d25;color:#e9f1f5;font:12px system-ui,"DejaVu Sans",sans-serif}
+.bar{width:100%;height:100%;display:flex;align-items:center;gap:5px;padding:4px 8px}
+button{height:30px;min-height:30px;display:inline-flex;gap:6px;align-items:center;
+  justify-content:center;padding:0 10px;white-space:nowrap;font-size:12px;border-radius:8px;
+  flex:none;cursor:pointer;user-select:none}
+button svg{width:16px;height:16px;flex:none}
+button.nav{background:transparent;border-color:transparent;color:#bfd0d9}
+button.active,button.open{background:#204b4d;color:#e9f1f5;border-color:#487e7d}
+button.primary{background:#204b4d;border-color:#66d9c8}
+button:hover{background:#30424e;border-color:#536f7e}
+button:active{background:#386b70}
+button:disabled{opacity:.42;cursor:default}
+.grow{flex:1;min-width:0}
+.separator{width:1px;height:18px;background:#405360;flex:none;margin:0 2px}
+.status{color:#9eb0bd;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status .dot{color:#66d9c8}
+@media(max-width:930px){button.utility .caption{display:none}button.utility{padding:0 9px}}
+@media(max-width:570px){button.nav .caption{display:none}button.nav{padding:0 8px}.status{display:none}}
+__THEME__
+</style></head><body><div class="bar" id="controls" role="toolbar" aria-label="Workspace commands"></div>
+<script>
+"use strict";
+const ICONS=__ICONS__;
+const BUTTONS=__BUTTONS__;
+const group=__GROUP__;
+const host=document.getElementById("controls");
+let state={active:"aws",auth:false,actions:false,connected:false,stacAuth:false};
+window.toolbarDirty=true;
+const separators=new Set(["global-find"]);
+for(const [id,label,icon,role] of BUTTONS){
+ if(group==="top" && separators.has(id)){
+  const line=document.createElement("span");line.className="separator";host.appendChild(line);
+  const grow=document.createElement("span");grow.className="grow";host.appendChild(grow);
+ }
+ const b=document.createElement("button");b.type="button";b.dataset.control=id;
+ b.className=role;b.title=label;b.setAttribute("aria-label",label);
+ const glyph=document.createElement("span");glyph.innerHTML=ICONS[icon];b.appendChild(glyph.firstElementChild);
+ const caption=document.createElement("span");caption.className="caption";caption.textContent=label;b.appendChild(caption);
+ b.onmouseenter=()=>window.toolbarDirty=true;
+ b.onmouseleave=()=>window.toolbarDirty=true;
+ b.onfocus=()=>window.toolbarDirty=true;
+ b.onblur=()=>window.toolbarDirty=true;
+ host.appendChild(b);
+}
+if(group==="top"){
+ const label=document.createElement("span");label.className="status";label.id="status";
+ label.setAttribute("aria-live","off");host.insertBefore(label,host.querySelector('[data-control="global-find"]'));
+}
+window.toolbarSet=next=>{
+ state=Object.assign({},state,next||{});
+ for(const b of host.querySelectorAll("button")){
+  const id=b.dataset.control;
+  const target={"harbor-platform":"harbor","aws-platform":"aws","stac-open":"stac","code-platform":"code"}[id];
+  b.classList.toggle("active",target===state.active);
+  b.classList.toggle("open",id==="auth-toggle"?!!state.auth:id==="context-actions"?!!state.actions:id==="stac-auth"?!!state.stacAuth:false);
+  b.disabled=!!(state.disabled&&state.disabled.includes(id));
+ }
+ const status=document.getElementById("status");
+ if(status){
+  const label={aws:"S3",harbor:"Harbor",stac:"STAC",code:"Apps"}[state.active]||"Workspace";
+  status.textContent=label+(state.active==="code"?" · Local":state.active==="stac"?" · Catalog":state.connected?" · Connected":" · Offline");
+ }
+ window.toolbarDirty=true;
+};
+window.toolbarHit=point=>{
+ const el=document.elementFromPoint(point[0],point[1])?.closest("button[data-control]");
+ return el&&!el.disabled?el.dataset.control:null;
+};
+window.toolbarFocus=()=>{
+ const el=document.activeElement?.closest("button[data-control]");
+ return el&&!el.disabled?el.dataset.control:null;
+};
+window.toolbarSet(state);
+</script></body></html>"""
+
+
+def render_html(group: str) -> str:
+    if group not in BUTTON_SETS:
+        raise ValueError("Unknown graphical control group")
+    return (HTML_TEMPLATE.replace("__THEME__", CHROMIUM_CSS)
+            .replace("__ICONS__", json.dumps({key: svg_icon(key) for key in ICON_PATHS}))
+            .replace("__BUTTONS__", json.dumps(BUTTON_SETS[group]))
+            .replace("__GROUP__", json.dumps(group)))
+
+
+class ChromiumControlStrip(Horizontal, can_focus=True):
+    """Screenshot-backed SVG buttons; post original Textual Button.Pressed messages."""
+
+    DEFAULT_CSS = """
+    ChromiumControlStrip { display: none; height: 3; min-height: 3; width: 100%; }
+    ChromiumControlStrip > #chromium-control-frame { height: 3; min-height: 3; width: 100%; }
+    #stac-toolbar ChromiumControlStrip { width: 1fr; min-width: 32; }
+    #auth-panel ChromiumControlStrip { width: 100%; }
+    """
+
+    def __init__(self, owner, group="top", **kwargs):
+        super().__init__(**kwargs)
+        if group not in BUTTON_SETS:
+            raise ValueError("Unknown Chromium button group")
+        self.owner = owner
+        self.group = group
+        self.driver = self.browser = self.page = None
+        self.viewport = (840, 44)
+        self.started = False
+        self.busy = False
+        self.last_digest = None
+        self.last_capture = 0.0
+        self._pressed = None
+        self._hover_point = None
+        self._pending_state = None
+
+    def compose(self):
+        from .aws.app import TGPImage, SixelImage, native_backend
+        backend = native_backend()
+        kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+        if kind is not None:
+            yield kind(Image.new("RGB", self.viewport, "#151d25"), id="chromium-control-frame")
+        else:
+            yield Static("Graphical controls unavailable.", id="chromium-control-frame")
+
+    def on_mount(self):
+        from .aws.app import native_backend
+        if native_backend() in ("kitty", "sixel"):
+            self.started = True
+            self.run_worker(self.start(), group="chromium-controls-start", exclusive=True)
+        self.set_interval(.24, self.capture)
+
+    def update_state(self, **state):
+        """Pass only non-sensitive UI state; no endpoint or credentials."""
+        self._pending_state = state
+
+    def _native_buttons(self):
+        for control, _, _, _ in BUTTON_SETS[self.group]:
+            button = self.owner.query_one("#" + control, Button)
+            yield button
+
+    def _toggle_native(self, shown: bool):
+        if self.group == "top":
+            self.owner.query_one("#bar-platform").display = shown
+        else:
+            for button in self._native_buttons():
+                button.display = shown
+
+    async def start(self):
+        try:
+            from playwright.async_api import async_playwright
+            self.driver = await async_playwright().start()
+            self.browser = await self.driver.chromium.launch(headless=True)
+            self.page = await self.browser.new_page(viewport={"width":840, "height":44}, device_scale_factor=1)
+            await self.page.set_content(render_html(self.group), wait_until="domcontentloaded")
+            if not self.is_mounted:
+                return
+            self.display = True
+            self._toggle_native(False)
+            if self.group == "top":
+                self.owner._render_platform()
+            self.call_after_refresh(self.capture)
+        except Exception:
+            # One failed graphical surface must never break authentication or STAC.
+            self.display = False
+            if self.is_mounted:
+                self._toggle_native(True)
+            await self._close_browser()
+
+    async def capture(self):
+        if self.busy or not self.page or not self.display:
+            return
+        if not self.parent or not self.parent.display:
+            return
+        now = time.monotonic()
+        if now - self.last_capture < .24:
+            return
+        self.busy = True
+        try:
+            widget = self.query_one("#chromium-control-frame")
+            region = widget.content_region
+            if region.width < 5 or region.height < 2:
+                return
+            size = (max(220, min(1600, region.width * 7)),
+                    max(34, min(72, region.height * 14)))
+            resized = size != self.viewport
+            if resized:
+                await self.page.set_viewport_size({"width":size[0], "height":size[1]})
+                self.viewport = size
+            if self._pending_state is not None:
+                await self.page.evaluate("(s)=>window.toolbarSet(s)", self._pending_state)
+                self._pending_state = None
+            dirty = await self.page.evaluate("window.toolbarDirty")
+            if not dirty and not resized:
+                return
+            await self.page.evaluate("window.toolbarDirty=false")
+            raw = await self.page.screenshot(type="png", timeout=4000)
+            digest = hashlib.blake2b(raw, digest_size=16).digest()
+            if digest != self.last_digest:
+                widget.image = Image.open(io.BytesIO(raw)).convert("RGB")
+                self.last_digest = digest
+            self.last_capture = now
+        except Exception:
+            # Transient viewport changes are expected during terminal resize.
+            pass
+        finally:
+            self.busy = False
+
+    def point(self, event):
+        frame = self.query_one("#chromium-control-frame")
+        region = frame.content_region
+        if not region.width or not region.height or not region.contains(event.screen_x, event.screen_y):
+            return None
+        return ((event.screen_x - region.x + .5) * self.viewport[0] / region.width,
+                (event.screen_y - region.y + .5) * self.viewport[1] / region.height)
+
+    def on_mouse_down(self, event: events.MouseDown):
+        pos = self.point(event)
+        if pos and self.page and event.button == 1:
+            event.stop()
+            self.focus()
+            self._pressed = pos
+
+    async def on_mouse_up(self, event: events.MouseUp):
+        pos, previous = self.point(event), self._pressed
+        self._pressed = None
+        if not (pos and previous and self.page and event.button == 1):
+            return
+        event.stop()
+        if abs(pos[0] - previous[0]) + abs(pos[1] - previous[1]) > 50:
+            return
+        try:
+            control = await self.page.evaluate("(p)=>window.toolbarHit(p)", list(pos))
+            if control:
+                self._press_native(control)
+                await self.page.evaluate("window.toolbarDirty=true")
+        except Exception:
+            pass
+
+    def _press_native(self, control):
+        if control not in {row[0] for row in BUTTON_SETS[self.group]}:
+            return
+        button = self.owner.query_one("#" + control, Button)
+        if not button.disabled:
+            button.post_message(Button.Pressed(button))
+
+    def on_mouse_move(self, event: events.MouseMove):
+        pos = self.point(event)
+        if pos is None or not self.page:
+            return
+        position = (round(pos[0] / 7), round(pos[1] / 7))
+        if position == self._hover_point:
+            return
+        self._hover_point = position
+        self.run_worker(self._hover(*pos), group="chromium-hover", exclusive=True)
+
+    async def _hover(self, x, y):
+        try:
+            await self.page.mouse.move(x, y)
+            await self.page.evaluate("window.toolbarDirty=true")
+        except Exception:
+            pass
+
+    async def on_key(self, event: events.Key):
+        if not self.page or event.key in ("escape", "ctrl+q"):
+            return
+        if event.key in ("enter", "space"):
+            control = await self.page.evaluate("window.toolbarFocus()")
+            if control:
+                event.stop()
+                self._press_native(control)
+                return
+        if event.key not in ("tab", "shift+tab", "left", "right"):
+            return
+        event.stop()
+        alias = {"tab": "Tab", "shift+tab": "Shift+Tab",
+                 "left": "ArrowLeft", "right": "ArrowRight"}[event.key]
+        await self.page.keyboard.press(alias)
+        await self.page.evaluate("window.toolbarDirty=true")
+
+    async def _close_browser(self):
+        if self.page is not None:
+            try:
+                await self.page.close()
+            except Exception:
+                pass
+            self.page = None
+        if self.browser is not None:
+            try:
+                await self.browser.close()
+            except Exception:
+                pass
+            self.browser = None
+        if self.driver is not None:
+            try:
+                await self.driver.stop()
+            except Exception:
+                pass
+            self.driver = None
+
+    async def on_unmount(self):
+        await self._close_browser()
