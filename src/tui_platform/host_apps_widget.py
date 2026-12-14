@@ -14,17 +14,17 @@ from textual.app import ComposeResult
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Static
 
-from .app_icons import image_for_app
+from .app_icons import launcher_image_for_app
 from .chromium_app_icons import render_icons_with_chromium
 from .geo_apps_plate import GeoAppsScroll
 from .host_apps import list_applications, launch_host_application
 
-PAGE_SIZE = 12
+PAGE_SIZE = 24
 
 
 class AppIconTile(Vertical, can_focus=True):
     DEFAULT_CSS = """
-    AppIconTile { height: 10; min-width: 13; padding: 0 1;
+    AppIconTile { height: 9; min-width: 13; padding: 0 1;
                   background: transparent; border: none;
                   align: center top; }
     AppIconTile:hover, AppIconTile:focus {
@@ -35,15 +35,14 @@ class AppIconTile(Vertical, can_focus=True):
     AppIconTile:hover .app-name, AppIconTile:focus .app-name {
         color: #a6f4f3; text-style: bold;
     }
-    /* Kitty cells are roughly twice as tall as they are wide. A 12-cell
-       wide by 6-cell tall image occupies an approximately square pixel area.
-       width:100% stretched square PNGs across the entire rectangular tile. */
+    /* A 10x5 cell image is square in the Kitty pixel geometry.
+       Keep the actual art smaller than the tappable tile. */
     AppIconTile .app-image {
-        height: 6; width: 12; min-width: 12; max-width: 12;
+        height: 5; width: 10; min-width: 10; max-width: 10;
         content-align: center middle;
     }
     AppIconTile .app-name { height: 2; width: 100%; text-align: center;
-                            color: #e0edf5; }
+                            color: #dbefea; }
     """
 
     def __init__(self, owner, item, **kwargs):
@@ -56,7 +55,7 @@ class AppIconTile(Vertical, can_focus=True):
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
-            yield kind(self.owner._chromium_icons.get(self.item["id"]) or image_for_app(self.item), classes="app-image app-click-target")
+            yield kind(self.owner._chromium_icons.get(self.item["id"]) or launcher_image_for_app(self.item), classes="app-image app-click-target")
         else:
             yield Static("▣", classes="app-image app-click-target")
         name = self.item["name"]
@@ -84,16 +83,16 @@ class AppIconTile(Vertical, can_focus=True):
 class HostAppsCatalog(Vertical):
     DEFAULT_CSS = """
     HostAppsCatalog { height: 1fr; min-height: 0; width: 100%;
-                      background: #0b1420; }
+                      background: #051514; }
     HostAppsCatalog #apps-search { height: 3; margin-bottom: 1;
-                                   background: #152535; border: round #345566;
+                                   background: #112725; border: round #286d61;
                                    color: #e4f6fa; }
     HostAppsCatalog #apps-scroll { height: 1fr; min-height: 8;
                                    overflow-y: auto; overflow-x: hidden;
                                    background: transparent;
                                    layers: wallpaper icons; }
     HostAppsCatalog #apps-grid { height: auto; min-height: 8;
-                                 grid-size: 6; grid-gutter: 1 1;
+                                 grid-size: 8; grid-gutter: 1 2;
                                  background: transparent; layer: icons; }
     HostAppsCatalog #apps-actions { height: 3; }
     HostAppsCatalog #apps-actions Button { width: auto; min-width: 10; margin-right: 1; }
@@ -169,7 +168,7 @@ class HostAppsCatalog(Vertical):
         self.page = min(self.page, pages - 1)
         subset = matches[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
         grid = self.query_one("#apps-grid", Grid)
-        columns = max(2, min(9, max(1, self.size.width) // 17))
+        columns = max(2, min(10, max(1, self.size.width) // 17))
         if self._columns != columns:
             self._columns = columns
         grid.styles.grid_size_columns = columns
