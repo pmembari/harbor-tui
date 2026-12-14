@@ -9,11 +9,12 @@ export default class Dock extends Extension {
         this.bus = Gio.DBusExportedObject.wrapJSObject(IFACE,this);
         this.bus.export(Gio.DBus.session,'/org/tuiplatform/Dock');
         this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT,150,()=> {
-            try { this.sync(); } catch(e) { console.error(e); }
+            try { this.sync(); } catch(e) { this.status='Dock error: '+e.message; console.error(e); }
             return GLib.SOURCE_CONTINUE;
         });
     }
     Attach(host, ide, x,y,w,h) {
+        if(this.hostToken!==host || this.ideToken!==ide) { this.hostId=null; this.ideId=null; }
         this.hostToken=host; this.ideToken=ide; this.rect=[x,y,w,h]; this.visible=true;
     }
     Status() { return this.status || 'Waiting for attachment'; }
@@ -22,16 +23,18 @@ export default class Dock extends Extension {
     sync() {
         if(!this.hostToken) return;
         const windows=global.get_window_actors().map(a=>a.meta_window);
-        const host=windows.find(w=>(w.get_title()||'').includes(this.hostToken)) || windows.find(w=>String(w.get_pid())===this.hostToken && /kitty/i.test(w.get_wm_class()||''));
-        const ide=windows.find(w=>(w.get_title()||'').includes(this.ideToken));
+        const host=windows.find(w=>w.get_stable_sequence()===this.hostId) || windows.find(w=>(w.get_title()||'').includes(this.hostToken)) || windows.find(w=>String(w.get_pid())===this.hostToken );
+        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || windows.find(w=>(w.get_title()||'').includes(this.ideToken));
         if(!ide) { this.status='IDE window not found'; return; }
-        this.ide=ide;
+        this.ide=ide; this.ideId=ide.get_stable_sequence();
         if(!host) { this.status='Kitty host not found'; return; }
+        this.hostId=host.get_stable_sequence();
         if(host.minimized || !this.visible || host.get_workspace()!==global.workspace_manager.get_active_workspace()) {
+            this.status='Dock hidden';
             if(!ide.minimized) ide.minimize();
             return;
         }
-        this.status='Both windows found';
+        this.status='Dock attached: host '+this.hostId+' IDE '+this.ideId;
         if(ide.minimized) ide.unminimize();
         const r=host.get_frame_rect();
         const [x,y,w,h]=this.rect;
