@@ -16,7 +16,7 @@ def test_georeferenced_layer_warps_to_correct_map_location():
     Image.new("RGBA", (64, 64), (210, 45, 70, 255)).save(buffer, "PNG")
     layer = {
         "png": buffer.getvalue(), "crs": "EPSG:3857",
-        "transform": tuple(Affine.translation(-400000, 400000) *
+        "transform": tuple(Affine.translation(-400000, 400000) @
                            Affine.scale(12500, -12500))[:6],
     }
     out = composite_2d(base, layer, center=(0, 0), zoom=3, bearing=0,
@@ -35,7 +35,7 @@ def test_overlay_preserves_map_camera_metadata():
     Image.new("RGBA", (16, 16), (255, 0, 0, 255)).save(buffer, "PNG")
     layer = {
         "png": buffer.getvalue(), "crs": "EPSG:4326",
-        "transform": tuple(Affine.translation(10, 42) * Affine.scale(.25, -.25))[:6],
+        "transform": tuple(Affine.translation(10, 42) @ Affine.scale(.25, -.25))[:6],
     }
     result = composite_2d(base, layer, center=(12, 40), zoom=7, bearing=20)
     assert result.info["camera_center"] == [12.0, 40.0]
