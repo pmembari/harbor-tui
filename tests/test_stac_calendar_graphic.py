@@ -42,7 +42,7 @@ def test_chromium_calendar_is_local_offline_and_uses_real_svg_icons():
     assert "window.calendarSet" in html
     assert "window.calendarEvents" in html
     assert "Entire extent" in html
-    assert "fill=\"none\"" in html
+    assert "stroke-width" in html
     assert "<script src=" not in html
     assert "https://cdn" not in html
 
