@@ -1977,7 +1977,8 @@ class AwsBrowser(App):
             return False
         ctx["drawing"] = False
         ctx.pop("hover", None)
-        self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
+        for button in self.query("#raster-aoi-draw").results(Button):
+            button.label = "Draw AOI"
         self.query_one("#aoi-wkt", Input).value = to_wkt(ctx["aoi"], self.raster_result["raster_info"]["crs"])
         self.query_one("#aoi-status", Static).update(f"{len(ctx['aoi'])} vertices | Closed polygon; drag vertices to edit.")
         self._render_inline_raster(self.raster_result)
@@ -2271,7 +2272,8 @@ class AwsBrowser(App):
             ctx["aoi"] = []
             self.query_one("#aoi-wkt", Input).value = ""
             ctx["drawing"] = True
-            self.query_one("#raster-aoi-draw", Button).label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
+            for button in self.query("#raster-aoi-draw").results(Button):
+                button.label = "Finish AOI" if ctx["drawing"] else "Draw AOI"
             self._render_inline_raster(self.raster_result)
             self.query_one("#aoi-status", Static).update("Click vertices; wheel to zoom, drag to pan; click first vertex or Finish AOI to close." if ctx["drawing"] else f"{len(ctx.get('aoi', []))} vertices selected")
             return
@@ -2409,7 +2411,8 @@ class AwsBrowser(App):
         self.query_one("#aoi-wkt", Input).value = ""
         self.query_one("#aoi-crs", Input).value = ""
         self.query_one("#aoi-output", Input).value = str(Path.home() / (Path(key).stem + "_aoi.tif"))
-        self.query_one("#raster-aoi-draw", Button).label = "Draw AOI"
+        for button in self.query("#raster-aoi-draw").results(Button):
+            button.label = "Draw AOI"
         self.raster_context = dict(
             bucket=bucket, key=key, band=1, zoom=1.0,
             center=[0.5,0.5], colormap="viridis", stretch=2, renderer=native_backend(), cache=RasterCache(), full=full)
