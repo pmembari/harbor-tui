@@ -7,7 +7,7 @@ TUI Platform combines **Harbor registry browsing**, **AWS/S3 storage**, and **Ge
 Install [Task](https://taskfile.dev/installation/) once using your system package manager, then run these commands from the repository root:
 
 ```bash
-task install          # Local TUI Platform + STAC graphics + Chromium + code-server
+task install          # Local TUI Platform + STAC graphics; host VS Code opens natively
 task dock:install     # Optional host GNOME IDE docking
 task run              # Launch locally in the current terminal
 ```
@@ -20,21 +20,21 @@ To remediate the December 2026 code-server Node advisories, the Kitty image now 
 
 **Build-only pip removal:** Trivy can read `pip/_vendor/bom.cdx.json`, a third-party SBOM that declares old `setuptools` versions even when the virtual environment has newer packages. Both Dockerfiles now run `pip check` before uninstalling pip in the build stage; the runtime environment retains installed application libraries but not pip or its embedded SBOM. This is a package-removal fix rather than a CVE ignore rule. The existing scoped, expiring exception for VS Code's built-in Markdown extension is unchanged.
 
-**Docker graphical UI parity:** The Kitty Docker image runs the same Chromium-generated SVG action widgets as the native `kitty --hold tui-platform` session. Do not set `TUI_PLATFORM_CONTAINER=1` to disable those graphics: the earlier Docker-only fallback was removed. The build performs a real headless Chromium launch and PNG capture smoke check; if runtime rendering fails, Textual controls remain the accessible fallback. To reduce final-image size, only Playwright's headless Chromium shell is installed (`--only-shell`), while browser-based controls, STAC map rendering and the embedded code-server use that shell. Python `.pyc` and `__pycache__` artifacts and build-only pip caches are removed in the builder. Multi-stage builds keep npm, OS compiler/install tools, full Chromium and unpatched code-server layers out of the runtime image.
+**Docker graphical UI parity:** The Kitty Docker image still runs Chromium-based graphical controls and the STAC map inside the terminal. **Code Space uses native VS Code on the host**, not Chromium screenshots. Playwright's headless Chromium shell remains installed for non-editor graphics. The legacy code-server build is optional (`INSTALL_CODE_SERVER=true`), not part of the default Code Space path. The image verifies graphical Chromium dependencies during its build.
 
 For the Docker image rendered through your host Kitty terminal:
 
 ```bash
-task docker:install                        # TUI + Chromium + embedded code-server (default)
-task docker:install INSTALL_CODE_SERVER=false # Disable embedded editor server if not needed\ntask docker:install INSTALL_VSCODE=true     # Also install external desktop VS Code (not used by Apps)
+task docker:install                        # TUI + host VS Code bridge (default)
+task docker:install INSTALL_CODE_SERVER=true  # Optional legacy code-server image\ntask docker:install INSTALL_VSCODE=true     # Optional desktop VS Code in image (not required)
 task docker:run                            # Runs the image with an interactive TTY
 ```
 
 The optional `INSTALL_VSCODE=true` build argument uses Microsoft's signed Stable APT repository, so it installs the newest package available when the Docker layer is rebuilt. The full VS Code desktop application is **not officially supported in Linux containers**; the host GNOME/VS Code editor remains the recommended choice for docking. This option only adds the package to the container; it does not display or dock the GUI automatically. To refresh VS Code from the repository, run `task docker:rebuild INSTALL_VSCODE=true`.
 
-**Apps now opens a real embedded code-server editor** rendered into the Kitty viewport by headless Chromium. It does not launch a standalone VS Code window or use GNOME docking. The implementation forwards keyboard input, scrolling, clicks and drag interactions, and reuses the same editor session when switching between app tabs. The code-server web service binds only to an ephemeral `127.0.0.1` port inside the current process/container (no published Docker port). The browser view is a screenshot-backed terminal surface, so it may not offer full native browser behaviors such as system clipboard synchronization, accessibility, or seamless pointer drag on every terminal. Keep it on a trusted local machine.
+**Apps → Code Space launches the real native VS Code desktop application.** It opens the host project directory in a separate graphical window with the host keyboard, clipboard, extensions and terminal; Kitty continues running independently. On a native installation it launches `code --new-window` (or installed Code - OSS / VSCodium). Docker uses a short-lived, private Unix-domain-socket bridge started by the **host-side** `tui-platform` launcher. The bridge only accepts the fixed `OPEN` request, selects the VS Code executable on the host and always opens the original host launch directory. It does not allow arbitrary commands or paths from inside Docker, does not mount the Docker socket, and is destroyed when the container exits. VS Code must already be installed on the host, with its CLI accessible in `PATH`. The host also needs Python 3 (standard library only).
 
-**Single-command Code Space workspace:** Docker installation (`task docker:install`) also registers a host-side `~/.local/bin/tui-platform` launcher. After installation, run `kitty --hold tui-platform` from any project folder. The launcher bind-mounts the *invoking host working directory* read/write at `/workspace`, uses the host UID/GID, and opens it directly in code-server; no Docker flags or manual mount commands are needed. Files are read and written in place, not copied. The native Python installation uses the same invocation and opens its current directory directly. If installing only the launcher for an already-built Docker image, use `task docker:launcher:install` once. The Docker-mode installer preserves any previous `~/.local/bin/tui-platform` executable as `tui-platform.native`; ensure `~/.local/bin` is on PATH. The Docker image still must be built and available locally. Only mount trusted project directories because the embedded editor can edit files and run terminals.
+**Single-command Code Space workspace:** Install once with `task docker:install` (or, for an already-built Docker image, `task docker:launcher:install`). Then run `kitty --hold tui-platform` from any project folder; no mount flags or special VS Code commands are required. The Docker launcher mounts that directory read/write at `/workspace` for the TUI and passes the original host directory to native VS Code via the restricted launch bridge. Native installations also open the current working directory. All file edits occur on the host filesystem directly, with no copying or synchronization. The Docker-mode installer preserves any previous `~/.local/bin/tui-platform` as `tui-platform.native`; make sure `~/.local/bin` is in PATH. Closing VS Code does not close Kitty or terminate the TUI. Only open trusted project folders.
 
 Both `task run` and `task docker:run` **always use a Kitty window**. From GNOME Terminal or another graphical terminal, Task automatically opens a new Kitty terminal for the TUI; from an existing Kitty session, Task uses that window. The host must have `kitty` installed. Docker continues to run inside the Kitty PTY with native image and mouse input support. Do not use the ordinary terminal for TUI rendering.
 
@@ -47,11 +47,11 @@ python -m pip install -e '.[stac-gui]'
 python -m playwright install chromium
 ```
 
-**Smoother icons and native Code Space setup:** Installed desktop icons are now rasterized at 160 pixels instead of 64. After the first responsive gallery frame, a single offline Playwright Chromium page renders the 12 visible icons at double device pixel ratio and updates their Kitty frames. If Playwright's browser is unavailable, the original high-resolution icons remain usable; `python -m playwright install chromium` enables the optional Chromium refinement. Opening **Code Space** in native `kitty --hold tui-platform` now automatically installs the official user-scoped standalone `code-server` release if none is found. Installation runs outside the UI event loop, requires a network connection on first use, and never modifies system packages. Docker does not download the editor at runtime; it uses the prebuilt image. You can also preinstall natively with `task code-server:install` or `task install`.
+**Smoother icons and native Code Space:** Installed desktop icons are rasterized at 160 pixels with optional high-DPI Chromium refinement. **Code Space no longer installs code-server at launch or renders VS Code screenshots in Kitty.** Instead it launches the already-installed desktop VS Code, using the host VS Code profile, extensions and keybindings. Legacy standalone code-server provisioning remains an opt-in tool (`task code-server:install`) for workflows that still require it, but is no longer run by `task install`.
 
-**Code Space full-screen editor:** Select the Code Space icon in Apps to open the editor across the entire Apps content area (the app navigation remains accessible). Click **Apps** in the top navigation to return to the searchable icon gallery without quitting Kitty or discarding the editor session. Other navigation tabs (STAC, Harbor, S3) remain available.
+**Native Code Space window:** Select the Code Space icon in Apps once to open VS Code in a separate native graphical window. The Apps catalog stays visible in Kitty, and Harbor, S3 and STAC remain accessible. Closing or switching away from VS Code never closes TUI Platform. There is no embedded Code Space toolbar or screenshot renderer in the active Apps flow.
 
-**Code Space extensions and shortcuts:** `task code-server:install` installs the standalone code-server editor plus Python, YAML, Benten CWL and Jupyter extensions; it also installs the latest VSIX releases of `eoap/eoap-validator-vscode`, `eoap/cwl-metadata-editor` and `eoap/cwl-uml-viewer`. The user settings default to Dark Modern and add Ctrl+C to copy selected terminal text and Ctrl+V to paste into the terminal. Existing user settings and keybindings are preserved. Only `cwltool`, `rasterio` and `transpiler-mate` are explicitly installed in a separate native Python environment (`~/.local/share/tui-platform/code-space-tools`). Other Python packages may be resolved transitively by pip. No APEx sample repository, OpenEO environment, AWS bucket or example dataset is bootstrapped. Opening Code Space in native Kitty triggers the same optional setup asynchronously if it has not been configured yet. In Docker, the Python tools are installed in the build stage; code-server extension state is retained in the named volume `tui-platform-code-space` by `task docker:run`, without adding editor extension packages to the scanned base image layers.
+**Native VS Code settings and extensions:** Code Space reuses the host VS Code installation, so the host's existing extensions, settings and shortcuts remain intact. TUI Platform does not install extensions into native VS Code or alter its profile. The old `task code-server:install` task remains available for explicitly selected legacy code-server workflows and uses its separate extension/tool directories; it is not invoked by Apps. The container's legacy code-server data volume is retained for compatibility, but native Code Space uses the host editor profile.
 
 ## Apps: emerald launcher, Ubuntu applications and Code Space
 
@@ -68,15 +68,15 @@ interactive icon grid.
 A single click on an application icon or label opens the installed desktop
 app in native `kitty --hold tui-platform`. The catalog discovers standard
 XDG, Snap and Flatpak `.desktop` entries and launches them through
-Ubuntu's `gio launch`. Select **Code Space** to open the embedded code-server
-editor full-width within the TUI; **Close Code Space** returns to the
-launcher without quitting Kitty or discarding the editor session.
-STAC, Harbor and S3 remain accessible.
+Ubuntu's `gio launch`. Select **Code Space** to open the native VS Code
+window on the host, editing the directory from which TUI Platform started.
+The Kitty Apps launcher stays open, and STAC, Harbor and S3 remain accessible.
 
 Running `task docker:run` shows the same styled icon catalog from
-a read-only snapshot of host app names and icon thumbnails, but does not
-give the container permission to launch Ubuntu desktop applications.
-Code Space is available inside the container.
+a read-only snapshot of host app names and icon thumbnails. General host
+applications remain view-only inside Docker; **only Code Space** has a
+restricted one-action host VS Code launch bridge. The native editor opens
+outside the container using the original host project directory.
 
 
 ## Launch the platform workspace
