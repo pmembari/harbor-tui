@@ -508,7 +508,10 @@ def stac_tooltip(widget_id: str) -> Text:
 
 class StacProfiles(Vertical):
     DEFAULT_CSS = """
-    StacProfiles { height: auto; max-height: 55%; display: none; }
+    StacProfiles { display: none; overlay: screen; layer: popovers;
+                   dock: top; width: 58; max-width: 90%;
+                   height: auto; max-height: 72%; margin: 0;
+                   background: #192630; border: round #405360; }
     #stac-profile-panel { width: 100%; height: auto; max-height: 100%; background: $surface; padding: 1 2; }
     #stac-profile-actions { height: 3; }
     """
@@ -1060,7 +1063,7 @@ class StacBrowser(Vertical):
     /* Search criteria floats over the canvas: it never takes layout height. */
     #stac-search { display: none; overlay: screen; layer: calendars;
                    dock: top; width: 100%; height: auto; max-height: 58%;
-                   margin: 6 0 0 0; overflow-y: auto;
+                   margin: 0; offset: 0 0; overflow-y: auto;
                    background: #192630; border: round #405360;
                    padding: 0 1; }
     #stac-search Horizontal { height: 3; min-height: 3; width: 100%; }
@@ -1144,7 +1147,6 @@ class StacBrowser(Vertical):
                 yield Button("Undo", id="stac-undo")
                 yield Button("Close", id="stac-close")
             yield StacProfiles()
-            yield StacDateCalendar(id="stac-calendar-panel")
             with VerticalScroll(id="stac-search"):
                 with Horizontal(id="stac-search-header"):
                     yield Static("Search STAC by location, AOI, map extent and acquisition date",
@@ -1184,6 +1186,8 @@ class StacBrowser(Vertical):
                         yield Input(placeholder="Custom STAC Query JSON", id="stac-query")
                         yield Input(placeholder="Sort: -datetime", id="stac-sort")
                     yield Input(placeholder="CQL2 text filter (optional)", id="stac-filter")
+            # Float the calendar above the search and authorization overlays.
+            yield StacDateCalendar(id="stac-calendar-panel")
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
                 with Vertical(id="stac-left"):
@@ -1548,6 +1552,13 @@ class StacBrowser(Vertical):
             if not self.preload_running:
                 panel = self.query_one(StacProfiles)
                 panel.display = not panel.display
+                if panel.display:
+                    self.query_one(StacDateCalendar).display = False
+                    anchor = self.query_one("#stac-auth", Button).region
+                    viewport = self.query_one("#stac-dialog").content_region
+                    x, y = self._calendar_popover_position(anchor, viewport,
+                                                           popup_width=58, popup_height=20)
+                    panel.styles.offset = (x - viewport.x, y - viewport.y)
                 self.query_one("#chromium-stac-controls", ChromiumControlStrip).update_state(stacAuth=bool(panel.display))
         elif control == "stac-focus-map":
             inspector = self.query_one("#stac-inspector")
@@ -1786,6 +1797,8 @@ class StacBrowser(Vertical):
         panel = self.query_one("#stac-search")
         panel.display = bool(shown)
         self._search_overlay_open = bool(shown)
+        if shown:
+            self.query_one(StacProfiles).display = False
         if not shown:
             self.query_one(StacDateCalendar).display = False
         # Changes are confined to the overlay: no map zoom or redraw.
