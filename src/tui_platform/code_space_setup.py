@@ -138,7 +138,8 @@ def install_extensions(executable, *, include_eoap=True):
 def install_python_tools(*, home=None):
     """Only three direct EO tools, in their own venv; not in the TUI's interpreter."""
     if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
-        return ["Python tool environment is managed by the Docker build"]
+        # Tools are installed in the Docker build, not a pip-less runtime.
+        return []
     import venv
     base = (Path.home() if home is None else Path(home)) / ".local/share/tui-platform/code-space-tools"
     python = base / "bin/python"
