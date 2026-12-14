@@ -32,7 +32,23 @@ EOAP_EXTENSION_IDS = {
     "cwl-uml-viewer": "terradue.cwl-uml",
 }
 TOOLS = ("cwltool", "rasterio", "transpiler-mate")
-PREFERENCES = {"workbench.colorTheme": "Default Dark Modern"}
+# Keep directories visible in Explorer, but avoid expensive recursive
+# file-system watchers on generated dependency trees. VS Code remains the
+# authority for file reads, saves and live directory updates.
+PREFERENCES = {
+    "workbench.colorTheme": "Default Dark Modern",
+    "files.watcherExclude": {
+        "**/.git/objects/**": True,
+        "**/.git/subtree-cache/**": True,
+        "**/.venv/**": True,
+        "**/venv/**": True,
+        "**/node_modules/**": True,
+        "**/__pycache__/**": True,
+        "**/.mypy_cache/**": True,
+        "**/.pytest_cache/**": True,
+    },
+    "search.followSymlinks": False,
+}
 KEYBINDINGS = (
     {"key": "ctrl+c", "command": "workbench.action.terminal.copySelection",
      "when": "terminalFocus && terminalTextSelected"},
