@@ -494,7 +494,7 @@ class CodeWorkspace(Vertical):
             self.status("Install code-server first using the installation button.")
             return
         if getattr(self, "server_process", None) and self.server_process.poll() is None:
-            self.app.push_screen(BrowserView(self.server_url, self.server_password))
+            self.open_foreground(BrowserView(self.server_url, self.server_password))
             return
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -504,7 +504,7 @@ class CodeWorkspace(Vertical):
         self.server_password = env["PASSWORD"]
         self.server_url = f"http://127.0.0.1:{port}/"
         self.server_process = subprocess.Popen([executable, "--bind-addr", f"127.0.0.1:{port}", "--auth", "password", str(root)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.app.push_screen(BrowserView(self.server_url, self.server_password))
+        self.open_foreground(BrowserView(self.server_url, self.server_password))
         self.status("Local code-server started.")
 
     def on_unmount(self):
@@ -549,6 +549,11 @@ class CodeWorkspace(Vertical):
         subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.status("Launched "+backend+" in a separate window. Refresh files after external edits.")
 
+    def open_foreground(self, view):
+        for child in self.children:
+            child.display = False
+        self.mount(view)
+
     def on_button_pressed(self, event):
         key = event.button.id or ""
         if not key.startswith("code-"):
@@ -558,7 +563,7 @@ class CodeWorkspace(Vertical):
             editor = self.query_one(TextArea)
             if key == "code-browser":
                 from .browser_view import BrowserView
-                self.app.push_screen(BrowserView())
+                self.open_foreground(BrowserView())
             elif key == "code-resources":
                 from .resource_budget import ResourceBudget
                 self.app.push_screen(ResourceBudget())
@@ -569,7 +574,7 @@ class CodeWorkspace(Vertical):
                     raise ValueError("Choose an existing project directory.")
                 if editor.text != self.saved_text:
                     raise ValueError("Save current edits before streaming an IDE.")
-                self.app.push_screen(IDEStream(str(self.query_one("#code-stream-ide", Select).value), root))
+                self.open_foreground(IDEStream(str(self.query_one("#code-stream-ide", Select).value), root))
             elif key in ("code-server-install", "code-server-open"):
                 self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=False)
             elif key in ("code-neovim", "code-desktop", "code-agent"):
