@@ -125,8 +125,8 @@ export default class Dock extends Extension {
         if(a.width>target[2]+2 || a.height>target[3]+2) this.status='Dock resizing: application may enforce minimum dimensions';
         const final=ide.get_frame_rect();
         if(final.x<left-2 || final.y<top-2 || final.x+final.width>right+2 || final.y+final.height>bottom+2) this.resizeAttempts++; else this.resizeAttempts=0;
-        this.status=(this.resizeAttempts===0?'Dock attached v3: ':'Dock aligning v3: ')+\
-            'host '+this.hostId+' app '+this.ideId+' target '+target.join(',')+\
+        this.status=(this.resizeAttempts===0?'Dock attached v3: ':'Dock aligning v3: ')+
+            'host '+this.hostId+' app '+this.ideId+' target '+target.join(',')+
             ' actual '+[final.x,final.y,final.width,final.height].join(',');
     }
     disable() {
