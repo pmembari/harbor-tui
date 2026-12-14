@@ -24,6 +24,7 @@ on:
       - 'tests/test_embedded_code_server.py'
       - 'Dockerfile.kitty'
       - 'Taskfile.yml'
+      - 'scripts/run-in-kitty.sh'
       - 'gnome-extension/install.sh'
       - 'tests/test_desktop_docking.py'
       - 'src/tui_platform/stac_spatial_search.py'
@@ -70,6 +71,8 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Compile graphical inspector and STAC browser
         run: python -m compileall -q src/tui_platform/chromium_controls.py src/tui_platform/chromium_theme.py src/tui_platform/workspace.py src/tui_platform/context_actions.py src/tui_platform/toolbar_icons.py src/tui_platform/native_dock.py src/tui_platform/desktop_apps.py src/tui_platform/cli.py src/tui_platform/dock_cli.py src/tui_platform/runtime_logs.py src/tui_platform/information_panel.py src/tui_platform/code_server_view.py src/tui_platform/stac_calendar_graphic.py src/tui_platform/stac_browser.py src/tui_platform/stac_spatial_search.py src/tui_platform/stac_graphic.py src/tui_platform/stac_thumbnails.py src/tui_platform/stac_preview_layer.py src/tui_platform/stac_nav_graphic.py src/tui_platform/stac_asset_access.py
+      - name: Validate Kitty launcher shell syntax
+        run: sh -n scripts/run-in-kitty.sh
       - name: Validate GNOME Shell dock script syntax
         run: node --check gnome-extension/extension.js
       - name: Run graphical STAC state smoke tests
