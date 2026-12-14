@@ -620,6 +620,7 @@ class StacHoverMenu(Vertical):
     def on_mount(self):
         trigger = self.query_one(".stac-menu-trigger")
         self.move_child(trigger, before=0)
+        trigger.tooltip = {"◈": "Map view", "⬠": "AOI drawing", "▤": "STAC items", "⚒": "Tools"}.get(self.menu_label, self.menu_label)
         self._set_open(False)
 
     def _cancel_close(self):
@@ -785,10 +786,12 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: left; margin-top: 5; width: 9; height: auto; max-height: 100%; background: #202a34; }
+    #stac-navigation { layer: navigation; dock: left; margin-top: 1; width: 13; height: auto; max-height: 100%; background: #202a34; }
     #stac-pan-label { height: 1; text-align: center; }
     #stac-pan-step { height: 3; width: 100%; }
     #stac-navigation Horizontal { height: 3; }
+    #stac-navigation .compass-north { height: 1; content-align: center middle; color: #5eead4; }
+    #stac-navigation Input { height: 3; }
     #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
     #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
@@ -798,7 +801,7 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { layer: menus; dock: top; width: 50%; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
+    #stac-map-controls { layer: menus; dock: right; width: 16; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
     StacHoverMenu { width: 1fr; height: auto; background: #263238; border: round #46565e; }
     StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
     StacHoverMenu Button:hover { background: #40515a; }
@@ -873,7 +876,6 @@ class StacBrowser(Vertical):
                 yield Button("Focus", id="stac-focus-map")
                 yield Button("Back", id="stac-back")
                 yield Button("Undo", id="stac-undo")
-                yield Button("Cancel", id="stac-cancel")
                 yield Button("Close", id="stac-close")
             yield StacProfiles()
             with Vertical(id="stac-search"):
@@ -907,29 +909,38 @@ class StacBrowser(Vertical):
                                 yield image_type(id="stac-map-image")
                             else:
                                 yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
-                            with Horizontal(id="stac-map-controls"):
-                                with StacHoverMenu("View", id="stac-menu-view"):
+                            with Vertical(id="stac-map-controls"):
+                                with StacHoverMenu("◈", id="stac-menu-view"):
                                     for label, key in [("2D map","2d"),("3D globe","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
                                         yield Button(label, id="stac-map-"+key)
-                                with StacHoverMenu("Navigation", id="stac-menu-nav"):
-                                    for label,key in [("Pan north","up"),("Pan south","down"),("Pan west","left"),("Pan east","right"),("Fit map","fit"),("Zoom out","minus"),("Zoom in","plus")]:
-                                        yield Button(label,id="stac-map-"+key)
-                                    yield Static("Pan step °", id="stac-pan-label")
-                                    yield Input(value="5", id="stac-pan-step", type="number")
-                                with StacHoverMenu("AOI", id="stac-menu-aoi"):
+                                with StacHoverMenu("⬠", id="stac-menu-aoi"):
                                     for label,key in [("Draw AOI","draw"),("Undo drawing","undo"),("Clear drawing","clear")]:
                                         yield Button(label,id="stac-map-"+key)
                                     yield Button("AOI / WKT", id="stac-menu-aoi-panel")
-                                with StacHoverMenu("Items", id="stac-menu-items"):
+                                with StacHoverMenu("▤", id="stac-menu-items"):
                                     yield Button("Browse items", id="stac-menu-browse")
                                     yield Button("Item details", id="stac-menu-details")
                                     yield Button("Fit selected", id="stac-menu-fit")
                                     yield Button("Clear selection", id="stac-menu-clear")
-                                with StacHoverMenu("Tools", id="stac-menu-tools"):
+                                with StacHoverMenu("⚒", id="stac-menu-tools"):
                                     yield Button("GeoKit", id="stac-menu-geokit")
                                     yield Button("History", id="stac-menu-history")
                                     yield Button("Copy diagnostics", id="stac-menu-copy")
                             with Vertical(id="stac-navigation"):
+                                yield Static("N", classes="compass-north")
+                                with Horizontal():
+                                    yield Button("↑", id="stac-map-up")
+                                with Horizontal():
+                                    yield Button("←", id="stac-map-left")
+                                    yield Button("◎", id="stac-map-fit")
+                                    yield Button("→", id="stac-map-right")
+                                with Horizontal():
+                                    yield Button("↓", id="stac-map-down")
+                                with Horizontal():
+                                    yield Button("−", id="stac-map-minus")
+                                    yield Button("+", id="stac-map-plus")
+                                yield Static("Pan °", id="stac-pan-label")
+                                yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
