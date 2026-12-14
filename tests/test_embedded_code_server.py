@@ -30,7 +30,7 @@ def test_container_installs_code_server_and_uses_unprivileged_user():
     root = Path(__file__).parents[1]
     docker = (root / "Dockerfile.kitty").read_text()
     task = (root / "Taskfile.yml").read_text()
-    assert "ARG INSTALL_CODE_SERVER=true" in docker
+    assert "ARG INSTALL_CODE_SERVER=false" in docker
     assert "https://code-server.dev/install.sh" in docker
     assert "USER tui" in docker
     assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in docker
@@ -50,7 +50,7 @@ def test_apps_launches_native_vscode_instead_of_embedded_editor():
 
 def test_vscode_selector_does_not_use_legacy_microsoft_devcontainer_as_gui():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
-    assert "ARG INSTALL_CODE_SERVER=true" in docker
+    assert "ARG INSTALL_CODE_SERVER=false" in docker
     assert "microsoft/vscode-devcontainers" not in docker
 
 
