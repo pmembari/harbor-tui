@@ -7,7 +7,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 snapshot_dir=$(mktemp -d)
 trap 'rm -rf "$snapshot_dir"' EXIT HUP INT TERM
-chmod 700 "$snapshot_dir"
+chmod 711 "$snapshot_dir"  # Let the unprivileged container read only the mounted JSON file.
 if command -v python3 >/dev/null 2>&1; then
     python3 "$script_dir/export-host-apps.py" > "$snapshot_dir/apps.json" || printf '[]\n' > "$snapshot_dir/apps.json"
 else
