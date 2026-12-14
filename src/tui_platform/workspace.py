@@ -668,7 +668,7 @@ class PlatformWorkspace(AwsBrowser):
 
     async def _load_code(self):
         """Install Croft on first click, then hand over the same Kitty terminal."""
-        from .croft_launcher import croft_executable, install_croft, launch_croft
+        from .croft_launcher import croft_executable, install_croft, launch_croft, configure_croft_theme
         root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
         self._croft_busy = True
         if self.active_platform != "code":
@@ -679,6 +679,10 @@ class PlatformWorkspace(AwsBrowser):
                 # Network, hashing and disk writes run off the UI thread.
                 await asyncio.to_thread(install_croft, self._croft_download_progress)
                 self._croft_install_status("Croft ready. Opening editor…", 100)
+            # Theme import may download a VS Code JSON file: never block the UI.
+            executable = croft_executable()
+            if executable is not None:
+                await asyncio.to_thread(configure_croft_theme, executable)
             self._croft_install_status("", state="idle")
             # Textual releases the alternate screen/input modes while Croft
             # receives the original tty, not a second GUI or screenshot stream.
