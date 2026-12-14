@@ -113,3 +113,12 @@ def test_kitty_patches_reported_code_server_node_dependencies():
     assert "ln -s \"/opt/secure-node/node_modules/$name\"" in docker
     assert "code-server --version" in docker
     assert "--ignore-unfixed" not in docker
+
+
+def test_headless_image_installs_actual_project_distribution():
+    root = Path(__file__).parents[1]
+    docker = (root / "Dockerfile").read_text()
+    project = (root / "pyproject.toml").read_text()
+    assert 'name = "tui-platform"' in project
+    assert "--find-links=/wheels tui-platform" in docker
+    assert "--find-links=/wheels harbor-tui" not in docker
