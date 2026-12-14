@@ -402,6 +402,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             return
         if self.group == "auto" and not any(self._native_buttons()):
             return
+        if self.has_class("chromium-auto-menu") and not self.display:
+            return
         if not (self.is_mounted and self.parent and self.parent.display
                 and self.parent.visible and self.owner.visible):
             return
@@ -431,7 +433,9 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             self.owner.query_one("#bar-platform").display = shown
         else:
             for button in self._native_buttons():
-                button.display = shown
+                button.display = (shown and self.parent.has_class("menu-open")
+                                  if self.has_class("chromium-auto-menu") and self.parent
+                                  else shown)
 
     async def start(self):
         try:
