@@ -540,7 +540,9 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             native_state = {
                 "disabled": [button.id for button in self._native_buttons() if button.disabled],
                 "labels": ({} if self.group == "top" else
-                           {button.id: button.label.plain for button in self._native_buttons()}),
+                           {button.id: (display_label(button.id, button.label.plain)
+                                        if self.group == "auto" else button.label.plain)
+                            for button in self._native_buttons()}),
                 "hidden": (["auth-configure", "auth-sso"] if
                            self.group == "auth" and getattr(self.owner, "active_platform", "") == "harbor"
                            else []),
