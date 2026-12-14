@@ -119,6 +119,16 @@ def test_search_calendar_and_auth_are_overlay_only_and_preserve_map_viewport():
                 browser._set_search_overlay(True)
                 await pilot.pause()
                 assert (body.region, canvas.region, inspector.region) == before
+                from types import SimpleNamespace
+                search_region = browser.query_one("#stac-search").region
+                pointer = SimpleNamespace(screen_x=search_region.x+2,
+                                          screen_y=search_region.y+2,
+                                          ctrl=False, stop=lambda: None)
+                assert browser._map_controls_contain(pointer)
+                zoom_before = browser.map_percent
+                browser.map_mode = "2D"
+                browser._wheel_zoom(pointer, 1)
+                assert browser.map_percent == zoom_before
                 browser._open_acquisition_calendar()
                 await pilot.pause()
                 popup = browser.query_one(StacDateCalendar)
