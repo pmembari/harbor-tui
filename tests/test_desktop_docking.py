@@ -32,25 +32,21 @@ def test_gnome_extension_uses_new_window_identity_and_exact_viewport():
     assert 'this.preferredSizes' not in code
 
 
-def test_switching_back_to_apps_does_not_replace_running_ide_with_picker():
+def test_switching_back_to_apps_preserves_embedded_code_server():
+    from tui_platform.code_server_view import EmbeddedCodeServer
+    from tui_platform.desktop_apps import DesktopPicker
     async def scenario():
         with patch("tui_platform.aws.app.native_backend", return_value="classic"):
-            app = PlatformWorkspace()
-            async with app.run_test() as pilot:
-                app.switch_platform("code")
-                await pilot.pause()
-                dock = app.query_one(NativeDock)
-                from tui_platform.desktop_apps import DesktopPicker
-                picker = dock.query_one(DesktopPicker)
-                await picker.remove()
-                dock.ready = True
-                with patch.object(dock, "sync", new_callable=AsyncMock) as sync:
-                    await app._load_code()
+            with patch.object(EmbeddedCodeServer, "start", new_callable=AsyncMock):
+                app = PlatformWorkspace()
+                async with app.run_test() as pilot:
+                    app.switch_platform("code")
                     await pilot.pause()
-                    assert app.query_one(NativeDock) is dock
-                    assert not dock.query(DesktopPicker)
-                    assert dock.ready
-                    assert sync.await_count >= 1
-                dock.ready = False
-
+                    view = app.query_one(EmbeddedCodeServer)
+                    assert not app.query(NativeDock)
+                    assert not app.query(DesktopPicker)
+                    app.switch_platform("stac")
+                    app.switch_platform("code")
+                    await pilot.pause()
+                    assert app.query_one(EmbeddedCodeServer) is view
     asyncio.run(scenario())
