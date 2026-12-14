@@ -55,7 +55,7 @@ def test_kitty_docker_uses_rocky_linux_instead_of_python_slim():
     root = Path(__file__).parents[1]
     docker = (root / "Dockerfile.kitty").read_text()
     task = (root / "Taskfile.yml").read_text()
-    assert "ARG ROCKY_IMAGE=rockylinux:10.2-minimal" in docker
+    assert "ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal" in docker
     assert "FROM ${ROCKY_IMAGE}" in docker
     assert "FROM python:3.12-slim" not in docker
     assert "microdnf -y install" in docker
@@ -69,7 +69,7 @@ def test_both_images_use_rocky_10_2_and_strict_trivy_gate():
     task = (root / "Taskfile.yml").read_text()
     for filename in ("Dockerfile", "Dockerfile.kitty"):
         docker = (root / filename).read_text()
-        assert "ARG ROCKY_IMAGE=rockylinux:10.2-minimal" in docker
+        assert "ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal" in docker
         assert "FROM ${ROCKY_IMAGE}" in docker
         assert "rockylinux:9-minimal" not in docker
     assert "docker:scan:" in task
@@ -77,4 +77,4 @@ def test_both_images_use_rocky_10_2_and_strict_trivy_gate():
     assert "security:scan:" in task
     assert "--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1" in task
     assert "--ignore-unfixed" not in task
-    assert "rockylinux:10.2-minimal" in task
+    assert "rockylinux/rockylinux:10.2-minimal" in task
