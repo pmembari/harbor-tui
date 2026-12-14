@@ -91,7 +91,6 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._capture_task = None
         self._dirty_generation = 0
         self._last_captured_generation = -1
-        self.path_index = None
 
     def compose(self):
         from textual.containers import Horizontal
@@ -205,11 +204,6 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 raise RuntimeError("code-server did not become ready on localhost")
             self._status("code-server | Embedded | Ctrl+Shift+P: Command Palette")
             await self.capture(force=True)
-            # Warm directory metadata only after the editor becomes usable.
-            # VS Code still owns all authoritative file reads/writes/watchers.
-            self.run_worker(
-                self._warm_workspace(), group="code-space-workspace-index",
-                exclusive=True, exit_on_error=False)
             # Avoid competing for CPU/network with Chromium's initial load.
             # Extension setup runs only after the editor can be used.
             self.run_worker(
@@ -245,21 +239,6 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             if self.is_mounted:
                 self.app.notify("Code Space tools could not be configured. See Logs.",
                                 severity="warning", timeout=12)
-
-    async def _warm_workspace(self):
-        from .workspace_path_index import WorkspacePathIndex
-        from .runtime_logs import record
-        try:
-            await asyncio.sleep(0.75)
-            self.path_index = WorkspacePathIndex(self.root)
-            result = await asyncio.to_thread(self.path_index.warm)
-            record("code-server", "workspace metadata warmed: "
-                   + str(result["directories"]) + " directories; "
-                   + str(result["entries"]) + " paths")
-        except asyncio.CancelledError:
-            raise
-        except (OSError, ValueError):
-            record("code-server", "workspace metadata warm skipped")
 
     async def _read_output(self, stream, source):
         """Drain both server pipes and expose their messages in Information > Logs."""
