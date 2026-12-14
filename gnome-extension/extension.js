@@ -14,7 +14,7 @@ export default class Dock extends Extension {
         });
     }
     Attach(host, ide, x,y,w,h) {
-        if(this.hostToken!==host || this.ideToken!==ide) { this.hostId=null; this.ideId=null; }
+        if(this.hostToken!==host || this.ideToken!==ide) { if(this.ide && this.ideToken!==ide) this.ide.minimize(); this.hostId=null; this.ideId=null; }
         this.hostToken=host; this.ideToken=ide; this.rect=[x,y,w,h]; this.visible=true; this.sync();
     }
     Status() { return this.status || 'Waiting for attachment'; }
@@ -24,7 +24,7 @@ export default class Dock extends Extension {
         if(!this.hostToken) return;
         const windows=global.get_window_actors().map(a=>a.meta_window);
         const host=windows.find(w=>w.get_stable_sequence()===this.hostId) || windows.find(w=>(w.get_title()||'').includes(this.hostToken)) || windows.find(w=>String(w.get_pid())===this.hostToken );
-        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || windows.find(w=>(w.get_title()||'').includes(this.ideToken));
+        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || windows.find(w=>this.ideToken.startsWith('app:') ? [w.get_wm_class(),w.get_wm_class_instance()].some(v=>(v||'').toLowerCase()===this.ideToken.slice(4).toLowerCase()) : (w.get_title()||'').includes(this.ideToken));
         if(!ide) { this.status='IDE window not found'; return; }
         this.ide=ide; this.ideId=ide.get_stable_sequence();
         if(!host) { this.status='Kitty host not found'; return; }
