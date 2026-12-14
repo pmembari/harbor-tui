@@ -36,11 +36,24 @@ class NativeDock(Vertical):
             await self.call("Visible","false")
             import os
             pid=os.environ.get("KITTY_PID")
+            if not pid or not pid.isdigit():
+                parent=os.getppid()
+                for _ in range(32):
+                    try:
+                        if Path(f"/proc/{parent}/comm").read_text().strip()=="kitty":
+                            pid=str(parent)
+                            break
+                        stat=Path(f"/proc/{parent}/stat").read_text()
+                        parent=int(stat[stat.rfind(")")+2:].split()[1])
+                        if parent<=1:
+                            break
+                    except (OSError,ValueError,IndexError):
+                        break
             if pid and pid.isdigit():
                 self.host=pid
             # Kitty accepts OSC 2 title changes.
             import sys
-            sys.__stdout__.write("\\033]2;"+self.host+"\\007")
+            sys.__stdout__.write("\033]2;"+self.host+"\007")
             sys.__stdout__.flush()
             profile=Path.home()/".local/share/tui-platform/dock"/self.executable
             profile.mkdir(parents=True,exist_ok=True)
@@ -69,13 +82,14 @@ class NativeDock(Vertical):
                 return
             rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(r.width*1000/size.width),round(max(1,r.height-3)*1000/size.height))
             state=(visible,rect)
-            if state!=self.last:
+            if state!=self.last or (visible and not getattr(self,"attached",False)):
                 if visible:
                     await self.call("Attach",self.host,self.token,*rect)
                 else:
                     await self.call("Visible","false")
                 self.last=state
             status=await self.call("Status")
+            self.attached="Dock attached:" in status or "Both windows found" in status
             self.query_one("#dock-status",Static).update(status)
         except Exception as exc:
             self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc))
