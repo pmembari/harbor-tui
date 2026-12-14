@@ -6,6 +6,7 @@ through GDAL's HTTP range reader rather than downloaded in full.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 import hashlib
@@ -152,8 +153,7 @@ def candidates(item: dict, base: str) -> list[dict]:
     if "visual" in assets:
         add("raster", ["visual"])
     for spec in render_specs(item):
-        if not spec.get("expression"):  # Explicit band expressions need a safe parser.
-            add("raster", spec["assets"], spec)
+        add("raster", spec["assets"], spec)
     for names in _RGB_NAMES:
         if all(name in assets for name in names):
             add("raster", names)
@@ -317,6 +317,82 @@ def _classification_colors(asset: dict, name: str):
     return palette
 
 
+
+def _safe_arithmetic(expression, arrays):
+    """Allow arithmetic-only STAC render expressions; never eval arbitrary code."""
+    import numpy as np
+
+    if not isinstance(expression, str) or len(expression) > 160:
+        return None
+    try:
+        root = ast.parse(expression, mode="eval")
+    except SyntaxError:
+        return None
+    if sum(1 for _ in ast.walk(root)) > 40:
+        return None
+
+    def calculate(node):
+        if isinstance(node, ast.Expression):
+            return calculate(node.body)
+        if isinstance(node, ast.Name) and node.id in arrays:
+            return arrays[node.id]
+        if isinstance(node, ast.Constant) and type(node.value) in (float, int):
+            if math.isfinite(node.value) and abs(node.value) <= 1e6:
+                return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            value = calculate(node.operand)
+            return -value if isinstance(node.op, ast.USub) else value
+        if isinstance(node, ast.BinOp):
+            left, right = calculate(node.left), calculate(node.right)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                return np.divide(left, right + 1e-12)
+        raise ValueError("Unsupported render expression")
+
+    try:
+        with np.errstate(all="ignore"):
+            result = calculate(root)
+        return np.ma.masked_invalid(np.ma.asarray(result))
+    except (ValueError, TypeError, ZeroDivisionError, OverflowError):
+        return None
+
+
+def _colorize(gray, name, mapping=None):
+    """Small built-in color ramps and provider-supplied categorical colors."""
+    import numpy as np
+
+    if isinstance(mapping, dict) and mapping:
+        output = np.stack((gray, gray, gray), axis=-1)
+        for key, color in mapping.items():
+            try:
+                value = int(key)
+                if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                    output[gray == value] = tuple(bytes.fromhex(color[1:]))
+            except (TypeError, ValueError):
+                continue
+        return output
+
+    ramps = {
+        "rdylgn": [(0, (170, 35, 40)), (128, (250, 230, 125)), (255, (36, 140, 66))],
+        "ylgn": [(0, (255, 255, 206)), (128, (120, 194, 110)), (255, (0, 105, 50))],
+        "viridis": [(0, (56, 32, 105)), (128, (40, 150, 135)), (255, (245, 220, 56))],
+        "terrain": [(0, (46, 104, 170)), (128, (106, 170, 97)), (255, (245, 238, 195))],
+    }
+    stops = ramps.get(str(name).lower())
+    if not stops:
+        return np.stack((gray, gray, gray), axis=-1)
+    return np.stack([
+        np.interp(gray, [point[0] for point in stops],
+                  [point[1][channel] for point in stops]).astype("uint8")
+        for channel in range(3)
+    ], axis=-1)
+
+
 def _raster_png(entries, spec):
     import numpy as np
 
@@ -331,6 +407,24 @@ def _raster_png(entries, spec):
             arrays.append((image[0], asset, name))
     if len(arrays) > 3:
         arrays = arrays[:3]
+    expression = spec.get("expression")
+    if expression:
+        names = {}
+        for i, (band, _, name) in enumerate(arrays):
+            names["b" + str(i+1)] = band.astype(np.float32)
+            if name.isidentifier():
+                names[name] = band.astype(np.float32)
+        result = _safe_arithmetic(expression, names)
+        if result is not None and np.shape(result) == (SIZE, SIZE):
+            scales = spec.get("rescale")
+            bounds = scales[0] if isinstance(scales, list) and scales and isinstance(scales[0], list) else scales
+            if not (isinstance(bounds, list) and len(bounds) == 2):
+                bounds = [-1, 1] if "ndvi" in str(spec.get("name", "")).lower() else None
+            gray = _stretch(result, bounds)
+            rgb = _colorize(gray, spec.get("colormap_name") or "rdylgn")
+            output = io.BytesIO()
+            Image.fromarray(rgb).save(output, "PNG", optimize=True)
+            return output.getvalue()
     if len(arrays) == 1:
         band, meta, name = arrays[0]
         palette = _classification_colors(meta, name)
@@ -344,7 +438,7 @@ def _raster_png(entries, spec):
             if isinstance(spec.get("rescale"), list) and spec["rescale"]:
                 bounds = spec["rescale"][0] if isinstance(spec["rescale"][0], list) else spec["rescale"]
             gray = _stretch(band, bounds)
-            rgb = np.stack((gray, gray, gray), axis=-1)
+            rgb = _colorize(gray, spec.get("colormap_name"), spec.get("colormap"))
     else:
         channels = []
         scales = spec.get("rescale") if isinstance(spec.get("rescale"), list) else []
