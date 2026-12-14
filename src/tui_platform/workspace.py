@@ -228,6 +228,7 @@ class PlatformWorkspace(AwsBrowser):
     #auth-key-row, #auth-secret-row, #auth-token-row { display: none; }
     #code-holder { height: 1fr; display: none; }
     #harbor-holder { height: 1fr; display: none; }
+    Screen { layers: base foreground foreground2 foreground3; }
     #toolbar { height: auto; }
     #bottom-panel { min-height: 4; dock: bottom; }
     #explorer-body { min-height: 0; }
@@ -691,7 +692,11 @@ class PlatformWorkspace(AwsBrowser):
 
     def _open_context_actions(self):
         from .context_actions import ContextActions
-        self.push_screen(ContextActions(self))
+        existing = self.query(ContextActions)
+        if existing:
+            existing.first().remove()
+            return
+        self.screen.mount(ContextActions(self))
 
     def _open_information(self):
         from textual.screen import ModalScreen
