@@ -16,7 +16,7 @@ import tempfile
 import threading
 from urllib.request import urlopen
 
-UI_TAG = "croft-ui-v0.2.258-r1"
+UI_TAG = "croft-ui-v0.2.258-r2"
 UI_RELEASE = (
     "https://github.com/pmembari/tui-platform/releases/download/" + UI_TAG
 )
@@ -36,13 +36,27 @@ def ui_binary(environ=None) -> Path:
     if override:
         return Path(override).expanduser()
     home = Path(env.get("HOME") or Path.home())
-    return home / ".local" / "share" / "tui-platform" / "croft-ui" / "croft"
+    return home / ".local" / "share" / "tui-platform" / "croft-ui" / UI_TAG / "croft"
+
+
+def ui_up_to_date(environ=None) -> bool:
+    """True only for the current tagged build, never an old UI revision."""
+    candidate = ui_binary(environ)
+    return candidate.is_file() and os.access(candidate, os.X_OK)
 
 
 def ui_executable(environ=None) -> str | None:
-    candidate = ui_binary(environ)
-    if candidate.is_file() and os.access(candidate, os.X_OK):
-        return str(candidate)
+    if ui_up_to_date(environ):
+        return str(ui_binary(environ))
+    # Preserve v1 when a v2 release is unavailable or the machine is offline.
+    from .croft_launcher import croft_environment
+    env = croft_environment(environ)
+    if env.get("TUI_PLATFORM_CROFT_UI_BIN"):
+        return None
+    home = Path(env.get("HOME") or Path.home())
+    previous = home / ".local" / "share" / "tui-platform" / "croft-ui" / "croft"
+    if previous.is_file() and os.access(previous, os.X_OK):
+        return str(previous)
     return None
 
 
@@ -52,9 +66,8 @@ def install_ui(progress=None, environ=None) -> str:
         raise RuntimeError("The customized Croft Extensions UI currently supports Linux x86_64.")
     notify = progress or (lambda message, value: None)
     with _lock:
-        found = ui_executable(environ)
-        if found:
-            return found
+        if ui_up_to_date(environ):
+            return str(ui_binary(environ))
         archive_name = "croft-x86_64-unknown-linux-musl.tar.gz"
         prefix = UI_RELEASE
         destination = ui_binary(environ)
