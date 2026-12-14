@@ -28,7 +28,7 @@ tasks:
   code-server:install:
     desc: Install native Code Space, extensions, shortcuts, and CWL/rasterio/Transpiler-Mate tools
     cmds:
-      - python -c "from tui_platform.native_code_space import _install_user_code_server; print(_install_user_code_server())"
+      - python -c "from tui_platform.native_code_space import find_code_server, _install_user_code_server; print(find_code_server() or _install_user_code_server())"
       - python -c "import asyncio; from tui_platform.native_code_space import find_code_server; from tui_platform.code_space_setup import setup_code_space; errors=asyncio.run(setup_code_space(find_code_server())); print('Code Space setup:', 'complete' if not errors else ', '.join(errors)); raise SystemExit(bool(errors))"
 
   run:
