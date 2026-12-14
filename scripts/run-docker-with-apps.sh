@@ -26,7 +26,7 @@ docker volume create tui-platform-code-space >/dev/null
 docker run --rm --user 0:0 \
     --mount "type=volume,source=tui-platform-code-space,target=/editor-data" \
     --entrypoint /bin/sh "$image" -c \
-    'mkdir -p /editor-data/code-server && chown -R "$1:$2" /editor-data' \
+    'mkdir -p /editor-data/code-server; if [ "$(stat -c %u /editor-data)" != "$1" ] || [ "$(stat -c %g /editor-data)" != "$2" ]; then chown -R "$1:$2" /editor-data; fi' \
     _ "$(id -u)" "$(id -g)"
 if command -v python3 >/dev/null 2>&1; then
     python3 "$script_dir/export-host-apps.py" > "$snapshot_dir/apps.json" || printf '[]\n' > "$snapshot_dir/apps.json"
