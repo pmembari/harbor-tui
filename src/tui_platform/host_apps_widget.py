@@ -130,9 +130,9 @@ class HostAppsCatalog(Vertical):
 
     def _schedule_render(self):
         if self.is_mounted:
-            self.run_worker(self._render(), group="apps-icon-grid", exclusive=True)
+            self.run_worker(self._render_catalog_page(), group="apps-icon-grid", exclusive=True)
 
-    async def _render(self):
+    async def _render_catalog_page(self):
         matches = self._matches()
         pages = max(1, math.ceil(len(matches) / PAGE_SIZE))
         self.page = min(self.page, pages - 1)
