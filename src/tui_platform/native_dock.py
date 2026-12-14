@@ -6,7 +6,7 @@ from textual.containers import Vertical, Horizontal
 from textual.widgets import Static, Button
 
 class NativeDock(Vertical):
-    DEFAULT_CSS = "NativeDock { height: 1fr; } NativeDock Horizontal { height: 3; } NativeDock #dock-status { height: 1; } NativeDock #dock-viewport { height: 1fr; width: 100%; }"
+    DEFAULT_CSS = "NativeDock { height: 1fr; min-height: 0; } NativeDock Horizontal { height: 3; } NativeDock #dock-status { height: 2; color: #9eb0bd; } NativeDock #dock-viewport { height: 1fr; width: 100%; min-height: 0; background: #151d25; }"
     def __init__(self, root, executable="code", picker_only=False):
         super().__init__()
         self.root=root
@@ -17,13 +17,14 @@ class NativeDock(Vertical):
         self.last=None
         self.ready=False
         self.syncing=False
+        self.attached=False
         self.sessions={}
     def compose(self):
         with Horizontal():
             yield Button("Back to Apps",id="dock-close")
             yield Button("Apps ▾",id="dock-apps")
             yield Button("VS Code runtimes",id="dock-runtimes")
-            yield Static("Native IDE | GNOME Wayland")
+            yield Static("VS Code · Docked application", id="dock-heading")
         yield Static("Select an application",id="dock-status")
         yield Static("",id="dock-viewport")
     async def call(self,method,*args):
@@ -48,7 +49,9 @@ class NativeDock(Vertical):
     async def start(self):
         try:
             if not shutil.which(self.executable):
-                raise OSError("IDE executable not found: "+self.executable)
+                raise OSError("VS Code executable not found: "+self.executable)
+            # Never launch an unmanaged desktop window if the GNOME service is absent.
+            await self.call("Status")
             await self.call("Visible","false")
             import os
             pid=os.environ.get("KITTY_PID")
@@ -76,9 +79,22 @@ class NativeDock(Vertical):
             import json
             settings=profile/"User/settings.json"
             settings.parent.mkdir(parents=True,exist_ok=True)
-            data=json.loads(settings.read_text()) if settings.exists() else {}
+            try:
+                data=json.loads(settings.read_text()) if settings.exists() else {}
+                if not isinstance(data, dict):
+                    data={}
+            except (OSError,ValueError):
+                data={}
             data["window.title"]=self.token
+            data["window.restoreWindows"]="none"
             settings.write_text(json.dumps(data,indent=2))
+            # Mark existing windows before starting Electron. The extension
+            # may then safely recognize the new VS Code window by WM class
+            # when the configurable title is delayed or ignored.
+            try:
+                await self.call("Prepare", self.token)
+            except OSError:
+                pass  # Older extension still supports title-based matching.
             from .resource_budget import scoped_command
             args=scoped_command([self.executable,"--new-window","--user-data-dir",str(profile),str(self.root)],"ide",self.root)
             from .runtime_settings import runtime_env
@@ -88,7 +104,9 @@ class NativeDock(Vertical):
             await self.sync()
 
         except Exception as exc:
-            self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)+" | Install gnome-extension/install.sh")
+            self.ready=False
+            self.attached=False
+            self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)[:155]+" | Reinstall gnome-extension/install.sh")
     async def sync(self):
         if not self.ready or self.syncing:
             return
@@ -124,13 +142,15 @@ class NativeDock(Vertical):
                     await self.call("Visible","false")
                 self.last=state
             status=await self.call("Status")
-            self.attached="Dock tracking v2:" in status or "Dock attached:" in status or "Both windows found" in status
+            self.attached=("Dock attached v3:" in status or "Dock tracking v2:" in status
+                           or "Dock attached:" in status or "Both windows found" in status)
             if visible and not self.attached:
                 self.last=None
             self.query_one("#dock-status",Static).update(status)
         except Exception as exc:
             self.last=None
-            self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc))
+            self.attached=False
+            self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc)[:155])
         finally:
             self.syncing=False
     async def select_app(self, app):
@@ -191,6 +211,10 @@ class NativeDock(Vertical):
             from .resource_budget import scoped_command
             name,args,wmclass,icon,desktop_id=app
             self.token="app:"+"|".join(filter(None,[desktop_id,wmclass,Path(args[0]).name]))
+            try:
+                await self.call("Prepare", self.token)
+            except OSError:
+                pass
             self.process=await asyncio.create_subprocess_exec(*scoped_command(args,"ide",self.root),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             self.sessions[key]=self.token
         self.last=None
