@@ -7,6 +7,7 @@ COPY pyproject.toml README.md ./
 COPY src/ ./src/
 RUN python3.12 -m pip wheel --no-cache-dir --wheel-dir /wheels . && \
     python3.12 -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' && \
     /opt/venv/bin/pip install --no-index --find-links=/wheels harbor-tui && \
     /opt/venv/bin/pip check && /opt/venv/bin/harbor-tui --help
 
