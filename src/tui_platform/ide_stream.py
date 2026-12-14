@@ -6,14 +6,14 @@ import tempfile
 from pathlib import Path
 from PIL import Image, ImageGrab
 from textual import events
-from textual.screen import Screen
+from textual.containers import Vertical
 from textual.widgets import Button, Static
 from textual.containers import Horizontal
 from textual_image.widget import TGPImage
 
-class IDEStream(Screen):
+class IDEStream(Vertical):
     CSS = """
-    IDEStream { layout: vertical; }
+    IDEStream { layout: vertical; layer: foreground2; width: 100%; height: 1fr; }
     #stream-bar { height: 3; }
     #stream-status { height: 2; }
     #stream-frame { width: 100%; height: 1fr; }
@@ -122,7 +122,12 @@ class IDEStream(Screen):
             self.action_close_stream()
 
     def action_close_stream(self):
-        self.app.pop_screen()
+        parent = self.parent
+        if parent:
+            for child in parent.children:
+                if child is not self:
+                    child.display = True
+        self.remove()
 
     async def on_unmount(self):
         self.ready = False
