@@ -158,10 +158,15 @@ class InformationPanel(Vertical):
         if key == "close":
             self.remove()
         elif key == "copy":
+            from .clipboard import copy_text
             text = self._log_text() if self.mode == "logs" else self.query_one("#information-content", TextArea).text
-            self.workspace.copy_to_clipboard(text)
+            provider = copy_text(self.workspace, text)
+            if self.mode == "logs":
+                self.query_one("#information-log-status", Static).update(
+                    "Clipboard: " + ("terminal fallback (unverified)" if provider == "terminal-unverified" else provider))
         elif key == "all":
-            self.workspace.copy_to_clipboard(json.dumps(self.report(), indent=2))
+            from .clipboard import copy_text
+            copy_text(self.workspace, json.dumps(self.report(), indent=2))
         elif key == "clear":
             if self.mode == "logs":
                 runtime_logs.clear()
