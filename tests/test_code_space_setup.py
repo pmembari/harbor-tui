@@ -41,17 +41,14 @@ def test_preferences_and_shortcuts_merge_without_overwriting(tmp_path):
     assert all(item in bindings for item in KEYBINDINGS)
 
 
-def test_code_space_navigation_returns_to_apps_without_terminating_editor():
+def test_code_space_navigation_keeps_apps_visible_with_native_editor():
     root = Path(__file__).parents[1]
     workspace = (root / "src/tui_platform/workspace.py").read_text()
-    editor = (root / "src/tui_platform/code_server_view.py").read_text()
-    assert "#apps-split.code-space-fullscreen #apps-sidebar { display: none; }" in workspace
-    assert 'add_class("code-space-fullscreen")' in workspace
-    assert 'remove_class("code-space-fullscreen")' in workspace
-    assert 'split.add_class("catalog-only")' in workspace
-    assert 'yield Button("Close Code Space", id="code-server-close"' not in editor
-    assert 'self.close_code_space()' in workspace
-    assert 'if split and split.first().has_class("code-space-fullscreen"):' in workspace
+    assert 'classes="catalog-only"' in workspace
+    assert "code-space-fullscreen" not in workspace
+    assert "asyncio.to_thread(open_code_space, root)" in workspace
+    assert 'from .native_vscode import open_code_space' in workspace
+    assert 'from .code_server_view import EmbeddedCodeServer' not in workspace
 
 
 def test_code_space_setup_does_not_bootstrap_unrelated_environments():
