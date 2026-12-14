@@ -1932,6 +1932,19 @@ class StacBrowser(Vertical):
                                  if self.selected_index is not None and
                                  self.selected_index < len(self.rows) else None)
             return
+        if kind == "clear":
+            self._remember()
+            self.selected_items.clear()
+            self.selection_anchor = None
+            self._update_selection_marks()
+            self._zoom_selection(clear=True)
+            self._graphic_refresh()
+            return
+        if kind == "sort":
+            self._sort_nearby()
+            self.page_index = 0
+            self._show_page()
+            return
         index = payload.get("index", self.selected_index)
         if kind == "open" and index is None:
             index = self.page_index * display_page_size(self.document)
