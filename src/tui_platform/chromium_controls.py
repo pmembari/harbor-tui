@@ -37,6 +37,10 @@ ICON_PATHS = {
     "layers": '<path d="m12 2 9 5-9 5-9-5zM3 12l9 5 9-5M3 17l9 5 9-5"/>',
     "calendar": '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2"/>',
     "arrow-left": '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+    "arrow-right": '<path d="M5 12h14M12 5l7 7-7 7"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "minus": '<path d="M5 12h14"/>',
+    "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
     "undo": '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 1 1-6 9"/>',
     "close": '<path d="M5 5 19 19M19 5 5 19"/>',
     "maximize": '<path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/>',
@@ -52,6 +56,58 @@ ICON_PATHS = {
     "check": '<path d="m4 12 5 5L20 6"/>',
     "trash": '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
 }
+
+# Match every native action to a meaningful offline SVG, rather than a
+# duplicated font glyph. The mapping is shared by automatic button rows.
+ACTION_ICON_KEYWORDS = (
+    ("calendar", "calendar"), ("date", "calendar"), ("preview", "eye"),
+    ("fit", "maximize"), ("zoom", "maximize"), ("fullscreen", "maximize"),
+    ("map", "map"), ("aoi", "map"), ("draw", "map"), ("polygon", "map"),
+    ("layers", "layers"), ("layer", "layers"), ("band", "layers"),
+    ("copy", "copy"), ("clipboard", "copy"), ("export", "download"),
+    ("download", "download"), ("save", "download"), ("report", "download"),
+    ("open", "folder"), ("browse", "folder"), ("import", "folder"),
+    ("load", "folder"), ("file", "folder"), ("refresh", "refresh"),
+    ("reconnect", "refresh"), ("reset", "refresh"), ("sort", "filter"),
+    ("filter", "filter"), ("search", "search"), ("find", "search"),
+    ("clear", "trash"), ("delete", "trash"), ("remove", "trash"),
+    ("cancel", "close"), ("close", "close"), ("stop", "close"),
+    ("undo", "undo"), ("back", "arrow-left"), ("previous", "arrow-left"),
+    ("prev", "arrow-left"), ("next", "arrow-right"), ("forward", "arrow-right"),
+    ("go", "arrow-right"), ("apply", "check"), ("confirm", "check"),
+    ("connect", "check"), ("select", "check"), ("auth", "shield"),
+    ("login", "key"), ("profile", "shield"), ("credential", "key"),
+    ("network", "cloud"), ("bucket", "database"), ("s3", "database"),
+    ("terminal", "container"), ("history", "undo"),
+    ("info", "info"), ("details", "info"), ("document", "info"),
+    ("metadata", "info"), ("json", "info"), ("settings", "settings"),
+    ("configure", "settings"), ("operation", "settings"),
+    ("tool", "settings"), ("geokit", "layers"), ("collection", "grid"),
+    ("item", "grid"), ("preview", "eye"),
+)
+
+
+def icon_for_action(control_id: str, label: str = "") -> str:
+    name = str(control_id or "").casefold() + " " + str(label or "").casefold()
+    # Semantic exceptions avoid generic "information" icons on specific actions.
+    overrides = {
+        "stac-preview-test": "shield", "stac-aoi-reproject": "refresh",
+        "stac-aoi-to-geojson": "layers", "stac-aoi-from-drawing": "map",
+        "stac-aoi-search-bbox": "search", "stac-menu-geokit": "layers",
+        "stac-info-tab": "info", "stac-list-tab": "grid",
+        "stac-aoi-tab": "map", "stac-preview-tab": "eye",
+        "stac-page-prev": "arrow-left", "stac-page-next": "arrow-right",
+        "stac-inspector-close": "close", "stac-menu-copy": "copy",
+        "stac-map-2d": "map", "stac-map-3d": "globe",
+        "stac-map-plus": "plus", "stac-map-minus": "minus",
+    }
+    if control_id in overrides:
+        return overrides[control_id]
+    for needle, icon in ACTION_ICON_KEYWORDS:
+        if needle in name:
+            return icon
+    return "zap"
+
 
 BUTTON_SETS = {
     "top": (
@@ -265,12 +321,14 @@ window.toolbarSet(state);
 </script></body></html>"""
 
 
-def render_html(group: str) -> str:
-    if group not in BUTTON_SETS:
+def render_html(group: str, buttons=None) -> str:
+    if group not in BUTTON_SETS and group != "auto":
         raise ValueError("Unknown graphical control group")
+    if buttons is None:
+        buttons = BUTTON_SETS.get(group, ())
     return (HTML_TEMPLATE.replace("__THEME__", CHROMIUM_CSS)
             .replace("__ICONS__", json.dumps({key: svg_icon(key) for key in ICON_PATHS}))
-            .replace("__BUTTONS__", json.dumps(BUTTON_SETS[group]))
+            .replace("__BUTTONS__", json.dumps(buttons))
             .replace("__GROUP__", json.dumps(group)))
 
 
@@ -283,13 +341,15 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
     #stac-toolbar ChromiumControlStrip { width: 1fr; min-width: 32; }
     #stac-search-actions ChromiumControlStrip { width: 100%; min-width: 0; }
     #auth-panel ChromiumControlStrip { width: 100%; }
+    .chromium-auto-row ChromiumControlStrip { width: 1fr; min-width: 6; height: 3; }
+    .chromium-auto-row { height: 3; min-height: 3; }
     #toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
     #harbor-toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
     """
 
     def __init__(self, owner, group="top", **kwargs):
         super().__init__(**kwargs)
-        if group not in BUTTON_SETS:
+        if group not in BUTTON_SETS and group != "auto":
             raise ValueError("Unknown Chromium button group")
         self.owner = owner
         self.group = group
@@ -304,6 +364,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self._pending_state = None
         self._last_native_state = None
         self._runtime = None
+        self._automatic_buttons = ()
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
@@ -326,6 +387,15 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self._pending_state = {**(self._pending_state or {}), **state}
 
     def _native_buttons(self):
+        if self.group == "auto":
+            # Direct siblings only: inputs, nested panels and other toolbars
+            # retain their own independent semantics and focus order.
+            if self.parent is None:
+                return
+            for child in self.parent.children:
+                if isinstance(child, Button) and child.id:
+                    yield child
+            return
         for control, _, _, _ in BUTTON_SETS[self.group]:
             button = self.owner.query_one("#" + control, Button)
             yield button
@@ -363,7 +433,17 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 self.browser = runtime["browser"]
                 self.page = await self.browser.new_page(viewport={"width":840, "height":44}, device_scale_factor=1)
                 runtime["pages"] += 1
-            await self.page.set_content(render_html(self.group), wait_until="domcontentloaded")
+            if self.group == "auto":
+                self._automatic_buttons = tuple(
+                    (button.id, button.label.plain,
+                     icon_for_action(button.id, button.label.plain),
+                     "primary" if button.variant == "primary" else "utility")
+                    for button in self._native_buttons())
+                if not self._automatic_buttons:
+                    raise RuntimeError("No sibling buttons to render")
+            await self.page.set_content(
+                render_html(self.group, buttons=self._automatic_buttons if self.group=="auto" else None),
+                wait_until="domcontentloaded")
             if not self.is_mounted:
                 return
             self.display = True
@@ -460,7 +540,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             pass
 
     def _press_native(self, control):
-        if control not in {row[0] for row in BUTTON_SETS[self.group]}:
+        items = self._automatic_buttons if self.group=="auto" else BUTTON_SETS[self.group]
+        if control not in {row[0] for row in items}:
             return
         button = self.owner.query_one("#" + control, Button)
         if not button.disabled:
