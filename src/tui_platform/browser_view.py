@@ -5,14 +5,14 @@ import io
 import time
 from PIL import Image
 from textual import events
-from textual.screen import Screen
+from textual.containers import Vertical
 from textual.containers import Horizontal
 from textual.widgets import Button, Input, Static
 from textual_image.widget import TGPImage
 
-class BrowserView(Screen):
+class BrowserView(Vertical):
     CSS = """
-    BrowserView { layout: vertical; }
+    BrowserView { layout: vertical; layer: foreground2; width: 100%; height: 1fr; }
     #browser-bar { height: 3; }
     #browser-url { width: 1fr; }
     #browser-status { height: 1; }
@@ -72,7 +72,7 @@ class BrowserView(Screen):
             self.status("Browser unavailable: "+str(exc).splitlines()[0]+" | pip install playwright; python -m playwright install chromium")
 
     async def capture(self):
-        if not self.page or self.busy or not self.is_current:
+        if not self.page or self.busy or not self.display:
             return
         now = time.monotonic()
         if now-self.last_capture < (0.1 if now-self.last_activity < 3 else 1):
@@ -172,7 +172,12 @@ class BrowserView(Screen):
                 await self.page.reload()
 
     def action_close_browser(self):
-        self.app.pop_screen()
+        parent = self.parent
+        if parent:
+            for child in parent.children:
+                if child is not self:
+                    child.display = True
+        self.remove()
 
     async def on_unmount(self):
         if self.browser:
