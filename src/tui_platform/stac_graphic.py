@@ -198,6 +198,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self.last_digest = None
         self.last_activity = 0.0
         self.last_capture = 0.0
+        self.started = False
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
@@ -209,11 +210,17 @@ class StacGraphicInspector(Vertical, can_focus=True):
             yield Static("Graphical STAC requires Kitty or Sixel.", id="stac-graphic-frame")
 
     def on_mount(self):
+        self.set_interval(.20, self.capture)
+
+    def ensure_started(self):
+        """Start Chromium on first STAC result, not at application startup."""
+        if self.started or not self.is_mounted:
+            return
         from .aws.app import native_backend
         if native_backend() not in ("kitty", "sixel"):
             return  # Keep the existing native Textual inspector.
+        self.started = True
         self.run_worker(self.start(), group="stac-graphic-start", exclusive=True)
-        self.set_interval(.20, self.capture)
 
     async def start(self):
         try:
