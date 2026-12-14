@@ -113,9 +113,15 @@ Click **STAC** in the top toolbar to browse static STAC catalogs and public STAC
 
 When Playwright/Chromium is available, **Foreground 2 → Collections / Items** uses a
 pixel-rendered, dark-themed STAC item explorer inside the existing Kitty TUI
-(no browser tab or desktop window). The 50-item list has real catalog thumbnails
-when the STAC item exposes HTTP(S) preview assets, an expandable metadata
-inspector, search and cloud filter, and numbered/cursor-aware pagination.
+(no browser tab or desktop window). Visible rows request independently rendered
+96px previews from the Python backend: bounded public HTTP(S) thumbnail or
+overview downloads are tried first, then STAC Render Extension choices, visual
+COGs, RGB assets, and classification/single-band fallbacks. Raster previews
+read reduced overviews via HTTP ranges; they do not download full scene files.
+Histogram/statistics metadata is used for stretching, and only arithmetic-only
+render expressions are interpreted. A cached placeholder (not a broken-image
+icon) is shown if no public preview is available. The list includes expandable
+metadata, search, cloud filter, and numbered/cursor-aware pagination.
 All item selections still use the original STAC map and selection state.
 The existing Textual controls remain available if the graphical runtime is
 missing or cannot initialize.
@@ -130,9 +136,14 @@ python -m playwright install chromium
 STAC APIs commonly expose opaque continuation tokens rather than random-access
 page offsets. The page field follows the advertised `next` links to fetch any
 intermediate pages, capped at 20 new pages per jump to prevent unexpected large
-requests. Only public HTTP(S) thumbnails are rendered; a placeholder is shown
-when a preview cannot be accessed. A thumbnail is **not** automatically treated
-as a georeferenced raster layer.
+requests. The **Map layer** control explicitly samples a public georeferenced GeoTIFF
+and places its reduced preview in the existing **2D** map using its own CRS and
+affine transform. It is not a full-resolution scientific raster renderer.
+A thumbnail or plain JPEG is never assumed to be spatially accurate.
+The layer can be hidden without clearing selected STAC footprints.
+Private assets, requester-pays S3 URLs, and COGs without usable overviews
+are deliberately skipped. This is a separate, original implementation and does
+not include code from the external render-me project.
 
 ## GeoKit mapping
 
