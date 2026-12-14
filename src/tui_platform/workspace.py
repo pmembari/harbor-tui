@@ -443,7 +443,7 @@ class PlatformWorkspace(AwsBrowser):
                 yield HarborPane()
             yield StacBrowser()
             with Vertical(id="code-holder"):
-                yield Static("Code extension: optional syntax support and local execution.")
+                yield Static("code-server | VS Code editor directly in Kitty")
                 yield Button("Install Code", id="code-install")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
@@ -552,7 +552,7 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
-        self.query_one("#title-platform", Static).update("Apps / Desktop Workspace" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#title-platform", Static).update("Apps / Embedded code-server" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Online" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Offline"
