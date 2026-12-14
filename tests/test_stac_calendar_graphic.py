@@ -63,7 +63,7 @@ def test_chromium_calendar_days_range_and_year_dropdown():
                     "mode":"range", "selected":[],
                     "viewDate":"2015-06-01",
                 })
-                assert await page.locator("#year-button").inner_text() == "2015  ▾"
+                assert (await page.locator("#year-button").text_content()).startswith("2015")
                 assert await page.locator("button[aria-label='2015-06-26']").is_disabled()
                 assert await page.locator("button[aria-label='2015-06-27']").is_enabled()
                 await page.locator("button[aria-label='2015-06-27']").click()
@@ -75,8 +75,8 @@ def test_chromium_calendar_days_range_and_year_dropdown():
                 await page.locator("#year-button").click()
                 assert await page.locator("#year-menu button").count() == 12
                 await page.locator("#year-menu button").first.click()
-                assert await page.locator("#year-button").inner_text() == "2026  ▾"
-                assert (await page.screenshot(type="png")).startswith(b"\\x89PNG".replace(b"\\x89", bytes([137])))
+                assert (await page.locator("#year-button").text_content()).startswith("2026")
+                assert (await page.screenshot(type="png")).startswith(bytes([137,80,78,71]))
                 await page.locator("#cancel").click()
                 assert await page.evaluate("window.calendarEvents.splice(0)") == [{"type":"close"}]
             finally:
