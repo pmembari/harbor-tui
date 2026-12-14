@@ -102,7 +102,7 @@ def test_host_bridge_launches_only_fixed_native_editor_for_original_host_dir(tmp
 def test_croft_is_default_code_space_without_disabling_optional_native_host_bridge():
     workspace = (ROOT / "src/tui_platform/workspace.py").read_text()
     widgets = (ROOT / "src/tui_platform/host_apps_widget.py").read_text()
-    assert "from .croft_launcher import launch_croft" in workspace
+    assert "from .croft_launcher import croft_executable, install_croft, launch_croft" in workspace
     assert "launch_croft(root, suspend=self.suspend)" in workspace
     assert 'from .code_server_view import EmbeddedCodeServer' not in workspace
     assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in widgets

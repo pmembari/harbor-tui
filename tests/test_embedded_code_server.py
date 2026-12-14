@@ -45,7 +45,7 @@ def test_container_defers_croft_installation_until_click_and_uses_unprivileged_u
 
 def test_apps_chooses_croft_on_click_and_restores_terminal():
     source = (Path(__file__).parents[1] / "src/tui_platform/workspace.py").read_text()
-    assert "from .croft_launcher import launch_croft" in source
+    assert "from .croft_launcher import croft_executable, install_croft, launch_croft" in source
     assert "launch_croft(root, suspend=self.suspend)" in source
     assert 'from .code_server_view import EmbeddedCodeServer' not in source
     assert 'id="code-editor-holder"' not in source
