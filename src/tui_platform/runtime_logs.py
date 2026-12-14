@@ -20,12 +20,12 @@ _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
 _SECRET = re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+|(?:password|secret|access[_-]?token|api[_-]?key)\s*[:=]\s*)\S+")
 
 
-_URL = re.compile(r"https?://[^\\s<>'\\\"]+", re.IGNORECASE)
+_URL = re.compile(r"https?://[^\s<>'\"]+", re.IGNORECASE)
 _SENSITIVE = re.compile(
     r"(?i)((?:aws_)?(?:secret_access_key|access_key_id|session_token|"
     r"client_secret|password|secret|access[_-]?token|api[_-]?key|"
     r"authorization|x-amz-signature|x-amz-credential|token)"
-    r"\\s*[:=]\\s*[\\\"]?)[^\\s,;&\\\"]+"
+    r"\s*[:=]\s*[\"]?)[^\s,;&\"]+"
 )
 _LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
@@ -35,10 +35,10 @@ def sanitize(message):
     if not isinstance(message, str):
         message = str(message)
     clean = _ANSI.sub("", message)
-    clean = "".join(c for c in clean if c == "\\t" or (c.isprintable() and c not in "\\r\\n"))
+    clean = "".join(c for c in clean if c == "\t" or (c.isprintable() and c not in "\r\n"))
     clean = _URL.sub("[URL REDACTED]", clean)
-    clean = _SENSITIVE.sub(r"\\1[REDACTED]", clean)
-    clean = _SECRET.sub(r"\\1[REDACTED]", clean)
+    clean = _SENSITIVE.sub(r"\1[REDACTED]", clean)
+    clean = _SECRET.sub(r"\1[REDACTED]", clean)
     return clean[:1500]
 
 
@@ -65,9 +65,9 @@ def _level(message, level):
     if requested in ("WARN", "WARNING"):
         return "WARNING"
     message = message.lower()
-    if re.search(r"\\b(error|failed|failure|exception|traceback|denied)\\b", message):
+    if re.search(r"\b(error|failed|failure|exception|traceback|denied)\b", message):
         return "ERROR"
-    if re.search(r"\\b(warn|warning|timeout|timed out)\\b", message):
+    if re.search(r"\b(warn|warning|timeout|timed out)\b", message):
         return "WARNING"
     return "INFO"
 
@@ -96,7 +96,7 @@ def snapshot(source=None, level=None):
 
 
 def format_logs(events):
-    return "\\n".join(
+    return "\n".join(
         f"[{event['time']}] [{source_group(event['source'])}] "
         f"{event.get('level', 'INFO')}: {sanitize(event['message'])}"
         for event in events
