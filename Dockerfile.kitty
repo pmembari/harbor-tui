@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+# Kitty-compatible TUI Platform image. Run with docker run -it from host Kitty.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    TERM=xterm-kitty \
+    TUI_PLATFORM_TERMINAL_READY=1
+
+WORKDIR /app
+
+# Playwright installs its matching browser and Linux dependencies at build time.
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+RUN python -m pip install --no-cache-dir '.[stac-gui]' && \
+    python -m playwright install --with-deps chromium && \
+    tui-platform --help
+
+# The host Kitty terminal interprets the images written through the TTY.
+# Do not launch a second terminal or GNOME Shell inside Docker.
+ENTRYPOINT ["tui-platform"]
