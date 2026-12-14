@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 from textual.containers import Vertical, Horizontal
 from textual.widgets import Static, Button
+from .chromium_controls import ChromiumControlStrip
 
 class NativeDock(Vertical):
     DEFAULT_CSS = "NativeDock { height: 1fr; min-height: 0; } NativeDock Horizontal { height: 3; } NativeDock .dock-app-icon { width: 5; height: 3; } NativeDock #dock-status { height: 2; color: #9eb0bd; } NativeDock #dock-viewport { height: 1fr; width: 100%; min-height: 0; background: #151d25; }"
@@ -21,6 +22,7 @@ class NativeDock(Vertical):
         self.sessions={}
     def compose(self):
         with Horizontal():
+            yield ChromiumControlStrip(self, group="auto", id="chromium-dock-actions", classes="chromium-auto-row")
             yield Button("Back to Apps",id="dock-close")
             yield Button("Apps ▾",id="dock-apps")
             yield Button("VS Code runtimes",id="dock-runtimes")
