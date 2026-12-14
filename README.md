@@ -271,9 +271,13 @@ separate filter panel:
 Search availability and supported query extensions depend on the selected
 STAC API; a static catalog without a search endpoint cannot perform Item Search.
 
-## VS Code docking in Apps (GNOME Wayland)
+## Optional legacy VS Code docking (GNOME Wayland)
 
-VS Code remains a **native window** tracked and constrained to the measured
+This section describes the separately installed **Visual Studio Code** desktop
+tile, not the default **Apps → Code Space** entry. Code Space now runs Croft
+inside the same Kitty terminal and does not use any GNOME docking extension.
+
+The optional VS Code desktop window is tracked and constrained to the measured
 Kitty Apps viewport by the local GNOME Shell extension; it is not embedded as
 an HTML iframe or a new unmanaged browser. To enable or update the dock:
 
