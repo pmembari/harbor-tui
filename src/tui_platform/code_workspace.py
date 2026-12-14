@@ -52,6 +52,56 @@ def runtime(lang, version="system"):
         return sys.executable
     return shutil.which(name)
 
+def discover_versions(lang, force=False):
+    import time
+    import platform
+    from urllib.request import urlopen, Request
+    from packaging.version import Version, InvalidVersion
+    from packaging.specifiers import SpecifierSet
+    cache = runtime_root(lang).parent / "versions.json"
+    old = {}
+    try:
+        old = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        pass
+    if not force and time.time()-old.get("time",0)<86400:
+        return old["versions"], "Cached"
+    try:
+        pip = lang in (".yaml",".cwl")
+        package = {".yaml":"PyYAML",".cwl":"cwltool"}.get(lang) if pip else PACKAGES[lang]
+        url = ("https://pypi.org/pypi/"+package+"/json") if pip else ("https://api.anaconda.org/package/conda-forge/"+package)
+        with urlopen(Request(url, headers={"User-Agent":"tui-platform/runtime-manager"}), timeout=20) as response:
+            data = json.load(response)
+        candidates = set()
+        if pip:
+            for version, files in data["releases"].items():
+                if any(not f.get("yanked") and SpecifierSet(f.get("requires_python") or "").contains(platform.python_version()) for f in files):
+                    candidates.add(version)
+        else:
+            arch = {"x86_64":"64","aarch64":"aarch64","arm64":"arm64"}.get(platform.machine())
+            subdir = {"Linux":"linux","Darwin":"osx"}.get(platform.system(),"unsupported")+"-"+str(arch)
+            for f in data["files"]:
+                if f.get("attrs",{}).get("subdir") in (subdir,"noarch"):
+                    candidates.add(f["version"])
+        valid = []
+        for v in candidates:
+            try:
+                parsed = Version(v)
+                if not parsed.is_prerelease and not parsed.is_devrelease and re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,4}",v):
+                    valid.append(v)
+            except InvalidVersion:
+                pass
+        versions = sorted(valid,key=Version,reverse=True)
+        if not versions:
+            raise ValueError("No compatible releases returned")
+        cache.parent.mkdir(parents=True,exist_ok=True)
+        cache.write_text(json.dumps({"time":time.time(),"versions":versions}))
+        return versions, "Repository"
+    except Exception:
+        if old.get("versions"):
+            return old["versions"], "Offline cache"
+        raise
+
 class CodeEditor(TextArea):
     """Local prefix completion without language-server dependencies."""
     def on_key(self, event: events.Key):
@@ -91,7 +141,7 @@ class CodeWorkspace(Vertical):
     #code-completion { height: auto; max-height: 7; background: #263746; color: #a5f3fc; display: none; }
     #code-status { height: 2; }
     #code-runtime-menu { height: auto; }
-    #code-runtime-options { height: auto; display: none; }
+    #code-runtime-options { height: auto; display: none; width: 52; max-width: 100%; background: #202e37; border: round #526575; }
     #code-runtime-options Static { height: auto; }
     #code-runtime { width: 1fr; }
     """
@@ -140,7 +190,9 @@ class CodeWorkspace(Vertical):
                         yield Static("", id="code-runtime", markup=False)
                     with Vertical(id="code-runtime-options"):
                         yield Select([(label, ext) for ext,label in LANGUAGES.items()], value=".py", allow_blank=False, id="code-language")
-                        yield Input(value="system", placeholder="Version: e.g. 3.12 or latest", id="code-version")
+                        yield Select([("System","system"),("Latest","latest")], value="system", allow_blank=False, id="code-version")
+                        yield Button("Refresh versions", id="code-version-refresh")
+                        yield Static("", id="code-version-status", markup=False)
                         yield Static("system = existing runtime; latest or numeric version = isolated install", markup=False)
                         with Horizontal():
                             yield Button("Apply version", id="code-version-apply")
@@ -171,10 +223,37 @@ class CodeWorkspace(Vertical):
         if event.select.id != "code-language" or event.value not in LANGUAGES:
             return
         self.selected_language = event.value
-        self.query_one("#code-version", Input).value = self.versions.get(event.value, "system")
+        self.load_versions()
         self.highlight(Path("file"+event.value))
         self.clear_completion()
         self.refresh_runtime()
+
+    def load_versions(self, force=False):
+        lang = self.selected_language
+        select = self.query_one("#code-version", Select)
+        current = self.versions.get(lang,"system")
+        root = runtime_root(lang).parent
+        installed = [p.name for p in root.iterdir() if p.is_dir() and re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,4}",p.name) and runtime(lang,p.name)] if root.exists() else []
+        options = list(dict.fromkeys(["system","latest",current]+installed))
+        select.set_options([(v+(" (installed)" if runtime(lang,v) else ""),v) for v in options])
+        select.value = current
+        self.query_one("#code-version-status",Static).update("Fetching releases...")
+        self.run_worker(self.fetch_versions(lang,force),group="version-discovery",exclusive=True)
+
+    async def fetch_versions(self, lang, force):
+        try:
+            versions, source = await asyncio.to_thread(discover_versions,lang,force)
+            if lang != self.selected_language:
+                return
+            select = self.query_one("#code-version",Select)
+            current = select.value
+            values = list(dict.fromkeys(["system","latest",current]+versions))
+            select.set_options([(v+(" (installed)" if runtime(lang,v) else ""),v) for v in values if isinstance(v,str)])
+            if isinstance(current,str):
+                select.value = current
+            self.query_one("#code-version-status",Static).update(f"{source}: {len(versions)} releases")
+        except Exception as exc:
+            self.query_one("#code-version-status",Static).update("Version lookup failed; refresh to retry.")
 
     def refresh_runtime(self):
         version = self.versions.get(self.selected_language, "system")
@@ -323,13 +402,17 @@ class CodeWorkspace(Vertical):
             if key == "code-runtime-toggle":
                 panel = self.query_one("#code-runtime-options")
                 panel.display = not panel.display
+                if panel.display:
+                    self.load_versions()
+            elif key == "code-version-refresh":
+                self.load_versions(True)
             elif key in ("code-version-apply", "code-runtime-install") and not self.installing:
-                version = self.query_one("#code-version", Input).value.strip()
+                version = self.query_one("#code-version", Select).value
                 if not re.fullmatch(r"system|latest|[0-9]+(?:\.[0-9]+){0,4}", version):
                     raise ValueError("Enter system, latest, or a numeric version.")
                 if key == "code-runtime-install" and version == "system":
                     version = "latest"
-                    self.query_one("#code-version", Input).value = version
+                    self.query_one("#code-version", Select).value = version
                 self.versions[self.selected_language] = version
                 self.refresh_runtime()
                 if key == "code-runtime-install" and not runtime(self.selected_language, version):
