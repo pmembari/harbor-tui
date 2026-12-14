@@ -80,11 +80,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/branches/develop" --jq .commit.sha)
-          if [ "$latest" != "$GITHUB_SHA" ]; then
-            echo "Newer develop commit exists; skip publishing an obsolete build."
-            exit 0
-          fi
+          # The release is versioned by the UI patch itself. Later Python-only
+          # commits must not prevent a verified Rust build from publishing.
           tag="croft-ui-v0.2.258-r2"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
