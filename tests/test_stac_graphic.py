@@ -40,3 +40,122 @@ def test_graphic_template_has_interactive_controls_and_no_external_ui_framework(
     assert "window.stacAction" in PAGE_HTML
     assert "window.stacSet" in PAGE_HTML
     assert "<script src=" not in PAGE_HTML
+
+
+def test_catalog_links_have_meaningful_names():
+    doc = {
+        "type": "Catalog",
+        "links": [
+            {"rel": "child", "href": "collections/sentinel-2-l2a"},
+            {"rel": "data", "href": "collections"},
+        ],
+    }
+    rows = catalog_rows(doc, "https://example.com/v1/")
+    assert [row["title"] for row in rows] == ["sentinel-2-l2a", "collections"]
+    assert rows[0]["kind"] == "Catalog"
+
+
+def test_real_chromium_clicks_and_incremental_updates():
+    """Exercise the actual inline HTML and its native-bridge hit test."""
+    import asyncio
+    import pytest
+    playwright = pytest.importorskip("playwright.async_api")
+
+    async def scenario():
+        async with playwright.async_playwright() as engine:
+            browser = await engine.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page(viewport={"width": 900, "height": 720})
+                actions = []
+
+                async def action_callback(source, payload):
+                    actions.append(payload)
+
+                await page.expose_binding("stacAction", action_callback)
+                await page.set_content(PAGE_HTML)
+                root = {
+                    "page": 1, "pages": 1, "more": False,
+                    "title": "Earth Search", "subtitle": "STAC catalog",
+                    "selected": 0, "checked": [],
+                    "items": [
+                        {"index": 0, "id": "sentinel-2-l2a", "kind": "Catalog",
+                         "href": "https://example.com/collections/sentinel-2-l2a",
+                         "details": {"rel": "child", "title": "Sentinel-2 L2A"}},
+                    ],
+                }
+                await page.evaluate("(state) => window.stacSet(state)", root)
+                first = page.locator(".item").first
+                bounds = await first.bounding_box()
+                assert bounds is not None
+                hit = await page.evaluate(
+                    "(xy) => window.stacHit(xy)",
+                    [bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2],
+                )
+                assert hit == {"type": "navigate", "index": 0}
+                await first.click()
+                assert actions[-1] == {"type": "navigate", "index": 0}
+                assert await page.locator(".detail-id").inner_text() == "sentinel-2-l2a"
+                assert await page.locator("summary").first.inner_text() == "Catalog / collection"
+
+                item = {
+                    "type": "Feature", "id": "S2B_T31TEE", "collection": "sentinel-2-l2a",
+                    "properties": {"platform": "sentinel-2b", "eo:cloud_cover": 14},
+                    "assets": {"thumbnail": {"href": "https://example.com/preview.jpg"}},
+                }
+                state = {
+                    **root, "selected": 1, "pages": 2, "more": True,
+                    "items": [
+                        {"index": 0, "id": "S2B_T31TEE", "kind": "Item",
+                         "href": "https://example.com/items/1",
+                         "details": item, "thumbnail": None},
+                        {"index": 1, "id": "S2B_T31TDE", "kind": "Item",
+                         "href": "https://example.com/items/2",
+                         "details": {"collection": "sentinel-2-l2a",
+                                     "properties": {"eo:cloud_cover": 62}},
+                         "thumbnail": None},
+                    ],
+                }
+                await page.evaluate("(payload) => window.stacSet(payload)", state)
+                first_checkbox = page.locator('.item input[type="checkbox"]').first
+                rect = await first_checkbox.bounding_box()
+                hit = await page.evaluate(
+                    "(xy) => window.stacHit(xy)",
+                    [rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2],
+                )
+                assert hit == {"type": "toggle", "index": 0}
+                await first_checkbox.click()
+                assert actions[-1] == {"type": "toggle", "index": 0}
+                await page.evaluate("window.__originalItemRow = document.querySelector('.item')")
+                await page.evaluate(
+                    "(payload) => window.stacSet(payload)",
+                    {**state, "checked": ["https://example.com/items/1"]},
+                )
+                assert await page.evaluate(
+                    "document.querySelector('.item') === window.__originalItemRow")
+                assert await first_checkbox.is_checked()
+
+                await page.locator("#filter").fill("T31TEE")
+                assert await page.locator(".item:visible").count() == 1
+                await page.locator("#filter").fill("")
+                await page.locator("#filterButton").click()
+                await page.locator("#cloud").fill("30")
+                assert await page.locator(".item:visible").count() == 1
+                await page.locator("#cloud").fill("")
+                await page.locator("#go").click()
+                assert actions[-1]["type"] == "page"
+                assert actions[-1]["page"] == 1
+                await page.locator("#jump").fill("2")
+                rect = await page.locator("#go").bounding_box()
+                hit = await page.evaluate(
+                    "(xy) => window.stacHit(xy)",
+                    [rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2],
+                )
+                assert hit == {"type": "page", "page": 2}
+                await page.locator("#open").click()
+                assert actions[-1]["type"] == "open"
+                await page.locator("#back").click()
+                assert actions[-1]["type"] == "back"
+            finally:
+                await browser.close()
+
+    asyncio.run(scenario())
