@@ -327,6 +327,7 @@ def test_approved_planet_hero_does_not_replace_interactive_grid():
     from tui_platform.geo_apps_plate import _bundled_emerald_planet
     from tui_platform.host_apps_widget import PAGE_SIZE
     planet = _bundled_emerald_planet()
+    assert (Path(__file__).parents[1] / "src/tui_platform/assets/launcher-planet.webp.b64").is_file()
     assert planet is not None
     assert planet.width > 100 and planet.height > 50
     assert PAGE_SIZE == 24
