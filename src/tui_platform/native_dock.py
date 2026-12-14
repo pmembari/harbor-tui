@@ -20,7 +20,7 @@ class NativeDock(Vertical):
         self.sessions={}
     def compose(self):
         with Horizontal():
-            yield Button("Back to editor",id="dock-close")
+            yield Button("Back to Apps",id="dock-close")
             yield Button("Apps ▾",id="dock-apps")
             yield Static("Native IDE | GNOME Wayland")
         yield Static("Connecting to GNOME docking extension...",id="dock-status")
@@ -180,12 +180,9 @@ class NativeDock(Vertical):
                 await self.call("Detach")
             except OSError:
                 pass
-            parent=self.parent
-            if parent:
-                for child in parent.children:
-                    if child is not self:
-                        child.display=True
-            self.remove()
+            from .desktop_apps import DesktopPicker
+            if not self.query(DesktopPicker):
+                await self.mount(DesktopPicker(self))
     async def on_unmount(self):
         if self.ready:
             try:
