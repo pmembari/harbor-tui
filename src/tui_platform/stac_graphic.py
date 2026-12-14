@@ -196,10 +196,18 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self.last_capture = 0.0
 
     def compose(self):
-        from .aws.app import TGPImage
-        yield TGPImage(Image.new("RGB", self.viewport), id="stac-graphic-frame")
+        from .aws.app import TGPImage, SixelImage, native_backend
+        backend = native_backend()
+        kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+        if kind is not None:
+            yield kind(Image.new("RGB", self.viewport), id="stac-graphic-frame")
+        else:
+            yield Static("Graphical STAC requires Kitty or Sixel.", id="stac-graphic-frame")
 
     def on_mount(self):
+        from .aws.app import native_backend
+        if native_backend() not in ("kitty", "sixel"):
+            return  # Keep the existing native Textual inspector.
         self.run_worker(self.start(), group="stac-graphic-start", exclusive=True)
         self.set_interval(.20, self.capture)
 
@@ -218,6 +226,13 @@ class StacGraphicInspector(Vertical, can_focus=True):
                 self.last_activity = time.monotonic()
         except Exception as exc:
             self.display = False
+            if self.browser is not None:
+                await self.browser.close()
+                self.browser = None
+            if self.driver is not None:
+                await self.driver.stop()
+                self.driver = None
+            self.page = None
             self.owner.query_one("#stac-status", Static).update(
                 "Graphical inspector unavailable ("+type(exc).__name__+"); native STAC controls remain available.")
 
@@ -299,6 +314,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def on_mouse_move(self,event:events.MouseMove):
         pos=self.point(event)
         if pos and self.page:
+            self.last_activity=time.monotonic()
             await self.page.mouse.move(*pos)
 
     async def on_mouse_scroll_down(self,event:events.MouseScrollDown):
@@ -329,7 +345,8 @@ class StacGraphicInspector(Vertical, can_focus=True):
                 pass
 
     async def on_unmount(self):
-        self.parent.remove_class("stac-graphic-active")
+        if self.parent is not None:
+            self.parent.remove_class("stac-graphic-active")
         if self.browser:
             await self.browser.close()
         if self.driver:
