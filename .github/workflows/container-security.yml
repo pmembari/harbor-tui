@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build Rocky Linux 10.2 image
-        run: docker build --pull --build-arg ROCKY_IMAGE=rockylinux:10.2-minimal -f "${{ matrix.dockerfile }}" -t "${{ matrix.image }}" .
+        run: docker build --pull --build-arg ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal -f "${{ matrix.dockerfile }}" -t "${{ matrix.image }}" .
       - name: Trivy strict zero-vulnerability gate (all severities)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
