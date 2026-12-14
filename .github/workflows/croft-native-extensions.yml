@@ -1,13 +1,10 @@
-name: Build Custom Croft Extensions UI
+name: Build Croft Chromium-style Native UI
 
 on:
   push:
     branches: [develop]
     paths:
-      - "scripts/patch-croft-extensions.py"
-      - "src/tui_platform/croft_extension_marketplace.py"
       - "src/tui_platform/croft_ui_installer.py"
-      - "src/tui_platform/croft_code_intelligence.py"
       - ".github/workflows/croft-native-extensions.yml"
   workflow_dispatch:
 
@@ -17,45 +14,47 @@ permissions:
 jobs:
   native-croft:
     runs-on: ubuntu-latest
-    timeout-minutes: 85
+    timeout-minutes: 90
     steps:
       - name: Checkout TUI Platform
         uses: actions/checkout@v4
-        with:
-          persist-credentials: true
-      - name: Checkout pinned Croft source
+      - name: Checkout versioned Croft fork
         uses: actions/checkout@v4
         with:
-          repository: vitali87/croft
-          ref: v0.2.258
+          repository: pmembari/croft
+          # Freeze audited Rust source so binary and SHA-256 are reproducible.
+          ref: 70e4caf7933d7e6d0390f4215d970279326404b3
           path: croft-src
           persist-credentials: false
-      - name: Apply native Extensions redesign
-        run: python3 scripts/patch-croft-extensions.py croft-src
-      - name: Verify native Rust UI patch
+      - name: Verify native Croft UI and bundled palette
         run: |
-          grep -q TUI_PLATFORM_EXTENSIONS_V1 croft-src/src/widgets/extensions.rs
-          grep -q marketplace_caption croft-src/src/widgets/extensions.rs
-          grep -q 'self.sidebar_width = 46' croft-src/src/app/workbench.rs
-          python3 -m py_compile scripts/patch-croft-extensions.py src/tui_platform/croft_extension_marketplace.py
-      - name: Configure pinned Rust toolchain
-        working-directory: croft-src
+          grep -q 'pub mod chromium_ui' croft-src/src/widgets/mod.rs
+          grep -q 'chromium_ui::action' croft-src/src/widgets/remote.rs
+          grep -q 'chromium_ui::icon_tile' croft-src/src/widgets/extensions.rs
+          grep -q 'tui-platform-chromium' croft-src/assets/extensions/themes/extension.toml
+      - name: Install pinned Rust toolchain
         run: |
-          rustup show
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
           rustup target add x86_64-unknown-linux-musl
-      - name: Cache Rust compilation
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: croft-src
-          key: croft-extensions-v0.2.258-x86_64-musl
-      - name: Install zig cross linker
+          key: croft-chromium-native-ui-0.2.264-r1
+      - name: Install Zig cross compiler
         run: |
           python3 -m pip install ziglang
           cargo install cargo-zigbuild --locked
-      - name: Build custom native Croft
+      - name: Test native buttons and icon cards
+        working-directory: croft-src
+        run: |
+          cargo test --locked --bin croft chromium_ui::tests
+          cargo test --locked --bin croft widgets::extensions::tests
+          cargo test --locked --bin croft widgets::remote::tests
+      - name: Build native Croft
         working-directory: croft-src
         run: cargo zigbuild --release --locked --bin croft --target x86_64-unknown-linux-musl
-      - name: Verify and package Linux binary
+      - name: Package verified Linux binary
         working-directory: croft-src
         run: |
           set -eux
@@ -70,23 +69,21 @@ jobs:
       - name: Upload compiled Croft
         uses: actions/upload-artifact@v4
         with:
-          name: croft-native-extensions-linux-x86_64
+          name: croft-chromium-native-linux-x86_64
           path: |
             croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz
             croft-src/dist/SHA256SUMS
-      - name: Publish vetted build for the on-demand installer
+      - name: Publish for on-demand Code Space installation
         if: github.ref == 'refs/heads/develop'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The release is versioned by the UI patch itself. Later Python-only
-          # commits must not prevent a verified Rust build from publishing.
-          tag="croft-ui-v0.2.258-r2"
+          tag="croft-chromium-ui-v0.2.264-r1"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-              --title "Croft native Extensions UI v0.2.258-r2" \
-              --notes "Custom Croft built from upstream v0.2.258 with native Extensions panel redesign and Marketplace metadata bridge. Linux x86_64."
+              --title "Croft native Chromium-style controls v0.2.264-r1" \
+              --notes "Built from pmembari/croft commit 70e4caf. Native vector icon tiles, compact buttons, aligned STAC palette. No embedded Chromium runtime."
           fi
           gh release upload "$tag" \
             croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz \
