@@ -23,6 +23,7 @@ class InputDispatcher:
         self.queue = asyncio.Queue()
         self.latest_motion = None
         self.motion_queued = False
+        self.pressed = False
         self.closed = False
         self.task = asyncio.create_task(self._run())
 
@@ -59,16 +60,21 @@ class InputDispatcher:
                     point, button = value
                     await self.page.mouse.move(*point)
                     await self.page.mouse.down(button=button)
+                    self.pressed = True
                 elif kind == "up":
                     point, button = value
                     if point is not None:
                         await self.page.mouse.move(*point)
                     await self.page.mouse.up(button=button)
+                    self.pressed = False
                 elif kind == "wheel":
                     point, delta = value
                     await self.page.mouse.move(*point)
                     await self.page.mouse.wheel(0, delta)
-                self.on_dirty()
+                # Hover-only motion does not require an expensive forced
+                # screenshot; paint-driven CDP frames still capture its UI.
+                if kind != "move" or self.pressed:
+                    self.on_dirty()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
