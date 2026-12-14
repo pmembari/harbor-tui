@@ -11,6 +11,7 @@ from textual.widgets import Input, Button, Static, DataTable
 from textual.binding import Binding
 
 COMMANDS = (
+    ("code-platform", "Open Code", "all", "editor programming python javascript rust c++ yaml cwl"),
     ("harbor-platform", "Open Harbor", "all", "registry docker"),
     ("aws-platform", "Open S3", "all", "aws bucket storage"),
     ("stac-open", "Open STAC", "all", "satellite catalog"),
