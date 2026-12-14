@@ -117,8 +117,15 @@ function renderInspector(){
  const item=data.items.find(x=>x.index===data.selected)||data.items[0];
  if(!item){host.appendChild(el("div","note","Choose a STAC item to inspect its metadata."));return;}
  const doc=item.details||{};let head=el("div","detail-top");head.appendChild(el("div","detail-id",item.id));
- let props=doc.properties||{};head.appendChild(el("div","detail-sub",[props.platform,formatDate(props.datetime||props.start_datetime),doc.collection].filter(Boolean).join(" · ")));host.appendChild(head);
+ let props=doc.properties||{};head.appendChild(el("div","detail-sub",item.kind==="Item"?[props.platform,formatDate(props.datetime||props.start_datetime),doc.collection].filter(Boolean).join(" · "):item.kind+" · Open to browse"));host.appendChild(head);
  let sections=el("div","sections");host.appendChild(sections);const key=item.href||item.id;
+ if(item.kind!=="Item"){
+  const link={title:item.id,kind:item.kind,relation:doc.rel,description:doc.description,url:item.href,type:doc.type};
+  for(const k of Object.keys(link))if(link[k]===undefined)delete link[k];
+  section(sections,"Catalog / collection",link,key+"/Overview",true);
+  section(sections,"Raw metadata",doc,key+"/Raw",false);
+  return;
+ }
  const overview={id:doc.id,collection:doc.collection,datetime:props.datetime||props.start_datetime,platform:props.platform,instruments:props.instruments,"eo:cloud_cover":props["eo:cloud_cover"],"gsd":props.gsd,stac_version:doc.stac_version};
  for(const k of Object.keys(overview)){if(overview[k]===undefined)delete overview[k];}
  section(sections,"Overview",overview,key+"/Overview",true);
@@ -136,9 +143,22 @@ function renderInspector(){
  section(sections,"Extensions",doc.stac_extensions||[],key+"/Extensions",false);
  section(sections,"Raw JSON",doc,key+"/Raw",false);
 }
+function applyFilters(){
+ let visible=0;
+ for(const row of byId("items").querySelectorAll(".item")){
+  const item=data.items.find(x=>x.index===Number(row.dataset.stacIndex));
+  if(!item)continue;
+  const props=item.details&&item.details.properties||{};
+  const matches=(item.id+" "+(item.details&&item.details.collection||"")).toLowerCase().includes(filterText)
+   && (maxCloud===null||(Number.isFinite(props["eo:cloud_cover"])&&props["eo:cloud_cover"]<=maxCloud));
+  row.style.display=matches?"flex":"none";if(matches)visible++;
+ }
+ byId("emptyRows").style.display=visible?"none":"block";
+ window.__stacDirty=true;
+}
 function renderItems(){
  const host=byId("items");const scroll=host.scrollTop;host.replaceChildren();
- let rows=data.items.filter(x=>{const props=x.details&&x.details.properties||{};return (x.id+" "+(x.details&&x.details.collection||"")).toLowerCase().includes(filterText) && (maxCloud===null||(Number.isFinite(props["eo:cloud_cover"])&&props["eo:cloud_cover"]<=maxCloud));});
+ const rows=data.items;
  for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;row.dataset.stacAction=item.kind==="Item"?"highlight":"navigate";row.dataset.stacIndex=String(item.index);
  if(item.kind==="Item"){
  let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);check.dataset.stacAction="toggle";check.dataset.stacIndex=String(item.index);
@@ -148,7 +168,8 @@ function renderItems(){
  let info=el("div","item-info");info.appendChild(el("div","item-name",item.id));
  let p=item.details&&item.details.properties||{};info.appendChild(el("div","item-meta",[formatDate(p.datetime||p.start_datetime),p.platform,p["eo:cloud_cover"]!=null?Math.round(p["eo:cloud_cover"])+"% cloud":""].filter(Boolean).join(" · ")));
  row.appendChild(info);row.addEventListener("click",()=>send(item.kind==="Item"?"highlight":"navigate",{index:item.index}));host.appendChild(row);}
- if(!rows.length)host.appendChild(el("div","note", "No items match the current search."));
+ const empty=el("div","note","No items match the current search.");empty.id="emptyRows";host.appendChild(empty);
+ applyFilters();
  host.scrollTop=scroll;
 }
 function renderPager(){
@@ -188,11 +209,11 @@ window.stacSet=(payload)=>{
  if(pagerChanged)renderPager();
  window.__stacDirty=true;
 };
-byId("filter").addEventListener("input",e=>{filterText=e.target.value.toLowerCase();renderItems();window.__stacDirty=true;});
+byId("filter").addEventListener("input",e=>{filterText=e.target.value.toLowerCase();applyFilters();});
 byId("jump").addEventListener("keydown",e=>{if(e.key==="Enter")send("page",{page:Number(e.target.value)});});
 byId("go").onclick=()=>send("page",{page:Number(byId("jump").value)});
 byId("filterButton").onclick=()=>{byId("filterRow").classList.toggle("open");window.__stacDirty=true;};
-byId("cloud").oninput=(e)=>{maxCloud=e.target.value===""?null:Number(e.target.value);renderItems();window.__stacDirty=true;};
+byId("cloud").oninput=(e)=>{maxCloud=e.target.value===""?null:Number(e.target.value);applyFilters();};
 byId("sort").onclick=()=>send("sort");
 byId("clear").onclick=()=>send("clear");
 byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("open").onclick=()=>send("open");
@@ -367,9 +388,10 @@ class StacGraphicInspector(Vertical, can_focus=True):
                 const action={type:node.dataset.stacAction};
                 if(node.dataset.stacIndex!==undefined)action.index=Number(node.dataset.stacIndex);
                 if(node.dataset.stacPage!==undefined)action.page=Number(node.dataset.stacPage);
+                if(action.type==="jump"){action.type="page";action.page=Number(document.getElementById("jump").value);}
                 return action;
             }""",list(pos))
-            if action and action.get("type")!="jump":
+            if action:
                 self.owner.run_worker(self.owner.graphic_action(action),
                                       group="stac-graphic-event",exclusive=False)
             else:
