@@ -5,6 +5,7 @@ The Docker catalogue is read-only and never executes host applications.
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 
@@ -17,7 +18,7 @@ from .app_icons import image_for_app
 from .geo_apps_plate import GeoAppsScroll
 from .host_apps import list_applications, launch_host_application
 
-PAGE_SIZE = 48
+PAGE_SIZE = 12
 
 
 class AppIconTile(Vertical, can_focus=True):
@@ -106,11 +107,27 @@ class HostAppsCatalog(Vertical):
         yield Static("Discovering installed applications...", id="apps-catalog-status", markup=False)
 
     def on_mount(self):
+        # Never scan ~100 desktop files and rasterize SVG icons on Textual's UI
+        # thread: otherwise the first Apps visit blocks all other tab clicks.
         self.refresh_catalog()
 
     def refresh_catalog(self):
-        self.items = [self.code_space(), *[app for app in list_applications()
-                        if app.get("name", "").casefold() not in ("code space",)]]
+        self.items = [self.code_space()]
+        self.page = 0
+        self._schedule_render()
+        self.run_worker(self._load_catalog(), group="apps-discovery", exclusive=True)
+
+    async def _load_catalog(self):
+        try:
+            applications = await asyncio.to_thread(list_applications)
+        except Exception as exc:
+            self.query_one("#apps-catalog-status", Static).update(
+                "Application scan unavailable: " + type(exc).__name__)
+            return
+        if not self.is_mounted:
+            return
+        self.items = [self.code_space(), *[app for app in applications
+                      if app.get("name", "").casefold() != "code space"]]
         self.page = 0
         self._schedule_render()
 
@@ -142,7 +159,13 @@ class HostAppsCatalog(Vertical):
             self._columns = columns
         grid.styles.grid_size_columns = columns
         await grid.remove_children()
-        await grid.mount_all([AppIconTile(self, item) for item in subset])
+        # Bound Kitty graphics allocations so the STAC/S3 tabs stay responsive.
+        # Let the event loop process navigation between small batches.
+        for start in range(0, len(subset), 3):
+            if not self.is_mounted or not self.app.is_running:
+                return
+            await grid.mount_all([AppIconTile(self, item) for item in subset[start:start + 3]])
+            await asyncio.sleep(0)
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
         can_open = self.selected_id == "__code_space__" or not in_docker
         self.query_one("#apps-launch", Button).disabled = not can_open or not subset
