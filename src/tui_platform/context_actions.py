@@ -1,7 +1,7 @@
 import asyncio
 import json
 from urllib.parse import urlsplit, urlunsplit
-from textual.screen import ModalScreen
+from textual.containers import Vertical
 from textual.containers import VerticalScroll, Horizontal
 from textual.widgets import Button, Input, Static
 
@@ -9,9 +9,8 @@ def safe_url(value):
     p = urlsplit(str(value))
     return urlunsplit((p.scheme, p.netloc.rsplit("@", 1)[-1], p.path, "", ""))
 
-class ContextActions(ModalScreen):
-    CSS = "ContextActions { align: center middle; } ContextActions > VerticalScroll { width: 80%; height: 85%; background: $surface; padding: 1; } ContextActions Horizontal { height: 3; }"
-    BINDINGS = [("escape", "dismiss", "Close")]
+class ContextActions(Vertical):
+    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 10; min-width: 8; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; }"
     def __init__(self, workspace):
         super().__init__()
         self.workspace = workspace
@@ -32,15 +31,21 @@ class ContextActions(ModalScreen):
             yield Static("STAC")
             yield Button("Copy selected item metadata (safe fields)", id="stac-items")
             yield Button("Copy selected asset URLs (without query tokens)", id="stac-assets")
-            yield Static("Protected credentials — explicit reveal or copy")
+            yield Static("Protected credentials — explicit reveal or copy", id="secret-heading")
             for i in range(3):
                 yield Static("", id=f"secret-label-{i}")
-                with Horizontal():
+                with Horizontal(id=f"secret-row-{i}"):
                     yield Input("", password=True, disabled=True, id=f"secret-{i}")
                     yield Button("Eye / reveal", id=f"eye-{i}", disabled=True)
                     yield Button("Copy", id=f"copy-{i}", disabled=True)
             yield Static("", id="context-status", markup=False)
             yield Button("Close", id="context-close")
+
+    def on_mount(self):
+        self.query_one("#secret-heading").display = False
+        for i in range(3):
+            self.query_one(f"#secret-row-{i}").display = False
+            self.query_one(f"#secret-label-{i}").display = False
 
     def status(self, value):
         self.query_one("#context-status", Static).update(value)
@@ -56,6 +61,9 @@ class ContextActions(ModalScreen):
         self.secrets = dict(enumerate(pairs))
         for i in range(3):
             label, value = self.secrets.get(i, ("", ""))
+            self.query_one("#secret-heading").display = True
+            self.query_one(f"#secret-row-{i}").display = bool(label)
+            self.query_one(f"#secret-label-{i}").display = bool(label)
             self.query_one(f"#secret-label-{i}", Static).update(label)
             self.query_one(f"#secret-{i}", Input).value = "********" if value else ""
             for kind in ("eye", "copy"):
@@ -74,7 +82,8 @@ class ContextActions(ModalScreen):
             if key == "context-close":
                 self.mask()
                 self.secrets.clear()
-                self.dismiss()
+                self.remove()
+                app.query_one("#context-actions").focus()
                 return
             if key == "aws-creds":
                 creds = await asyncio.to_thread(app.cloud.session.get_credentials)
