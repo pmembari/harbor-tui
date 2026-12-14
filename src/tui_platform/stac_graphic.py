@@ -346,7 +346,10 @@ class StacGraphicInspector(Vertical, can_focus=True):
             return None
         from .stac_thumbnails import thumbnail_data_uri
         from .stac_asset_access import selected_candidates
-        details = row.get("details") or {}
+        try:
+            details = await self.owner.preview_asset_item(row.get("details") or {})
+        except Exception:
+            return None
         setting = self.owner.preview_settings
         options = selected_candidates(details, href, setting.get("source", "auto"))
         headers = {}
@@ -358,7 +361,8 @@ class StacGraphicInspector(Vertical, can_focus=True):
                     authorized = await self.owner.preview_asset_headers(url)
                     if authorized:
                         headers[url] = authorized
-        result = await thumbnail_data_uri(details, href, setting["source"], headers)
+        result = await thumbnail_data_uri(details, href, setting["source"], headers,
+                                          private=setting.get("auth") == "aws")
         if not self.is_mounted or index >= len(self.owner.rows):
             return None
         return result if self.owner.rows[index].get("href") == href else None
