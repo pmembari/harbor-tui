@@ -63,7 +63,10 @@ RUN python3.12 -m venv /opt/venv && \
     chmod -R a+rX /ms-playwright && \
     /opt/venv/bin/python -m pip check && \
     /opt/venv/bin/python -m pip uninstall --yes pip && \
-    /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('pip') is None, 'pip must not ship in runtime'"
+    /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('pip') is None, 'pip must not ship in runtime'" && \
+    find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + && \
+    find /opt/venv -type f -name '*.pyc' -delete && \
+    rm -rf /root/.cache/pip /root/.cache/ms-playwright
 
 FROM ${ROCKY_IMAGE}
 
