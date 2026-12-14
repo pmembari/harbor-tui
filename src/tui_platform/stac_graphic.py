@@ -34,17 +34,17 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .title{font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .count{color:var(--accent);font-size:11px;white-space:nowrap}
-.searchline{display:flex;gap:7px;min-height:33px}.searchline button{flex:none;padding:6px 9px;font-size:11px}.filters{display:none;align-items:center;gap:7px;font-size:11px;color:var(--muted)}.filters.open{display:flex}.filters input{width:63px;background:#17232a;border:1px solid var(--line);border-radius:8px;color:#fff;padding:4px}.clear{padding:3px 6px;font-size:10px}.searchline input{background:#15232c;border:1px solid var(--line);border-radius:18px;color:#fff;padding:6px 12px;width:100%;min-width:0}
+.searchline{display:flex;gap:7px;min-height:33px}.searchline button{flex:none;padding:6px 9px;font-size:11px}.filters{display:none;align-items:center;gap:7px;font-size:11px;color:var(--muted)}.filters.open{display:flex}.filters input{width:63px;background:#17232a;border:1px solid var(--line);border-radius:8px;color:#fff;padding:4px}.clear{padding:4px 7px;font-size:10px;border-radius:6px}.bulk{display:flex;align-items:center;gap:4px;flex:none}.bulk button{white-space:nowrap}.searchline input{background:#15232c;border:1px solid var(--line);border-radius:18px;color:#fff;padding:6px 12px;width:100%;min-width:0}
 .content{display:grid;grid-template-columns:1fr 1fr;gap:9px;min-height:0;flex:1}
 .panel{display:flex;min-width:0;min-height:0;flex-direction:column;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--panel)}
 .heading{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--accent);background:var(--panel2);padding:10px;display:flex;justify-content:space-between;gap:6px}
 .list,.details{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}
-.item{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 6px;border-bottom:1px solid #2a3c46;cursor:pointer}
+.item{display:flex;align-items:center;gap:6px;min-width:0;padding:5px 6px;border-bottom:1px solid #2a3c46;cursor:pointer;content-visibility:auto;contain-intrinsic-size:40px}
 .item:hover{background:#283d45}.item.active{background:#24494d;border-left:3px solid var(--accent);padding-left:3px}.link-glyph{color:var(--accent);font-size:21px;width:15px;text-align:center;flex:none}
 .item input{appearance:none;flex:none;width:15px;height:15px;border:1.5px solid #6f8995;border-radius:50%;margin:0;cursor:pointer}
 .item input:checked{background:var(--accent);border-color:var(--accent)}
 .item input:checked:after{content:"✓";color:#15313a;display:block;font-weight:900;text-align:center;line-height:12px}
-.thumb{width:34px;height:34px;border-radius:5px;flex:none;border:1px solid #4c625f;background:linear-gradient(140deg,#344d50,#273943 60%,#526554);display:flex;align-items:center;justify-content:center;overflow:hidden}.thumb:before{content:"▧";font-size:15px;color:#90aaa6}.thumb img{object-fit:cover;width:100%;height:100%;display:block}.thumb:has(img):before{display:none}.thumb.failed{opacity:.6}
+.thumb{width:28px;height:28px;border-radius:5px;flex:none;border:1px solid #4c625f;background:linear-gradient(140deg,#344d50,#273943 60%,#526554);display:flex;align-items:center;justify-content:center;overflow:hidden}.thumb:before{content:"▧";font-size:15px;color:#90aaa6}.thumb img{object-fit:cover;width:100%;height:100%;display:block}.thumb:has(img):before{display:none}.thumb.failed{opacity:.6}
 .item-info{flex:1;min-width:0}.item-name{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
 .item-meta{font-size:10px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .detail-top{padding:10px 9px;border-bottom:1px solid var(--line)}.detail-id{font-size:12px;font-weight:700;overflow-wrap:anywhere}
@@ -87,7 +87,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 @media(max-width:450px){body{font-size:11px}.shell{padding:6px;gap:5px}.content{gap:5px}.heading{padding:6px}.item{padding:5px 3px;gap:4px}.thumb{width:26px;height:28px}.item-name{font-size:10px}.sections{padding:3px}summary{padding:7px 5px}.detail-top{padding:7px 5px}.footer{gap:4px}.actions button{font-size:10px;padding:6px 3px}}
 </style></head><body>
 <div class="shell">
-<div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div><span class="count" id="selectedCount"></span><button class="clear" id="clear" title="Clear selected footprints">Clear</button></div></div>
+<div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div class="bulk"><span class="count" id="selectedCount"></span><button class="clear" id="selectAll" title="Select all items on this page">Select all</button><button class="clear" id="clear" title="Deselect all item footprints">Deselect all</button></div></div>
 <div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"><button id="filterButton">Filter</button></div><div class="filters" id="filterRow"><span>Max cloud %</span><input id="cloud" type="number" min="0" max="100" placeholder="Any"><button id="sort">Sort nearby</button></div>
 <div class="content">
 <section class="panel"><div class="heading"><span>IMAGERY / ITEMS</span><span id="rowCount">0</span></div><div class="list" id="items"></div></section>
@@ -102,12 +102,16 @@ details[open]>summary:before{transform:rotate(90deg)}
 "use strict";
 let data={items:[],page:1,pages:1,more:false,selected:-1,checked:[],document:{},title:"STAC Explorer"};
 let expanded={};let filterText="";let maxCloud=null;let currentBatchKey="";let lastSelected=-99;
-const previewCache=new Map();let thumbnailObserver=null;
+const previewCache=new Map();let thumbnailObserver=null;let lastRenderedPage=0;
+let thumbInFlight=0;const thumbWaiters=[];
 async function requestThumb(item,slot){
  if(!slot.isConnected || item.kind!=="Item")return;
  const key=item.href;
  if(previewCache.has(key)){const cached=previewCache.get(key);if(cached)showThumb(slot,cached);else slot.classList.add("failed");return;}
+ if(thumbInFlight>=2)await new Promise(resolve=>thumbWaiters.push(resolve));
+ thumbInFlight++;
  try{
+  if(!slot.isConnected)return;
   const url=await window.stacThumbnail({index:item.index,href:item.href});
   if(url && url.startsWith("data:image/png;base64,")){
    previewCache.set(key,url);
@@ -115,6 +119,7 @@ async function requestThumb(item,slot){
    if(slot.isConnected)showThumb(slot,url);
   }else{previewCache.set(key,null);slot.classList.add("failed");}
  }catch(error){slot.classList.add("failed");}
+ finally{thumbInFlight--;const next=thumbWaiters.shift();if(next)next();}
  window.__stacDirty=true;
 }
 function showThumb(slot,src){if(!slot.isConnected || slot.querySelector("img"))return;
@@ -244,7 +249,7 @@ function applyFilters(){
  window.__stacDirty=true;
 }
 function renderItems(){
- const host=byId("items");const scroll=host.scrollTop;
+ const host=byId("items");const scroll=data.page===lastRenderedPage?host.scrollTop:0;lastRenderedPage=data.page;
  if(thumbnailObserver){thumbnailObserver.disconnect();thumbnailObserver=null;}
  host.replaceChildren();
  const rows=data.items;
@@ -287,7 +292,7 @@ function updateRows(){
 function updateLabels(){
  byId("heading").textContent=data.title||"STAC Explorer";
  byId("subtitle").textContent=data.subtitle||"STAC items and assets";
- byId("selectedCount").textContent=data.checked.length+" selected";
+ byId("selectedCount").textContent=data.checked.length+" / "+data.items.filter(x=>x.kind==="Item").length+" selected";
  byId("rowCount").textContent=data.items.length;
  byId("range").textContent="Page "+data.page+" · "+data.items.length+" loaded";
  byId("more").textContent=data.more?"More results available":"End of results";
@@ -311,7 +316,8 @@ window.stacSet=(payload)=>{
  const focused=payload.selected!==lastSelected;
  const pagerChanged=changed||payload.more!==data.more||payload.pages!==data.pages;
  data=payload;updateLabels();
- if(changed){previewCache.clear();renderItems();currentBatchKey=key;}else{updateRows();}
+ if(payload.previewVersion!==data.previewVersion)previewCache.clear();
+ if(changed){renderItems();currentBatchKey=key;}else{updateRows();}
  if(changed||focused){renderInspector();lastSelected=data.selected;}
  if(pagerChanged)renderPager();
  window.__stacDirty=true;
@@ -322,7 +328,9 @@ byId("go").onclick=()=>send("page",{page:Number(byId("jump").value)});
 byId("filterButton").onclick=()=>{byId("filterRow").classList.toggle("open");window.__stacDirty=true;};
 byId("cloud").oninput=(e)=>{maxCloud=e.target.value===""?null:Number(e.target.value);applyFilters();};
 byId("sort").onclick=()=>send("sort");
-byId("clear").onclick=()=>send("clear");
+byId("selectAll").onclick=()=>send("select-all");
+byId("clear").onclick=()=>send("deselect-all");
+document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a"&&event.target.tagName!=="INPUT"){event.preventDefault();send(event.shiftKey?"deselect-all":"select-all");}});
 byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("layer").onclick=()=>send("layer",{index:data.selected});byId("open").onclick=()=>send("open");
 document.addEventListener("scroll",()=>window.__stacDirty=true,true);
 window.stacSet(data);
@@ -342,7 +350,7 @@ window.stacHit = coords => {
  }
  return action;
 };
-for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","layer"],["clear","clear"],["sort","sort"],["go","jump"]]){
+for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","layer"],["clear","deselect-all"],["selectAll","select-all"],["sort","sort"],["go","jump"]]){
  const button=byId(id);if(button)button.dataset.stacAction=type;
 }
 </script></body></html>"""
@@ -384,7 +392,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
             yield Static("Graphical STAC requires Kitty or Sixel.", id="stac-graphic-frame")
 
     def on_mount(self):
-        self.set_interval(.20, self.capture)
+        self.set_interval(.12, self.capture)
 
     def ensure_started(self):
         """Start Chromium on first STAC result, not at application startup."""
@@ -459,7 +467,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
             return
-        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","layer","asset-layer","asset-preview"}:
+        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","select-all","deselect-all","layer","asset-layer","asset-preview"}:
             return
         self.last_activity = time.monotonic()
         self.owner.run_worker(self.owner.graphic_action(payload),
@@ -482,7 +490,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         if self.busy or not self.page or not self.display or not self.parent.display:
             return
         now=time.monotonic()
-        if now-self.last_capture < .35:
+        if now-self.last_capture < .16:
             return
         self.busy=True
         try:
