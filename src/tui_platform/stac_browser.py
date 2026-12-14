@@ -1244,6 +1244,8 @@ class StacBrowser(Vertical):
                 self.run_worker(self._test_preview_asset(), group="stac-preview-test", exclusive=True)
         elif control == "stac-preview-map":
             if self._apply_preview_settings():
+                # Preview panel means replace/re-render; the list button still toggles.
+                self._preview_layer = None
                 self.run_worker(self.graphic_action({"type":"layer","index":self.selected_index}), group="stac-preview-map", exclusive=True)
         elif control and control.startswith("stac-aoi-"):
             self._aoi_operation(control)
