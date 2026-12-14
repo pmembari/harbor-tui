@@ -48,18 +48,42 @@ tasks:
       - tui-platform dock status
 
   container:
-    desc: Build the legacy headless Harbor container
+    desc: Build the Rocky Linux 10.2 minimal Harbor image
     cmds:
-      - docker build -t harbor-tui:local .
+      - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:10.2-minimal"}} -t harbor-tui:local .
+
+  container:scan:
+    desc: Strict Trivy scan of the headless Harbor image; fail on any vulnerability
+    preconditions:
+      - sh: command -v trivy >/dev/null 2>&1
+        msg: 'Install Trivy from https://trivy.dev/latest/getting-started/installation/ first.'
+    cmds:
+      - trivy image --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 harbor-tui:local
 
   docker:build:
-    desc: Build Rocky Linux Kitty TUI and embedded code-server (INSTALL_CODE_SERVER=true by default)
+    desc: Build Rocky Linux 10.2 Kitty TUI and embedded code-server (INSTALL_CODE_SERVER=true by default)
     cmds:
-      - docker build --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:9-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:10.2-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
-    desc: Install TUI Platform as the Kitty Docker image
-    deps: [docker:build]
+    desc: Build and verify the Kitty image; fail installation if Trivy detects vulnerabilities
+    cmds:
+      - task: docker:build
+      - task: docker:scan
+
+  docker:scan:
+    desc: Scan the complete Kitty image with Trivy (all severities; no hidden unfixed CVEs)
+    preconditions:
+      - sh: command -v trivy >/dev/null 2>&1
+        msg: 'Install Trivy from https://trivy.dev/latest/getting-started/installation/ first.'
+    cmds:
+      - trivy image --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 {{.DOCKER_IMAGE}}
+
+  security:scan:
+    desc: Scan both pre-built Docker images; fail on any reported vulnerability
+    cmds:
+      - task: container:scan
+      - task: docker:scan
 
   docker:run:
     desc: Launch TUI Platform Docker image inside Kitty, opening Kitty automatically
@@ -70,4 +94,4 @@ tasks:
   docker:rebuild:
     desc: Rebuild the image without cached layers
     cmds:
-      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:9-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:10.2-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
