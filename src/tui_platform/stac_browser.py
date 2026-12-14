@@ -2149,12 +2149,24 @@ class StacBrowser(Vertical):
             current_document = self.document
             try:
                 from .stac_preview_layer import prepare_layer
-                layer = await asyncio.to_thread(prepare_layer, row.get("details") or {}, row["href"])
+                from .stac_asset_access import selected_candidates
+                details = row.get("details") or {}
+                source = self.preview_settings["source"]
+                options = selected_candidates(details, row["href"], source)
+                authorized = {}
+                for option in options[:12]:
+                    for _, _, url in option["assets"]:
+                        if url not in authorized:
+                            secret_headers = await self.preview_asset_headers(url)
+                            if secret_headers:
+                                authorized[url] = secret_headers
+                layer = await asyncio.to_thread(
+                    prepare_layer, details, row["href"], 384, source, authorized)
                 if current_document is not self.document or not self.is_mounted:
                     return
                 if layer is None:
                     self.query_one("#stac-status", Static).update(
-                        "No georeferenced public COG could be previewed; check asset availability.")
+                        "No georeferenced COG matched this source or access method; check Preview settings.")
                 else:
                     self._preview_layer = layer
                     self._zoom_selection(include_preview=True, preview_row=row)
