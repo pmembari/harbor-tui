@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 from urllib.request import Request, urlopen
 
@@ -106,6 +105,9 @@ def install_extensions(executable, *, include_eoap=True):
     """Install requested extensions; collect failures without crashing Code Space."""
     configure_code_space()
     extensions_dir().mkdir(parents=True, exist_ok=True)
+    marker = user_data_dir() / "eoap-extensions-v1.done"
+    if marker.is_file():
+        return []
     errors = []
     for extension in EXTENSIONS:
         try:
@@ -128,6 +130,8 @@ def install_extensions(executable, *, include_eoap=True):
                                            str(destination))
                 except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     errors.append(f"{repo}: {type(exc).__name__}")
+    if not errors:
+        marker.write_text("installed\n", encoding="utf-8")
     return errors
 
 
@@ -138,6 +142,8 @@ def install_python_tools(*, home=None):
     import venv
     base = (Path.home() if home is None else Path(home)) / ".local/share/tui-platform/code-space-tools"
     python = base / "bin/python"
+    if (base / ".eo-tools-ready").is_file():
+        return []
     if not python.is_file():
         venv.EnvBuilder(with_pip=True).create(base)
     cmd = [str(python), "-m", "pip", "install", "--disable-pip-version-check",
@@ -147,6 +153,7 @@ def install_python_tools(*, home=None):
                                timeout=480, check=False)
     if completed.returncode:
         return ["CWL/rasterio/Transpiler-Mate tools could not be installed"]
+    (base / ".eo-tools-ready").write_text("installed\n", encoding="utf-8")
     return []
 
 
