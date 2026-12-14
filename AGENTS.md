@@ -14,3 +14,8 @@
 ## Global information and IDE configuration
 - Keep sanitized view information, logs, persistent action history and diagnostics copyable from every workspace. Never export credentials or raw subprocess output.
 - Keep runtime configuration under VS Code, not the legacy editor. Install only on explicit request. Use inline panels, never new windows for controls.
+
+## Universal application docking
+- All desktop applications use the same measured viewport and window tracking controller. VS Code differs only in runtime configuration.
+- Preserve window identity across app switches. Never intentionally leave an oversized docked window overlapping the workspace; hide it and explain the constraint if native resizing fails.
+- Do not silently launch an independent fallback window. Embedded rendering fallback requires explicit implementation and testing.
