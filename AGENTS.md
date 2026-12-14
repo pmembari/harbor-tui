@@ -1,0 +1,9 @@
+# Agent instructions
+
+## Mandatory single-window UI
+
+- Never open a new desktop window, browser window, Textual Screen or ModalScreen for application actions, menus, dialogs, settings, logs, diagnostics, or credential management.
+- Implement these features as inline controls or foreground overlay widgets mounted within the existing workspace and existing screen. Preserve the active workspace and its state.
+- Close overlays in place and restore focus. Do not launch external applications or windows unless the user explicitly requests an exception. The existing native docked IDE is a legacy exception; do not create additional IDE windows without explicit approval.
+- Keep credentials masked by default, reveal only on explicit user action, automatically remask, and never write secrets to logs or diagnostics.
+- Verify new UI changes against these rules before committing.
