@@ -232,20 +232,10 @@ class PlatformWorkspace(AwsBrowser):
     #auth-key-row, #auth-secret-row, #auth-token-row { display: none; }
     #code-holder { height: 1fr; display: none; }
     #apps-split { height: 1fr; min-height: 0; width: 100%; }
-    #apps-sidebar { width: 38%; min-width: 34; max-width: 72; height: 1fr;
-                    padding: 1; background: #19232d; border-right: solid #334455; }
-    #apps-split.catalog-only #apps-sidebar { width: 100%; max-width: 100%; }
-    #apps-split.catalog-only #code-editor-holder { display: none; }
-    #apps-split.code-space-fullscreen #apps-sidebar { display: none; }
-    #apps-split.code-space-fullscreen #code-editor-holder {
-        display: block; width: 100%; height: 1fr; min-height: 0;
-    }
-    #apps-vscode { display: none; }
+    #apps-sidebar { width: 100%; height: 1fr; min-width: 0;
+                    padding: 1; background: #19232d; }
     #apps-heading { height: 1; color: #5eead4; text-style: bold; }
-    #apps-vscode { height: 3; width: 100%; margin: 1 0; }
     #apps-description { height: auto; margin-bottom: 1; color: #a4bdc7; }
-    #code-editor-holder { width: 1fr; height: 1fr; min-height: 0; }
-    #apps-welcome { padding: 2; color: #a4bdc7; }
     #harbor-holder { height: 1fr; display: none; }
     Screen { layers: base foreground foreground2 foreground3; background: #151d25; }
     #toolbar { height: auto; }
@@ -475,11 +465,8 @@ class PlatformWorkspace(AwsBrowser):
                 with Horizontal(id="apps-split", classes="catalog-only"):
                     with Vertical(id="apps-sidebar"):
                         yield Static("Apps | Applications", id="apps-heading")
-                        yield Button("Code Space", id="apps-vscode")
-                        yield Static("Search your apps or open Code Space.", id="apps-description")
+                        yield Static("Select Code Space to open native VS Code in a separate window.", id="apps-description")
                         yield HostAppsCatalog()
-                    with Vertical(id="code-editor-holder"):
-                        yield Static("Choose Code Space to open the embedded editor alongside the app icons.", id="apps-welcome")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -650,19 +637,6 @@ class PlatformWorkspace(AwsBrowser):
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac", "code"):
             return
-        if target != "code" and self.active_platform == "code":
-            from .code_server_view import EmbeddedCodeServer
-            for editor in self.query(EmbeddedCodeServer):
-                editor.pause_rendering()
-        # The same Apps navigation button is the universal return control.
-        # Hide any embedded editor without killing code-server or discarding
-        # its open tabs; returning to Apps always starts at the launcher.
-        if target == "code":
-            split = self.query("#apps-split")
-            if split and split.first().has_class("code-space-fullscreen"):
-                self.close_code_space()
-                if self.active_platform == "code":
-                    return
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
         if target != self.active_platform:
@@ -678,34 +652,20 @@ class PlatformWorkspace(AwsBrowser):
             profiles.first().display = False
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
-        # Apps stays as a launcher until VS Code is explicitly selected.
+        # Apps remains visible while native VS Code opens in its own window.
 
     async def _load_code(self):
-        """Show the real code-server UI inside Kitty, not an external GNOME app."""
-        from .code_server_view import EmbeddedCodeServer
-        self.query_one("#apps-split").remove_class("catalog-only")
-        self.query_one("#apps-split").add_class("code-space-fullscreen")
-        holder = self.query_one("#code-editor-holder")
-        holder.display = True
-        views = holder.query(EmbeddedCodeServer)
-        if views:
-            # The editor and its file watchers remain running while hidden.
-            # Only resume the image bridge when the user explicitly reopens it.
-            self.call_after_refresh(views.first().request_capture)
-            return
-        await holder.remove_children()
-        await holder.mount(EmbeddedCodeServer(Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()))
-
-    def close_code_space(self):
-        """Return to the Apps grid, preserving the mounted editor session."""
-        split = self.query_one("#apps-split")
-        split.remove_class("code-space-fullscreen")
-        split.add_class("catalog-only")
-        self.query_one("#code-editor-holder").display = False
-        from .code_server_view import EmbeddedCodeServer
-        for editor in self.query(EmbeddedCodeServer):
-            editor.pause_rendering()
-        self.notify("Code Space closed. Returned to Apps.", severity="information")
+        """Open the host's native editor without blocking the Kitty UI."""
+        from .native_vscode import open_code_space
+        root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
+        try:
+            result = await asyncio.to_thread(open_code_space, root)
+        except (RuntimeError, OSError) as exc:
+            self.notify(str(exc), severity="error", timeout=12)
+            self.log_event("native-vscode", "failed")
+        else:
+            self.notify(result, severity="information", timeout=5)
+            self.log_event("native-vscode", "requested")
 
     def action_code_platform(self):
         self.switch_platform("code")
@@ -827,10 +787,6 @@ class PlatformWorkspace(AwsBrowser):
             return
         if name == "shortcut-settings":
             self.push_screen(ShortcutSettings())
-            return
-        if name == "apps-vscode":
-            event.stop()
-            self.run_worker(self._load_code(), group="code-load", exclusive=True)
             return
         if name == "global-find":
             self.action_find_text()
