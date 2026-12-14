@@ -24,7 +24,7 @@ def discover_apps():
                 args = [a.replace("%%","%") for a in shlex.split(d["Exec"]) if "%" not in a.replace("%%","")]
                 if not args:
                     continue
-                apps[path.name] = (d["Name"], args, d.get("StartupWMClass",""), d.get("Icon",""))
+                apps[path.name] = (d["Name"], args, d.get("StartupWMClass",""), d.get("Icon",""), path.stem)
             except (OSError,ValueError,KeyError,configparser.Error):
                 continue
     return sorted(apps.values(),key=lambda a:a[0].casefold())
