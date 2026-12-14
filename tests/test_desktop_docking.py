@@ -42,11 +42,19 @@ def test_switching_back_to_apps_preserves_embedded_code_server():
                 async with app.run_test() as pilot:
                     app.switch_platform("code")
                     await pilot.pause()
+                    # Apps is now a searchable launcher. VS Code starts only
+                    # after the user explicitly selects the embedded editor.
+                    assert not app.query(EmbeddedCodeServer)
+                    await app._load_code()
+                    await pilot.pause()
                     view = app.query_one(EmbeddedCodeServer)
+                    from tui_platform.host_apps_widget import HostAppsCatalog
+                    catalog = app.query_one(HostAppsCatalog)
                     assert not app.query(NativeDock)
                     assert not app.query(DesktopPicker)
                     app.switch_platform("stac")
                     app.switch_platform("code")
                     await pilot.pause()
                     assert app.query_one(EmbeddedCodeServer) is view
+                    assert app.query_one(HostAppsCatalog) is catalog
     asyncio.run(scenario())
