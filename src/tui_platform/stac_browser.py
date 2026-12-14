@@ -3152,6 +3152,7 @@ class StacBrowser(Vertical):
         # A new results page starts with its Item footprints selected.  The
         # map document and fit are updated once per page, not per row.
         self._select_page_items()
+        self._update_selection_marks()
         if self.selected_items:
             self._zoom_selection()
         self._graphic_refresh()
