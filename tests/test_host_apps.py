@@ -59,3 +59,11 @@ def test_snap_and_flatpak_dirs_are_discoverable():
     assert "/var/lib/snapd/desktop/applications" in paths
     assert "/var/lib/flatpak/exports/share/applications" in paths
     assert "/home/tester/.local/share/applications" in paths
+
+
+def test_code_server_dark_default_preserves_existing_user_theme():
+    root = Path(__file__).parents[1]
+    source = (root / "src/tui_platform/code_server_view.py").read_text()
+    assert '"Default Dark Modern"' in source
+    assert '"workbench.colorTheme" not in preferences' in source
+    assert 'settings.write_text(json.dumps(preferences' in source
