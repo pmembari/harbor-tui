@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from textual.containers import Vertical, Horizontal
-from textual.widgets import Button, Input, Static, TextArea, RichLog
+from textual.widgets import Button, Input, Static, TextArea, RichLog, DirectoryTree
 
 def snapshot(browser, selected=False):
     features = []
@@ -34,7 +34,14 @@ class CodeWorkspace(Vertical):
     CodeWorkspace Horizontal { height: 3; }
     CodeWorkspace Button { min-width: 10; width: auto; }
     #code-path { width: 1fr; }
+    #code-body { height: 1fr; }
+    #code-sidebar { width: 30; height: 1fr; border-right: solid #334155; }
+    #code-tree { height: 1fr; }
+    #code-root { width: 1fr; }
+    #code-main { width: 1fr; height: 1fr; }
     #code-editor { height: 1fr; }
+    #code-sidebar-title { height: 1; color: #5eead4; }
+    #code-breadcrumb { height: 1; color: #94a3b8; }
     #code-output { height: 8; }
     #code-status { height: 2; }
     """
@@ -58,8 +65,43 @@ class CodeWorkspace(Vertical):
             yield Button("Selected STAC", id="code-selected")
             yield Button("Export context", id="code-export")
         yield Static("Open a file or enter a new path. Run executes locally with your permissions.", id="code-status", markup=False)
-        yield TextArea("", id="code-editor", show_line_numbers=True)
-        yield RichLog(id="code-output", markup=False)
+        with Horizontal(id="code-body"):
+            with Vertical(id="code-sidebar"):
+                yield Static("EXPLORER", id="code-sidebar-title")
+                yield Input(value=str(Path.cwd()), placeholder="Project folder", id="code-root")
+                with Horizontal():
+                    yield Button("Folder", id="code-folder")
+                    yield Button("Refresh", id="code-refresh")
+                yield DirectoryTree(Path.cwd(), id="code-tree")
+            with Vertical(id="code-main"):
+                yield Static("No file open", id="code-breadcrumb", markup=False)
+                yield TextArea("", id="code-editor", show_line_numbers=True)
+                yield RichLog(id="code-output", markup=False)
+
+    def on_directory_tree_file_selected(self, event):
+        event.stop()
+        try:
+            self.open_file(event.path)
+        except (OSError, ValueError) as exc:
+            self.status(str(exc))
+
+    def open_file(self, p):
+        editor = self.query_one(TextArea)
+        if editor.text != self.saved_text:
+            raise ValueError("Save current edits before opening another file.")
+        p = Path(p).resolve()
+        if p.exists() and p.stat().st_size > 2_000_000:
+            raise ValueError("File exceeds editor size limit.")
+        content = p.read_text(encoding="utf-8") if p.exists() else ""
+        if "\x00" in content:
+            raise ValueError("Binary files cannot be opened in the text editor.")
+        editor.load_text(content)
+        self.loaded_path, self.saved_text = p, editor.text
+        self.query_one("#code-path", Input).value = str(p)
+        self.query_one("#code-breadcrumb", Static).update(str(p))
+        self.highlight(p)
+        editor.focus()
+
 
     def status(self, value):
         self.query_one("#code-status", Static).update(value)
@@ -85,15 +127,15 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-load":
-                if editor.text != self.saved_text:
-                    raise ValueError("Save current edits before opening another file.")
-                p = self.path()
-                if p.exists() and p.stat().st_size > 2_000_000:
-                    raise ValueError("File exceeds editor size limit.")
-                editor.load_text(p.read_text() if p.exists() else "")
-                self.loaded_path, self.saved_text = p, editor.text
-                self.highlight(p)
+            if key == "code-folder":
+                root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
+                if not root.is_dir():
+                    raise ValueError("Choose an existing directory.")
+                self.query_one(DirectoryTree).path = root
+            elif key == "code-refresh":
+                self.query_one(DirectoryTree).reload()
+            elif key == "code-load":
+                self.open_file(self.path())
             elif key == "code-save":
                 p = self.path()
                 if p.exists() and p != self.loaded_path:
@@ -101,6 +143,8 @@ class CodeWorkspace(Vertical):
                 p.write_text(editor.text)
                 self.loaded_path, self.saved_text = p, editor.text
                 self.highlight(p)
+                self.query_one("#code-breadcrumb", Static).update(str(p))
+                self.query_one(DirectoryTree).reload()
                 self.status("Saved " + p.name)
             elif key in ("code-page","code-selected"):
                 from .stac_browser import StacBrowser
