@@ -31,7 +31,7 @@ def icon_candidates(icon, home=None):
         Path("/usr/share/icons/Yaru"),
     ]
     for base in dirs:
-        for size in ("64x64", "96x96", "128x128", "48x48", "scalable", "256x256", "32x32"):
+        for size in ("scalable", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32"):
             for name in names:
                 yield base / size / "apps" / name
                 yield base / size / "categories" / name
