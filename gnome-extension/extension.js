@@ -45,10 +45,11 @@ export default class Dock extends Extension {
             return ['gnomecalculator','orggnomecalculator','calculator'].includes(n)?'orggnomecalculator':n;
         };
         const candidates=windows.filter(w=>w!==host && (this.ideToken.startsWith('app:') ?
-            [w.get_wm_class(),w.get_wm_class_instance(),w.get_gtk_application_id?.(),w.get_sandboxed_app_id?.(),Shell.WindowTracker.get_default().get_window_app(w)?.get_id()].some(v=>v && aliases(v)===aliases(this.ideToken.slice(4))) :
+            [w.get_wm_class(),w.get_wm_class_instance(),w.get_gtk_application_id?.(),w.get_sandboxed_app_id?.(),Shell.WindowTracker.get_default().get_window_app(w)?.get_id()].some(v=>v && this.ideToken.slice(4).split('|').some(id=>aliases(v)===aliases(id))) :
             (w.get_title()||'').includes(this.ideToken)));
         const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || (candidates.length===1?candidates[0]:candidates.find(w=>w===global.display.focus_window));
         if(!ide) { this.status=candidates.length>1?'Multiple matching application windows; focus the intended window':'Application window not found'; return; }
+        if(this.ideId!==ide.get_stable_sequence()) this.resizeAttempts=0;
         this.ide=ide; this.ideId=ide.get_stable_sequence(); this.windowIds.set(this.ideToken,this.ideId);
         if(!host) { this.status='Kitty host not found'; return; }
         this.hostId=host.get_stable_sequence();
