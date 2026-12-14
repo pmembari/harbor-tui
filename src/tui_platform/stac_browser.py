@@ -1211,7 +1211,7 @@ class StacBrowser(Vertical):
                 with Vertical(id="stac-inspector"):
                     yield Static("Foreground 2 · STAC browser", id="stac-foreground-title")
                     with Horizontal(id="stac-inspector-tabs"):
-                            yield ChromiumControlStrip(self, group="auto", id="stac-inspector-tabs-icons", classes="chromium-auto-row")
+                        yield ChromiumControlStrip(self, group="auto", id="stac-inspector-tabs-icons", classes="chromium-auto-row")
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
                         yield Button("AOI / WKT", id="stac-aoi-tab")
@@ -1284,7 +1284,7 @@ class StacBrowser(Vertical):
                         with VerticalScroll(id="stac-aoi-scroll"):
                             yield Static("GEO-WKT: extract, convert and reproject geometries locally.", id="stac-aoi-description")
                             with Horizontal(id="stac-aoi-import"):
-                            yield ChromiumControlStrip(self, group="auto", id="stac-aoi-import-icons", classes="chromium-auto-row")
+                                yield ChromiumControlStrip(self, group="auto", id="stac-aoi-import-icons", classes="chromium-auto-row")
                                 yield Button("From STAC", id="stac-aoi-from-stac")
                                 yield Button("From drawing", id="stac-aoi-from-drawing")
                             yield Static("WKT geometry (source coordinates)")
@@ -1293,11 +1293,11 @@ class StacBrowser(Vertical):
                                 yield Input(value="4326", placeholder="Source EPSG", id="stac-aoi-source-epsg")
                                 yield Input(value="3857", placeholder="Target EPSG", id="stac-aoi-target-epsg")
                             with Horizontal(id="stac-aoi-transform"):
-                            yield ChromiumControlStrip(self, group="auto", id="stac-aoi-transform-icons", classes="chromium-auto-row")
+                                yield ChromiumControlStrip(self, group="auto", id="stac-aoi-transform-icons", classes="chromium-auto-row")
                                 yield Button("Reproject WKT", id="stac-aoi-reproject")
                                 yield Button("To GeoJSON", id="stac-aoi-to-geojson")
                             with Horizontal(id="stac-aoi-export"):
-                            yield ChromiumControlStrip(self, group="auto", id="stac-aoi-export-icons", classes="chromium-auto-row")
+                                yield ChromiumControlStrip(self, group="auto", id="stac-aoi-export-icons", classes="chromium-auto-row")
                                 yield Button("On map", id="stac-aoi-on-map")
                                 yield Button("Search bbox", id="stac-aoi-search-bbox")
                                 yield Button("Copy result", id="stac-aoi-copy-result")
