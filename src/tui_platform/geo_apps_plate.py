@@ -83,7 +83,7 @@ class GeoAppsScroll(VerticalScroll):
 @lru_cache(maxsize=1)
 def _bundled_emerald_planet():
     """Only the decorative, upper third of the approved concept artwork."""
-    path = Path(__file__).resolve().parents[2] / "assets" / "launcher-planet.webp.b64"
+    path = Path(__file__).parent / "assets" / "launcher-planet.webp.b64"
     try:
         raw = base64.b64decode(path.read_text(encoding="ascii").strip(), validate=True)
         with Image.open(io.BytesIO(raw)) as opened:
