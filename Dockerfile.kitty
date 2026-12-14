@@ -5,7 +5,8 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TERM=xterm-kitty \
-    TUI_PLATFORM_TERMINAL_READY=1
+    TUI_PLATFORM_TERMINAL_READY=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Playwright ships a Node binary that requires libatomic.so.1.
 # Install it before invoking playwright's browser/dependency installer.
@@ -21,6 +22,22 @@ COPY src/ ./src/
 RUN python -m pip install --no-cache-dir '.[stac-gui]' && \
     python -m playwright install --with-deps chromium && \
     tui-platform --help
+
+# code-server is the browser-based VS Code editor shown inside the TUI Apps pane.
+# Unlike the Electron desktop package, this is rendered by headless Chromium.
+ARG INSTALL_CODE_SERVER=true
+RUN case "$INSTALL_CODE_SERVER" in \
+      true) \
+        apt-get update && \
+        apt-get install -y --no-install-recommends curl tar && \
+        curl -fsSL https://code-server.dev/install.sh -o /tmp/install-code-server.sh && \
+        sh /tmp/install-code-server.sh --method=standalone --prefix=/usr/local && \
+        rm -f /tmp/install-code-server.sh && \
+        code-server --version && \
+        rm -rf /var/lib/apt/lists/* ;; \
+      false) ;; \
+      *) echo "INSTALL_CODE_SERVER must be true or false" >&2; exit 2 ;; \
+    esac
 
 # Optional newest VS Code Stable .deb from Microsoft's signed APT repository.
 # This installs the official "code" binary for tooling/experiments only.
@@ -46,6 +63,13 @@ RUN case "$INSTALL_VSCODE" in \
       false) ;; \
       *) echo "INSTALL_VSCODE must be true or false" >&2; exit 2 ;; \
     esac
+
+# Do not run VS Code-derived tools as root, and keep the sample workspace
+# writable. Task mounts the host working directory at /workspace.
+RUN useradd --create-home --uid 1000 tui && mkdir -p /workspace && \
+    chown -R tui:tui /workspace
+USER tui
+WORKDIR /workspace
 
 # The host Kitty terminal interprets the images written through the TTY.
 # Do not launch a second terminal or GNOME Shell inside Docker.
