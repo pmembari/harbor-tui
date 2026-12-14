@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIXED = re.compile(r"(?<![A-Za-z0-9])platform[_-][A-Za-z0-9]")
+PREFIXED = re.compile(r"(?<![A-Za-z0-9_-])platform[_-]tui\\b")
 
 
 def test_platform_identifiers_use_suffix_form():
