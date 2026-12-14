@@ -12,26 +12,45 @@ import math
 
 from PIL import Image
 
-from .stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch, candidates
+from .stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch
+from .stac_asset_access import selected_candidates
 
 
-def prepare_layer(item: dict, item_url: str, max_side: int = 384):
+def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = "auto", auth_headers=None):
     import numpy as np
     import rasterio
     from rasterio.enums import Resampling
     from affine import Affine
+    import tempfile
+    import os
 
-    raster_candidates = [entry for entry in candidates(item, item_url)
+    raster_candidates = [entry for entry in selected_candidates(item, item_url, source)
                          if entry["kind"] == "raster" and len(entry["assets"]) == 1]
     for entry in raster_candidates:
         name, asset, url = entry["assets"][0]
         if not url.lower().split("?", 1)[0].endswith((".tif", ".tiff")):
             continue
+        header_path = None
         try:
-            with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
-                              GDAL_HTTP_TIMEOUT="8", GDAL_HTTP_CONNECTTIMEOUT="3",
-                              GDAL_HTTP_MAX_RETRY="0", VSI_CACHE="FALSE",
-                              GDAL_PAM_ENABLED="NO"):
+            options = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+                           GDAL_HTTP_TIMEOUT="8", GDAL_HTTP_CONNECTTIMEOUT="3",
+                           GDAL_HTTP_MAX_RETRY="0", VSI_CACHE="FALSE",
+                           GDAL_PAM_ENABLED="NO",
+                           CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT="NO")
+            headers = (auth_headers or {}).get(url) or {}
+            if headers:
+                gdversion = tuple(int(v) for v in rasterio.__gdal_version__.split(".")[:2])
+                if gdversion < (3, 10):
+                    raise ValueError("Authenticated COG preview requires GDAL >= 3.10")
+                authorization = headers.get("Authorization", "")
+                if not authorization or any(c in authorization for c in "\\r\\n"):
+                    raise ValueError("Invalid asset header")
+                with tempfile.NamedTemporaryFile(mode="w", prefix="tui-stac-header-",
+                                                  delete=False, encoding="utf-8") as file:
+                    file.write("Authorization: " + authorization + "\\n")
+                    header_path = file.name
+                options["GDAL_HTTP_HEADER_FILE"] = header_path
+            with rasterio.Env(**options):
                 with rasterio.open("/vsicurl/" + url) as src:
                     if not src.crs or src.count < 1:
                         continue
@@ -71,6 +90,12 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384):
                     "source_name": name}
         except (OSError, ValueError, ImportError, RuntimeError):
             continue
+        finally:
+            if header_path is not None:
+                try:
+                    os.unlink(header_path)
+                except OSError:
+                    pass
     return None
 
 
