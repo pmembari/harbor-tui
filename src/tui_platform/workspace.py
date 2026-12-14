@@ -669,7 +669,7 @@ class PlatformWorkspace(AwsBrowser):
     async def _load_code(self):
         """Install Croft on first click, then hand over the same Kitty terminal."""
         from .croft_launcher import croft_executable, install_croft, launch_croft, configure_croft_theme
-        from .croft_ui_installer import install_ui, ui_executable, supported_platform
+        from .croft_ui_installer import install_ui, ui_up_to_date, supported_platform
         root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
         self._croft_busy = True
         if self.active_platform != "code":
@@ -677,7 +677,7 @@ class PlatformWorkspace(AwsBrowser):
         try:
             # The customized Rust renderer is built in CI, never locally. It
             # lives beside rather than overwriting the user\u0027s upstream Croft.
-            if supported_platform() and ui_executable() is None:
+            if supported_platform() and not ui_up_to_date():
                 try:
                     self._croft_install_status("Installing VS Code-style Croft Extensions…", 0)
                     await asyncio.to_thread(install_ui, self._croft_download_progress)
