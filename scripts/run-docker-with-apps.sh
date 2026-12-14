@@ -19,6 +19,15 @@ fi
 snapshot_dir=$(mktemp -d)
 trap 'rm -rf "$snapshot_dir"' EXIT
 chmod 711 "$snapshot_dir"
+# Named-volume contents must be writable by the non-root runtime user.
+# A one-shot init shell performs only ownership repair in the editor volume;
+# no host project files are modified by this step.
+docker volume create tui-platform-code-space >/dev/null
+docker run --rm --user 0:0 \
+    --mount "type=volume,source=tui-platform-code-space,target=/editor-data" \
+    --entrypoint /bin/sh "$image" -c \
+    'mkdir -p /editor-data/code-server && chown -R "$1:$2" /editor-data' \
+    _ "$(id -u)" "$(id -g)"
 if command -v python3 >/dev/null 2>&1; then
     python3 "$script_dir/export-host-apps.py" > "$snapshot_dir/apps.json" || printf '[]\n' > "$snapshot_dir/apps.json"
 else
