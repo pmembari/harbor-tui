@@ -2171,11 +2171,19 @@ class StacBrowser(Vertical):
         self._wheel_zoom(event, -1)
 
     def _map_controls_contain(self, event):
-        for selector in ("#stac-inspector", "#stac-map-controls", "#stac-calendar-panel"):
-            control = self.query_one(selector)
-            if control.display and control.visible and control.region.contains(event.screen_x, event.screen_y):
-                return True
-        return False
+        # Never route overlay clicks, scrolls or AOI vertices to the map beneath.
+        controls = (
+            self.query_one("#stac-inspector"),
+            self.query_one("#stac-map-controls"),
+            self.query_one("#stac-search"),
+            self.query_one(StacProfiles),
+            self.query_one(StacDateCalendar),
+        )
+        return any(
+            control.display and control.visible
+            and control.region.contains(event.screen_x, event.screen_y)
+            for control in controls
+        )
 
     def _wheel_zoom(self, event, steps):
         if (self.map_mode != "2D" and not event.ctrl) or not self.query_one("#stac-map").display:
@@ -2202,6 +2210,8 @@ class StacBrowser(Vertical):
             if not popup.region.contains(event.screen_x, event.screen_y):
                 popup.display = False
             event.stop()
+            return
+        if self._map_controls_contain(event):
             return
         hit = self._nav_hit(event)
         if hit:
