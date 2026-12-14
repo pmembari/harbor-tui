@@ -207,28 +207,40 @@ def svg_icon(name: str) -> str:
 
 
 def markup_for_icons() -> str:
-    """Inject consistent SVG glyphs into all STAC inspector HTML buttons.
+    """Iconise every Chromium-rendered inspector action, including lazy ones.
 
-    MutationObserver handles lazily added COG asset controls. Labels remain
-    ordinary DOM text and existing action IDs are never modified.
+    Preserve the existing DOM and action routing; SVG is decorative only.
+    Buttons added after pagination, selection or asset inspection are decorated
+    by a MutationObserver with no remote fonts or icon downloads.
     """
-    icons = {
+    import json
+    specific = {
         "back": "arrow-left", "fit": "maximize", "layer": "layers",
         "open": "folder", "clear": "trash", "sort": "map",
-        "go": "arrow-left", "filterButton": "filter",
+        "go": "arrow-right", "filterButton": "filter",
         "asset-preview": "eye", "asset-layer": "layers",
         "Preview": "eye", "Render on map": "layers",
+        "page": "arrow-right", "previous": "arrow-left",
+        "next": "arrow-right", "jump": "arrow-right",
     }
+    synonyms = list(ACTION_ICON_KEYWORDS)
     return (
         "<style>button.has-svg-icon{display:inline-flex;align-items:center;"
         "justify-content:center;gap:6px;white-space:nowrap}"
-        "button.has-svg-icon>svg{flex:none}</style><script>"
-        "const __icons=" + json.dumps({key: svg_icon(value) for key, value in icons.items()}) + ";"
+        "button.has-svg-icon>svg{flex:none;width:15px;height:15px}</style><script>"
+        "const __icons=" + json.dumps({key: svg_icon(key) for key in ICON_PATHS}) + ";"
+        "const __iconOverride=" + json.dumps(specific) + ";"
+        "const __iconKeywords=" + json.dumps(synonyms) + ";"
         "function decorateButtons(){for(const b of document.querySelectorAll('button')){"
         "if(b.classList.contains('has-svg-icon'))continue;"
         "const key=b.dataset.stacAction||b.id||b.textContent.trim();"
-        "const svg=__icons[key];if(!svg)continue;"
-        "b.classList.add('has-svg-icon');b.insertAdjacentHTML('afterbegin',svg);"
+        "const name=(String(key)+' '+b.textContent).toLowerCase();"
+        "let icon=__iconOverride[key];"
+        "if(!icon){for(const [term,value] of __iconKeywords){"
+        "if(name.includes(term)){icon=value;break}}}"
+        "icon=icon||'zap';"
+        "b.classList.add('has-svg-icon');"
+        "b.insertAdjacentHTML('afterbegin',__icons[icon]||__icons.zap);"
         "}}"
         "new MutationObserver(decorateButtons).observe(document.body,"
         "{subtree:true,childList:true});decorateButtons();"
@@ -387,6 +399,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
     def _start_if_visible(self):
         from .aws.app import native_backend
         if self.started or native_backend() not in ("kitty", "sixel"):
+            return
+        if self.group == "auto" and not any(self._native_buttons()):
             return
         if not (self.is_mounted and self.parent and self.parent.display
                 and self.parent.visible and self.owner.visible):
