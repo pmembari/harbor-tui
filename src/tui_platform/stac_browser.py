@@ -1261,6 +1261,8 @@ class StacBrowser(Vertical):
                             yield Button("Open item", id="stac-open-selected")
                         with Horizontal(id="stac-selection-actions"):
                             yield ChromiumControlStrip(self, group="auto", id="stac-selection-icons", classes="chromium-auto-row")
+                            yield Button("Select page", id="stac-select-page")
+                            yield Button("Deselect all", id="stac-deselect-all")
                             yield Button("Fit map", id="stac-zoom-footprint")
                             yield Button("Sort nearby", id="stac-sort-nearby")
                             yield Button("Clear", id="stac-clear-selection")
@@ -1532,7 +1534,11 @@ class StacBrowser(Vertical):
             self._sort_nearby()
             self.page_index = 0
             self._show_page()
-        elif control == "stac-clear-selection":
+        elif control == "stac-select-page":
+            self._select_page_items()
+            self._update_selection_marks()
+            self._zoom_selection()
+        elif control in ("stac-clear-selection", "stac-deselect-all"):
             self.selected_items.clear()
             self.preview_href = None
             self.selection_anchor = None
@@ -2533,8 +2539,10 @@ class StacBrowser(Vertical):
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
-            widget.styles.width = fit_w
-            widget.styles.height = fit_h
+            # The map image always occupies the same viewport.  Re-fitting
+            # geographic bounds changes the camera, never the pane geometry.
+            widget.styles.width = w
+            widget.styles.height = h
             if image.info.get("camera_center") is not None:
                 self.map_center = image.info["camera_center"]
                 self.map_zoom = image.info["camera_zoom"]
@@ -3027,7 +3035,13 @@ class StacBrowser(Vertical):
                                  if self.selected_index is not None and
                                  self.selected_index < len(self.rows) else None)
             return
-        if kind == "clear":
+        if kind == "select-all":
+            self._remember()
+            self._select_page_items()
+            self._update_selection_marks()
+            self._zoom_selection()
+            return
+        if kind in ("clear", "deselect-all"):
             self._remember()
             self.selected_items.clear()
             self.selection_anchor = None
@@ -3135,7 +3149,22 @@ class StacBrowser(Vertical):
         next_button = self.query_one("#stac-page-next", Button)
         next_button.disabled = self.page_index+1 >= pages and not self.next_batch_url
         next_button.label = "Next results" if self.page_index+1 >= pages and self.next_batch_url else "Next"
+        # A new results page starts with its Item footprints selected.  The
+        # map document and fit are updated once per page, not per row.
+        self._select_page_items()
+        if self.selected_items:
+            self._zoom_selection()
         self._graphic_refresh()
+
+    def _select_page_items(self):
+        """Select only Item rows visible on the current result page."""
+        size = display_page_size(self.document)
+        start = self.page_index * size
+        self.selected_items = {
+            row["href"] for row in self.rows[start:start + size]
+            if row["kind"] == "Item"
+        }
+        self.selection_anchor = None
 
     def _update_selection_marks(self):
         # Updating cells in place preserves the cursor and avoids synthetic
@@ -3172,8 +3201,8 @@ class StacBrowser(Vertical):
             self.selected_href = row["href"]
             self._inspect(row["details"])
             self._graphic_refresh()
-            if row["kind"] == "Item":
-                self._zoom_selection(include_preview=True, preview_row=row)
+            # Focusing a row updates only its inspector.  Scrolling through
+            # rows must never repeatedly refit or repaint the map.
 
     def _sort_nearby(self):
         from .stac_map import footprints, coordinates
