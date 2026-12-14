@@ -41,7 +41,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .item input{appearance:none;flex:none;width:15px;height:15px;border:1.5px solid #6f8995;border-radius:50%;margin:0;cursor:pointer}
 .item input:checked{background:var(--accent);border-color:var(--accent)}
 .item input:checked:after{content:"✓";color:#15313a;display:block;font-weight:900;text-align:center;line-height:12px}
-.thumb{width:34px;height:34px;border-radius:5px;flex:none;object-fit:cover;border:1px solid #4c625f;background:linear-gradient(140deg,#566f5a,#344c57 55%,#68744e)}
+.thumb{width:34px;height:34px;border-radius:5px;flex:none;border:1px solid #4c625f;background:linear-gradient(140deg,#344d50,#273943 60%,#526554);display:flex;align-items:center;justify-content:center;overflow:hidden}.thumb:before{content:"▧";font-size:15px;color:#90aaa6}.thumb img{object-fit:cover;width:100%;height:100%;display:block}.thumb:has(img):before{display:none}.thumb.failed{opacity:.6}
 .item-info{flex:1;min-width:0}.item-name{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
 .item-meta{font-size:10px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .detail-top{padding:10px 9px;border-bottom:1px solid var(--line)}.detail-id{font-size:12px;font-weight:700;overflow-wrap:anywhere}
@@ -88,6 +88,24 @@ details[open]>summary:before{transform:rotate(90deg)}
 "use strict";
 let data={items:[],page:1,pages:1,more:false,selected:-1,checked:[],document:{},title:"STAC Explorer"};
 let expanded={};let filterText="";let maxCloud=null;let currentBatchKey="";let lastSelected=-99;
+const previewCache=new Map();let thumbnailObserver=null;
+async function requestThumb(item,slot){
+ if(!slot.isConnected || item.kind!=="Item")return;
+ const key=item.href;
+ if(previewCache.has(key)){const cached=previewCache.get(key);if(cached)showThumb(slot,cached);else slot.classList.add("failed");return;}
+ try{
+  const url=await window.stacThumbnail({index:item.index,href:item.href});
+  if(url && url.startsWith("data:image/png;base64,")){
+   previewCache.set(key,url);
+   if(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);
+   if(slot.isConnected)showThumb(slot,url);
+  }else{previewCache.set(key,null);slot.classList.add("failed");}
+ }catch(error){slot.classList.add("failed");}
+ window.__stacDirty=true;
+}
+function showThumb(slot,src){if(!slot.isConnected || slot.querySelector("img"))return;
+ const img=el("img");img.alt="STAC raster preview";img.decoding="async";img.src=src;img.onload=()=>window.__stacDirty=true;slot.appendChild(img);}
+
 const byId=id=>document.getElementById(id);
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
 function send(type,extra){window.stacAction({type,...(extra||{})}).catch(()=>{});}
@@ -157,20 +175,29 @@ function applyFilters(){
  window.__stacDirty=true;
 }
 function renderItems(){
- const host=byId("items");const scroll=host.scrollTop;host.replaceChildren();
+ const host=byId("items");const scroll=host.scrollTop;
+ if(thumbnailObserver){thumbnailObserver.disconnect();thumbnailObserver=null;}
+ host.replaceChildren();
  const rows=data.items;
  for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;row.dataset.stacAction=item.kind==="Item"?"highlight":"navigate";row.dataset.stacIndex=String(item.index);
  if(item.kind==="Item"){
  let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);check.dataset.stacAction="toggle";check.dataset.stacIndex=String(item.index);
  check.addEventListener("click",ev=>{ev.stopPropagation();send("toggle",{index:item.index});});row.appendChild(check);
  }else{row.appendChild(el("span","link-glyph","›"));}
- let url=item.kind==="Item"?thumb(item):null;let img=el("img","thumb");img.alt="";img.referrerPolicy="no-referrer";img.loading="lazy";img.decoding="async";if(url){img.src=url;img.onerror=()=>{img.removeAttribute("src");};img.onload=()=>window.__stacDirty=true;}row.appendChild(img);
+ let slot=el("div","thumb");slot.dataset.previewIndex=String(item.index);row.appendChild(slot);
  let info=el("div","item-info");info.appendChild(el("div","item-name",item.id));
  let p=item.details&&item.details.properties||{};info.appendChild(el("div","item-meta",[formatDate(p.datetime||p.start_datetime),p.platform,p["eo:cloud_cover"]!=null?Math.round(p["eo:cloud_cover"])+"% cloud":""].filter(Boolean).join(" · ")));
  row.appendChild(info);row.addEventListener("click",()=>send(item.kind==="Item"?"highlight":"navigate",{index:item.index}));host.appendChild(row);}
  const empty=el("div","note","No items match the current search.");empty.id="emptyRows";host.appendChild(empty);
  applyFilters();
  host.scrollTop=scroll;
+ thumbnailObserver=new IntersectionObserver((entries)=>{for(const entry of entries){if(entry.isIntersecting){thumbnailObserver.unobserve(entry.target);
+ const index=Number(entry.target.dataset.previewIndex);const item=data.items.find(x=>x.index===index);
+ if(item)requestThumb(item,entry.target);}}},{root:host,rootMargin:"50px",threshold:0});
+ for(const row of host.querySelectorAll(".item")){
+  const slot=row.querySelector(".thumb");const item=data.items.find(x=>x.index===Number(row.dataset.stacIndex));
+  if(slot && item && item.kind==="Item")thumbnailObserver.observe(slot);
+ }
 }
 function renderPager(){
  const p=byId("pager");p.replaceChildren();let page=data.page;
@@ -284,6 +311,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
             self.browser = await self.driver.chromium.launch(headless=True)
             self.page = await self.browser.new_page(viewport={"width":640, "height":800})
             await self.page.expose_binding("stacAction", self.dispatch)
+            await self.page.expose_binding("stacThumbnail", self.thumbnail_request)
             await self.page.set_content(PAGE_HTML, wait_until="domcontentloaded")
             await self.refresh_data()
             if self.is_mounted:
@@ -301,6 +329,24 @@ class StacGraphicInspector(Vertical, can_focus=True):
             self.page = None
             self.owner.query_one("#stac-status", Static).update(
                 "Graphical inspector unavailable ("+type(exc).__name__+"); native STAC controls remain available.")
+
+    async def thumbnail_request(self, source, request):
+        """Generate the visible item's image in Python, never via a browser URL."""
+        if not isinstance(request, dict) or not self.is_mounted:
+            return None
+        index = request.get("index")
+        href = request.get("href")
+        if not isinstance(index, int) or not 0 <= index < len(self.owner.rows):
+            return None
+        row = self.owner.rows[index]
+        if row.get("kind") != "Item" or row.get("href") != href:
+            return None
+        from .stac_thumbnails import thumbnail_data_uri
+        # The thumbnail worker handles the disk cache and bounds COG requests.
+        result = await thumbnail_data_uri(row.get("details") or {}, href)
+        if not self.is_mounted or index >= len(self.owner.rows):
+            return None
+        return result if self.owner.rows[index].get("href") == href else None
 
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
