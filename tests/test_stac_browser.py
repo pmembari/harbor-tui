@@ -99,6 +99,7 @@ def test_catalog_feature_can_open_inline_without_http():
                  "assets": {"data": {"href": "https://example.org/data.tif"}}}
             ]}
             screen._show("https://example.org/collections/example/items", doc)
+            assert screen.map_doc["features"][0]["id"] == "test-item"
             table = screen.query_one("#stac-table", DataTable)
             screen.on_data_table_row_selected(SimpleNamespace(
                 data_table=table, row_key=SimpleNamespace(value="0")))
