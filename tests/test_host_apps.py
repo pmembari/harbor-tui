@@ -67,3 +67,39 @@ def test_code_server_dark_default_preserves_existing_user_theme():
     assert '"Default Dark Modern"' in source
     assert '"workbench.colorTheme" not in preferences' in source
     assert 'settings.write_text(json.dumps(preferences' in source
+
+
+def test_apps_use_searchable_icon_tiles_and_code_space_name():
+    root = Path(__file__).parents[1]
+    widget = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    workspace = (root / "src/tui_platform/workspace.py").read_text()
+    assert "class AppIconTile(" in widget
+    assert "yield Grid(id=\"apps-grid\")" in widget
+    assert "image_for_app(self.item)" in widget
+    assert 'placeholder="Search apps' in widget
+    assert '"name": "Code Space"' in widget
+    assert 'yield Button("Code Space", id="apps-vscode")' in workspace
+    assert 'classes="catalog-only"' in workspace
+    assert 'remove_class("catalog-only")' in workspace
+
+
+def test_desktop_icon_data_is_safe_for_read_only_container(tmp_path):
+    import base64
+    from PIL import Image
+    from tui_platform.app_icons import image_for_app, placeholder
+    from tui_platform.host_apps import snapshot_applications
+    import io
+
+    source = Image.new("RGBA", (32, 32), (33, 99, 200, 255))
+    raw = io.BytesIO()
+    source.save(raw, "PNG")
+    encoded = base64.b64encode(raw.getvalue()).decode("ascii")
+    snapshot = tmp_path / "host-apps.json"
+    snapshot.write_text(json.dumps([{"id": "test.desktop", "name": "QGIS",
+                                     "source": "Snap", "icon_png": encoded,
+                                     "Exec": "unsafe"}]))
+    apps = snapshot_applications(snapshot)
+    assert apps[0]["icon_png"] == encoded
+    assert "Exec" not in apps[0]
+    assert image_for_app(apps[0]).size == (64, 64)
+    assert placeholder("Code Space", code_space=True).size == (64, 64)
