@@ -137,7 +137,7 @@ def install_extensions(executable, *, include_eoap=True):
 
 def install_python_tools(*, home=None):
     """Only three direct EO tools, in their own venv; not in the TUI's interpreter."""
-    if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
+    if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT") or Path("/.dockerenv").is_file():
         # Tools are installed in the Docker build, not a pip-less runtime.
         return []
     import venv
