@@ -1879,15 +1879,20 @@ class StacBrowser(Vertical):
         if self.preload_running:
             return
         self.preload_running = True
+        source_document = self.document
         self._graphic_refresh()
         try:
             while page * size > len(self.rows) and self.next_batch_url:
+                if not self.is_mounted or self.document is not source_document:
+                    return
                 url = self.next_batch_url
                 if url in self._graphic_seen_urls:
                     self.next_batch_url = None
                     break
                 self._graphic_seen_urls.add(url)
                 document = await fetch_stac(url, auth=self.auth)
+                if not self.is_mounted or self.document is not source_document:
+                    return
                 fresh = catalog_rows(document, url)
                 if not fresh:
                     self.next_batch_url = None
@@ -1901,6 +1906,8 @@ class StacBrowser(Vertical):
                 "STAC pagination failed: " + type(exc).__name__)
         finally:
             self.preload_running = False
+        if not self.is_mounted or self.document is not source_document:
+            return
         self.page_index = min(page-1, max(0, (len(self.rows)-1)//size))
         self._show_page()
         i = self.page_index * size
