@@ -1,0 +1,287 @@
+"""Embedded code-server IDE rendered into Kitty/Sixel through headless Chromium.
+
+No GNOME window is launched or docked. code-server is bound to an ephemeral
+loopback port, and its browser is not exposed outside this process/container.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import socket
+import time
+
+from PIL import Image
+from textual import events
+from textual.containers import Vertical
+from textual.widgets import Button, Static
+
+
+def local_port() -> int:
+    """Reserve an available loopback port briefly for the local server."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+class EmbeddedCodeServer(Vertical, can_focus=True):
+    """Render the real VS Code-derived code-server web client in the TUI pane."""
+
+    DEFAULT_CSS = """
+    EmbeddedCodeServer { height: 1fr; min-height: 0; width: 100%; }
+    EmbeddedCodeServer #code-server-toolbar { height: 3; width: 100%; }
+    EmbeddedCodeServer #code-server-toolbar Button { width: auto; margin-right: 1; }
+    EmbeddedCodeServer #code-server-state { width: 1fr; height: 1; }
+    EmbeddedCodeServer #code-server-frame { height: 1fr; width: 100%; min-height: 0; }
+    """
+
+    def __init__(self, root: Path | str, **kwargs):
+        super().__init__(**kwargs)
+        self.root = Path(root).resolve()
+        self.process = None
+        self.driver = None
+        self.browser = None
+        self.page = None
+        self.started = False
+        self.busy = False
+        self.viewport = (960, 720)
+        self.digest = None
+        self.last_frame = 0.0
+        self._pressed = None
+        self._error = None
+
+    def compose(self):
+        from textual.containers import Horizontal
+        from .aws.app import TGPImage, SixelImage, native_backend
+        with Horizontal(id="code-server-toolbar"):
+            yield Static("code-server | Embedded IDE", id="code-server-state")
+            yield Button("Reload", id="code-server-reload")
+            yield Button("Restart", id="code-server-restart")
+        backend = native_backend()
+        kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+        if kind is not None:
+            yield kind(Image.new("RGB", self.viewport), id="code-server-frame")
+        else:
+            yield Static("The embedded IDE requires Kitty or Sixel native graphics.", id="code-server-frame")
+
+    def _status(self, message):
+        status = self.query("#code-server-state")
+        if status:
+            status.first().update(message)
+
+    def on_mount(self):
+        self.set_interval(0.35, self.capture)
+        self.run_worker(self.start(), group="code-server-start", exclusive=True)
+
+    async def start(self):
+        if self.started:
+            return
+        from .aws.app import native_backend
+        if native_backend() not in ("kitty", "sixel"):
+            self._status("Embedded code-server needs a Kitty/Sixel terminal")
+            return
+        executable = shutil.which("code-server")
+        if not executable:
+            self._status("code-server not installed. Use task docker:install (or task code-server:install).")
+            return
+        if not self.root.is_dir():
+            self._status("Project directory is unavailable: " + str(self.root))
+            return
+        self.started = True
+        self._status("Starting local code-server...")
+        try:
+            self.port = local_port()
+            env = dict(os.environ)
+            # Never pick up external code-server config that could bind publicly.
+            # Loopback-only, no-auth is acceptable for this per-session local
+            # application; do not expose this port via Docker -p.
+            args = [executable, "--bind-addr", f"127.0.0.1:{self.port}",
+                    "--auth", "none", "--disable-telemetry", "--disable-update-check",
+                    "--user-data-dir", str(Path.home() / ".local/share/tui-platform/code-server"),
+                    str(self.root)]
+            self.process = await asyncio.create_subprocess_exec(
+                *args, env=env, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE)
+            from playwright.async_api import async_playwright
+            self.driver = await async_playwright().start()
+            self.browser = await self.driver.chromium.launch(headless=True)
+            self.page = await self.browser.new_page(
+                viewport={"width": self.viewport[0], "height": self.viewport[1]},
+                device_scale_factor=1, accept_downloads=False)
+            url = f"http://127.0.0.1:{self.port}/"
+            ready = False
+            for _ in range(60):
+                if not self.is_mounted:
+                    return
+                if self.process.returncode is not None:
+                    raise RuntimeError("code-server process exited early")
+                try:
+                    response = await self.page.goto(url, wait_until="domcontentloaded", timeout=2500)
+                    if response is not None and response.status < 500:
+                        ready = True
+                        break
+                except Exception:
+                    await asyncio.sleep(.2)
+            if not ready:
+                raise RuntimeError("code-server did not become ready on localhost")
+            self._status("code-server | Embedded | Ctrl+Shift+P: Command Palette")
+            await self.capture(force=True)
+        except Exception as exc:
+            self._error = type(exc).__name__ + ": " + str(exc)[:160]
+            self._status("Embedded code-server failed: " + self._error)
+            from .runtime_logs import record
+            record("stderr:code-server", self._error)
+            await self.stop()
+            self.started = False
+
+    async def capture(self, force=False):
+        if self.busy or not self.page or not self.display:
+            return
+        now = time.monotonic()
+        if not force and now - self.last_frame < .35:
+            return
+        self.busy = True
+        try:
+            frame = self.query_one("#code-server-frame")
+            region = frame.content_region
+            if region.width < 5 or region.height < 3:
+                return
+            size = (max(380, min(1600, region.width * 8)),
+                    max(280, min(1100, region.height * 16)))
+            if size != self.viewport:
+                self.viewport = size
+                await self.page.set_viewport_size({"width": size[0], "height": size[1]})
+                force = True
+            raw = await self.page.screenshot(type="jpeg", quality=76, timeout=6000)
+            digest = hashlib.blake2b(raw, digest_size=16).digest()
+            if force or digest != self.digest:
+                frame.image = Image.open(io.BytesIO(raw)).copy()
+                self.digest = digest
+            self.last_frame = now
+        except Exception as exc:
+            from .runtime_logs import record
+            record("stderr:code-server-capture", type(exc).__name__ + ": " + str(exc)[:120])
+        finally:
+            self.busy = False
+
+    def point(self, event):
+        frame = self.query_one("#code-server-frame")
+        region = frame.content_region
+        if not region.width or not region.height or not region.contains(event.screen_x, event.screen_y):
+            return None
+        return ((event.screen_x - region.x) * self.viewport[0] / region.width,
+                (event.screen_y - region.y) * self.viewport[1] / region.height)
+
+    def on_mouse_down(self, event: events.MouseDown):
+        pos = self.point(event)
+        if pos is None or self.page is None:
+            return
+        event.stop()
+        self.focus()
+        self._pressed = (pos, event.button)
+        if event.button == 1:
+            self.run_worker(self.page.mouse.move(*pos), group="code-server-pointer", exclusive=True)
+
+    async def on_mouse_up(self, event: events.MouseUp):
+        pressed = self._pressed
+        self._pressed = None
+        pos = self.point(event)
+        if not pressed or pos is None or self.page is None:
+            return
+        event.stop()
+        if pressed[1] == 1 and event.button == 1:
+            try:
+                await self.page.mouse.click(*pos)
+            except Exception:
+                pass
+        elif pressed[1] == 3 and event.button == 3:
+            try:
+                await self.page.mouse.click(*pos, button="right")
+            except Exception:
+                pass
+
+    async def _scroll(self, event, delta):
+        pos = self.point(event)
+        if pos is None or self.page is None:
+            return
+        event.stop()
+        event.prevent_default()
+        try:
+            await self.page.mouse.move(*pos)
+            await self.page.mouse.wheel(0, delta)
+        except Exception:
+            pass
+
+    async def on_mouse_scroll_down(self, event: events.MouseScrollDown):
+        await self._scroll(event, 125)
+
+    async def on_mouse_scroll_up(self, event: events.MouseScrollUp):
+        await self._scroll(event, -125)
+
+    async def on_key(self, event: events.Key):
+        if self.page is None or event.key in ("escape", "ctrl+q"):
+            return
+        event.stop()
+        event.prevent_default()
+        if event.character and event.character.isprintable() and not any(
+            x in event.key for x in ("ctrl+", "alt+", "meta+")
+        ):
+            await self.page.keyboard.type(event.character)
+            return
+        aliases = {"ctrl": "Control", "alt": "Alt", "meta": "Meta", "shift": "Shift",
+                   "enter": "Enter", "backspace": "Backspace", "tab": "Tab",
+                   "up": "ArrowUp", "down": "ArrowDown", "left": "ArrowLeft",
+                   "right": "ArrowRight", "delete": "Delete", "home": "Home",
+                   "end": "End", "pageup": "PageUp", "pagedown": "PageDown",
+                   "space": "Space", "f1": "F1", "f2": "F2", "f3": "F3",
+                   "f4": "F4", "f5": "F5", "f6": "F6", "f7": "F7",
+                   "f8": "F8", "f9": "F9", "f10": "F10", "f11": "F11",
+                   "f12": "F12"}
+        try:
+            await self.page.keyboard.press("+".join(aliases.get(k, k) for k in event.key.split("+")))
+        except Exception:
+            pass
+
+    async def on_button_pressed(self, event: Button.Pressed):
+        if event.button.id not in ("code-server-reload", "code-server-restart"):
+            return
+        event.stop()
+        if event.button.id == "code-server-reload" and self.page:
+            await self.page.reload(wait_until="domcontentloaded")
+            await self.capture(force=True)
+        elif event.button.id == "code-server-restart":
+            await self.stop()
+            self.started = False
+            self.run_worker(self.start(), group="code-server-start", exclusive=True)
+
+    async def stop(self):
+        page, browser, driver, process = self.page, self.browser, self.driver, self.process
+        self.page = self.browser = self.driver = self.process = None
+        if page:
+            try:
+                await page.close()
+            except Exception:
+                pass
+        if browser:
+            try:
+                await browser.close()
+            except Exception:
+                pass
+        if driver:
+            try:
+                await driver.stop()
+            except Exception:
+                pass
+        if process and process.returncode is None:
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=3)
+            except asyncio.TimeoutError:
+                process.kill()
+                await process.wait()
+
+    async def on_unmount(self):
+        await self.stop()
