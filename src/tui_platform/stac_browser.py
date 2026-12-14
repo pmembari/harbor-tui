@@ -1603,6 +1603,8 @@ class StacBrowser(Vertical):
         elif control == "stac-search-clear-area":
             self._search_polygon = None
             self._search_area_bbox = None
+            self._last_resolved_location = None
+            self.query_one("#stac-location", Input).value = ""
             self.query_one("#stac-bbox", Input).value = ""
             self.query_one("#stac-area-status", Static).update("Search area cleared.")
             self._refresh_map_view()
@@ -1985,6 +1987,7 @@ class StacBrowser(Vertical):
                 return
             self._remember()
             self._use_search_bbox(result["bbox"], "Location: " + result["label"])
+            self._last_resolved_location = key
         except (ValueError, httpx.HTTPError):
             status.update("Place not found or geocoder unavailable; try a different name or enter a bbox.")
 
@@ -2054,7 +2057,11 @@ class StacBrowser(Vertical):
             return
         key = query.casefold()
         current = self._last_resolved_location
-        if current == key and self.query_one("#stac-bbox", Input).value.strip():
+        if current == key and self._search_area_bbox is not None and (
+                self.query_one("#stac-bbox", Input).value.strip() == bbox_string(self._search_area_bbox)):
+            return
+        if current is None and self.query_one("#stac-bbox", Input).value.strip():
+            # An explicitly entered bbox is already a usable geographic area.
             return
         # A manually supplied bbox takes precedence. An edited city name
         # invalidates the previously resolved bbox, which must not be reused.
