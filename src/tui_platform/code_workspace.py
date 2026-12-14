@@ -222,10 +222,7 @@ class CodeWorkspace(Vertical):
     def on_mount(self):
         self.refresh_runtime()
         self.set_interval(0.25, self.check_runtime_menu)
-        if os.environ.get("XDG_SESSION_TYPE") == "wayland" and shutil.which("code"):
-            self.call_after_refresh(self.open_native_dock)
-        else:
-            self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=True)
+        # Desktop applications are launched only by explicit selection in Apps.
 
     def check_runtime_menu(self):
         import time
