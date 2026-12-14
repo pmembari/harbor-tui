@@ -24,8 +24,16 @@ export default class Dock extends Extension {
         if(!this.hostToken) return;
         const windows=global.get_window_actors().map(a=>a.meta_window);
         const host=windows.find(w=>w.get_stable_sequence()===this.hostId) || windows.find(w=>(w.get_title()||'').includes(this.hostToken)) || windows.find(w=>String(w.get_pid())===this.hostToken );
-        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || windows.find(w=>this.ideToken.startsWith('app:') ? [w.get_wm_class(),w.get_wm_class_instance()].some(v=>(v||'').toLowerCase()===this.ideToken.slice(4).toLowerCase()) : (w.get_title()||'').includes(this.ideToken));
-        if(!ide) { this.status='IDE window not found'; return; }
+        const normalize=v=>(v||'').toLowerCase().replace(/\.desktop$/,'').replace(/[^a-z0-9]/g,'');
+        const aliases=v=>{
+            const n=normalize(v);
+            return ['gnomecalculator','orggnomecalculator','calculator'].includes(n)?'orggnomecalculator':n;
+        };
+        const candidates=windows.filter(w=>w!==host && (this.ideToken.startsWith('app:') ?
+            [w.get_wm_class(),w.get_wm_class_instance(),w.get_gtk_application_id?.(),w.get_sandboxed_app_id?.()].some(v=>v && aliases(v)===aliases(this.ideToken.slice(4))) :
+            (w.get_title()||'').includes(this.ideToken)));
+        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || (candidates.length===1?candidates[0]:candidates.find(w=>w===global.display.focus_window));
+        if(!ide) { this.status=candidates.length>1?'Multiple matching application windows; focus the intended window':'Application window not found'; return; }
         this.ide=ide; this.ideId=ide.get_stable_sequence();
         if(!host) { this.status='Kitty host not found'; return; }
         this.hostId=host.get_stable_sequence();
@@ -48,7 +56,7 @@ export default class Dock extends Extension {
         const bottom=Math.min(frame.y+frame.height,r.y+Math.round(r.height*(y+h)/1000));
         const target=[left,top,Math.max(1,right-left),Math.max(1,bottom-top)];
         const a=ide.get_frame_rect();
-        if(a.x!==target[0]||a.y!==target[1]||a.width!==target[2]||a.height!==target[3]) ide.move_resize_frame(true,...target);
+        if(a.x!==target[0]||a.y!==target[1]||a.width!==target[2]||a.height!==target[3]) ide.move_resize_frame(false,...target);
         if(global.display.focus_window===host) ide.raise();
         if(a.width>target[2]+2 || a.height>target[3]+2) this.status='Dock resizing: application may enforce minimum dimensions';
         this.status='Dock attached: host '+this.hostId+' IDE '+this.ideId+' target '+target.join(',')+' actual '+[a.x,a.y,a.width,a.height].join(',');
