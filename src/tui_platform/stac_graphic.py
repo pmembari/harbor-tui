@@ -152,7 +152,7 @@ function assetPanel(parent,item,key){
    if(!asset||typeof asset!=="object")continue;
    const media=String(asset.type||"").toLowerCase();
    const path=String(asset.href||"").split("?")[0].toLowerCase();
-   const cog=media.includes("tiff")||media.includes("geotiff")||/\\.tiff?$/.test(path);
+   const cog=media.includes("tiff")||media.includes("geotiff")||path.endsWith(".tif")||path.endsWith(".tiff");
    const itemKey=cache+"/"+name;
    const row=el("details","nested asset-entry");row.open=expanded[itemKey]===true;
    row.appendChild(el("summary",null,name+" · "+(cog?"COG / GeoTIFF":"Asset")));
