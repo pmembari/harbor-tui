@@ -68,17 +68,18 @@ RUN set -eu; \
     server_root="$(find /usr/local/lib -maxdepth 1 -type d -name 'code-server-*' -print -quit)"; \
     test -n "$server_root"; \
     for name in katex tar undici ws; do \
-      count=0; \
-      for manifest in "$server_root/lib/vscode/node_modules/$name/package.json"; do \
-        test -f "$manifest" || { echo "Missing embedded VS Code dependency: $name" >&2; exit 1; }; \
+      find "$server_root" -type f -path "*/node_modules/$name/package.json" -print > /tmp/affected-packages; \
+      test -s /tmp/affected-packages || { echo "Missing required code-server package: $name" >&2; exit 1; }; \
+      while IFS= read -r manifest; do \
         target_dir="${manifest%/package.json}"; \
         rm -rf "$target_dir"; \
         ln -s "/opt/secure-node/node_modules/$name" "$target_dir"; \
-        count=$((count + 1)); \
-      done; \
-      test "$count" -gt 0; \
+      done < /tmp/affected-packages; \
     done; \
-    code-server --version
+    rm -f /tmp/affected-packages; \
+    code-server --version && \
+    python3.12 -c "import json,pathlib; root=next(pathlib.Path('/usr/local/lib').glob('code-server-*')); versions={'katex':'0.18.2','tar':'8.1.8','undici':'7.30.5','ws':'8.23.2'}; found={k:0 for k in versions}; [(found.__setitem__(name,found[name]+1), (_ for _ in ()).throw(RuntimeError(str(p))) if json.loads(p.read_text())['version']!=version else None) for name,version in versions.items() for p in root.glob('**/node_modules/'+name+'/package.json')]; assert all(found.values()),found; print('Patched code-server dependencies verified:', found)"
+
 
 # Optional desktop VS Code RPM for experiments; not used by embedded Apps.
 ARG INSTALL_VSCODE=false
