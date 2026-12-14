@@ -26,6 +26,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree, Select
 from .stac_graphic import StacGraphicInspector
+from .stac_spatial_search import (bbox_feature, bbox_string, date_filter,
+                                  geocode_place, grid_bbox, validate_bbox, zoom_for_bbox)
 from .chromium_controls import ChromiumControlStrip
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
@@ -54,21 +56,30 @@ def resolve_href(base: str, href: str) -> str:
     return url
 
 
-async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None, client=None) -> dict:
+async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None, client=None,
+                     method="GET", json_body=None) -> dict:
     """Fetch bounded JSON with explicit redirect limits; never fetch assets."""
     current = resolve_href(url, url)
     if client is None:
         async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as owned:
-            return await fetch_stac(url, max_bytes=max_bytes, auth=auth, client=owned)
+            return await fetch_stac(url, max_bytes=max_bytes, auth=auth, client=owned,
+                                    method=method, json_body=json_body)
     if client is not None:
         for _ in range(4):
             headers = {"Accept": "application/geo+json, application/json"}
             if auth is not None:
                 headers.update(await auth.headers(current))
-            async with client.stream(
-                "GET", current, headers=headers
-            ) as response:
+            if method not in ("GET", "POST"):
+                raise ValueError("Unsupported STAC request method")
+            options = {"headers": headers}
+            if method == "POST":
+                if not isinstance(json_body, dict):
+                    raise ValueError("POST STAC search requires a JSON object")
+                options["json"] = json_body
+            async with client.stream(method, current, **options) as response:
                 if response.status_code in (301, 302, 303, 307, 308):
+                    if method == "POST":
+                        raise ValueError("POST STAC redirects are not followed")
                     location = response.headers.get("location")
                     if not location:
                         raise ValueError("STAC redirect has no destination")
@@ -1230,13 +1241,17 @@ class StacBrowser(Vertical):
         if event.input.id == "stac-url":
             event.stop()
             self._open_entered()
+        elif event.input.id == "stac-location":
+            event.stop()
+            self.run_worker(self._geocode_location(), group="stac-geocode", exclusive=True)
 
-    _undo_fields = ("map_mode", "map_zoom", "map_percent", "map_fit",
+    _undo_fields = ("_search_polygon", "_search_area_bbox",
+                    "map_mode", "map_zoom", "map_percent", "map_fit",
                     "map_bearing", "map_pitch", "map_height", "map_center",
                     "aoi_points", "aoi_polygons", "aoi_drawing", "map_doc", "selected_items", "selection_anchor")
     _undo_panels = ("stac-search", "stac-advanced", "stac-map", "stac-inspector",
                     "stac-list-panel", "stac-info-panel", "stac-aoi-panel")
-    _undo_inputs = ("stac-search-url", "stac-collections", "stac-bbox",
+    _undo_inputs = ("stac-search-url", "stac-collections", "stac-location", "stac-bbox",
                     "stac-datetime", "stac-limit", "stac-ids", "stac-cloud",
                     "stac-platform", "stac-query", "stac-filter", "stac-sort",
                     "stac-aoi-source-epsg", "stac-aoi-target-epsg")
@@ -1406,20 +1421,41 @@ class StacBrowser(Vertical):
         elif control == "stac-search-toggle":
             panel = self.query_one("#stac-search")
             panel.display = not panel.display
+        elif control == "stac-search-close":
+            self.query_one("#stac-search").display = False
+        elif control == "stac-find-place":
+            self.run_worker(self._geocode_location(), group="stac-geocode", exclusive=True)
+        elif control == "stac-search-draw-aoi":
+            self.query_one("#stac-map").display = True
+            self._map_action("draw")
+            self.query_one("#stac-area-status", Static).update(
+                "Click map vertices, then Finish AOI. Choose Use AOI to search.")
+        elif control == "stac-search-use-aoi":
+            self._search_drawn_aoi()
+        elif control == "stac-search-use-extent":
+            self._search_map_extent()
+        elif control == "stac-search-clear-area":
+            self._search_polygon = None
+            self._search_area_bbox = None
+            self.query_one("#stac-bbox", Input).value = ""
+            self.query_one("#stac-area-status", Static).update("Search area cleared.")
+            self._refresh_map_view()
         elif control == "stac-advanced-toggle":
             panel = self.query_one("#stac-advanced")
             panel.display = not panel.display
         elif control == "stac-calendar":
-            def apply_dates(dates):
-                if dates is not None:
-                    self._remember()
-                    self.query_one("#stac-datetime", Input).value = ",".join(dates)
-            self.app.push_screen(StacDateCalendar(), apply_dates)
+            widget = self.query_one(StacDateCalendar)
+            if widget.display:
+                widget.display = False
+            else:
+                widget.open(str(self.query_one("#stac-date-mode", Select).value),
+                            self.query_one("#stac-datetime", Input).value)
         elif control == "stac-search-run":
             try:
-                target = self._search_target()
+                target, body = self._search_request()
                 self.query_one("#stac-search").display = False
-                self.run_worker(self._navigate(target), group="stac-preload", exclusive=True)
+                self.run_worker(self._navigate(target, search_body=body),
+                                group="stac-preload", exclusive=True)
             except ValueError as exc:
                 self.query_one("#stac-status", Static).update(str(exc))
         elif control == "stac-geokit":
@@ -1597,9 +1633,7 @@ class StacBrowser(Vertical):
             if not 1 <= limit <= 1000:
                 raise ValueError()
             if value("bbox"):
-                bbox = [float(v) for v in value("bbox").split(",")]
-                if len(bbox)!=4 or not all(-180<=v<=180 for v in bbox) or not -90<=bbox[1]<=bbox[3]<=90:
-                    raise ValueError()
+                validate_bbox(value("bbox"))
         except ValueError:
             raise ValueError("Use limit 1–1000 and valid west,south,east,north bbox") from None
         params["limit"] = str(limit)
