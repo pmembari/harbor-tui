@@ -216,7 +216,7 @@ class PlatformWorkspace(AwsBrowser):
     #bar-platform Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
     #title-platform { display: none; width: 0; }
     #auth-toggle { min-width: 7; }
-    #connection-badge { width: 10; content-align: center middle; color: #fbbf24; }
+    #connection-badge { display: none; width: 0; }
     #workspace-main { height: 1fr; }
     #auth-panel { display: none; height: auto; max-height: 65%; overflow-y: auto;
                   background: #202b36; border: round #5eead4; padding: 0 2 1 2; }
