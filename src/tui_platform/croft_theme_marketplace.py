@@ -7,18 +7,20 @@ resulting native palette. Downloaded extension code is never executed.
 from __future__ import annotations
 
 import asyncio
+import io
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
+import zipfile
 try:
     import tomllib
 except ImportError:  # Python 3.10 support without a new runtime dependency
     tomllib = None
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from rich.text import Text
@@ -33,6 +35,7 @@ MARKETPLACE_API = "https://marketplace.visualstudio.com/_apis/public/gallery/ext
 OPEN_VSX_API = "https://open-vsx.org/api/-/search"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 30
+MAX_VSIX_BYTES = 25 * 1024 * 1024
 THEME_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,160}$")
 IMPORTED_ID_RE = re.compile(r"\bas theme id ([a-z0-9][a-z0-9-]*)\b")
 
@@ -91,7 +94,7 @@ def search_themes(query: str, source: str = "microsoft") -> list[ThemeListing]:
                 "sortOrder": 0,
             }],
             "assetTypes": [],
-            "flags": 914,
+            "flags": 789,  # Categories + latest version + metadata, not executable files
         }
         document = _request_json(MARKETPLACE_API, payload=payload)
         packages = (document.get("results") or [{}])[0].get("extensions", [])
@@ -228,30 +231,107 @@ def activate_theme(theme_id: str, environ=None) -> None:
             staged.unlink(missing_ok=True)
 
 
-def import_theme(listing: ThemeListing, executable: str, environ=None) -> str:
-    """Import using Croft itself and activate the verified native manifest."""
-    if listing.source != "microsoft":
-        raise ValueError("Use Microsoft Marketplace packages for Croft's native importer.")
-    if not THEME_ID_RE.fullmatch(listing.identifier) or "." not in listing.identifier:
-        raise ValueError("Invalid Marketplace extension identifier.")
-    env = croft_environment(environ)
+
+def _run_croft_import(executable: str, argument: str, env: dict) -> str:
     completed = subprocess.run(
-        [executable, "theme-import", listing.identifier], env=env,
+        [executable, "theme-import", argument], env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         check=False, timeout=120,
     )
     if completed.returncode:
-        # Never reflect raw extension output or URLs into the UI.
-        raise RuntimeError("Croft could not import this Marketplace theme.")
+        # Never pass downloaded extension output directly into the UI.
+        raise RuntimeError("Croft could not convert this theme.")
     result = IMPORTED_ID_RE.search(completed.stdout)
     if not result:
         raise RuntimeError("Croft did not report an installed theme ID.")
     theme_id = result.group(1)
-    if not ( _config_root(env) / "extensions" / ("theme-" + theme_id)
+    if not (_config_root(env) / "extensions" / ("theme-" + theme_id)
             / "extension.toml").is_file():
         raise RuntimeError("Croft did not create its native theme manifest.")
     activate_theme(theme_id, env)
     return theme_id
+
+
+def _download_openvsx_package(identifier: str) -> bytes:
+    namespace, name = identifier.split(".", 1)
+    metadata = _request_json(f"https://open-vsx.org/api/{namespace}/{name}/latest")
+    url = (metadata.get("files") or {}).get("download")
+    if not isinstance(url, str):
+        raise RuntimeError("Open VSX did not provide a VSIX download.")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname != "open-vsx.org":
+        raise RuntimeError("Open VSX returned an unexpected download host.")
+    with urlopen(Request(url, headers={"User-Agent": "tui-platform-croft-themes/1.0"}),
+                 timeout=40) as response:
+        if not response.geturl().startswith("https://"):
+            raise RuntimeError("Open VSX package download redirected outside HTTPS.")
+        archive = response.read(MAX_VSIX_BYTES + 1)
+    if len(archive) > MAX_VSIX_BYTES:
+        raise RuntimeError("Open VSX theme package is too large.")
+    return archive
+
+
+def _import_openvsx_theme(listing: ThemeListing, executable: str, env: dict) -> str:
+    """Extract only theme documents from a VSIX, never its extension code."""
+    archive = _download_openvsx_package(listing.identifier)
+    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+        members = bundle.infolist()
+        if len(members) > 4000:
+            raise RuntimeError("Open VSX theme archive has too many files.")
+        manifest_info = next((info for info in members
+                              if info.filename == "extension/package.json"), None)
+        if manifest_info is None or manifest_info.file_size > 512 * 1024:
+            raise RuntimeError("Open VSX package has no safe extension manifest.")
+        package = json.loads(bundle.read(manifest_info))
+        themes = (package.get("contributes") or {}).get("themes") or []
+        if not themes:
+            raise RuntimeError("The chosen Open VSX extension has no color themes.")
+        # Import its first dark variant where available. The picker can switch
+        # between other native themes independently after installation.
+        picked = next((entry for entry in themes if entry.get("uiTheme") == "vs-dark"),
+                      themes[0])
+        raw_path = str(picked.get("path") or "").lstrip("./")
+        theme_path = PurePosixPath("extension") / raw_path
+        if not raw_path or ".." in theme_path.parts or theme_path.suffix.lower() != ".json":
+            raise RuntimeError("Open VSX provided an unsafe theme path.")
+        with tempfile.TemporaryDirectory(prefix="croft-openvsx-") as directory:
+            root = Path(directory)
+            total = 0
+            imported = False
+            for member in members:
+                relative = PurePosixPath(member.filename)
+                if member.is_dir() or not relative.parts or relative.parts[0] != "extension":
+                    continue
+                if ".." in relative.parts or member.file_size > 2 * 1024 * 1024:
+                    continue
+                if relative.suffix.lower() not in (".json", ".tmtheme"):
+                    continue
+                # ZIP symlinks are not regular documents.
+                if (member.external_attr >> 16) & 0o170000 == 0o120000:
+                    continue
+                total += member.file_size
+                if total > 8 * 1024 * 1024:
+                    raise RuntimeError("Open VSX theme documents exceed the size limit.")
+                target = root.joinpath(*relative.parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(bundle.read(member))
+                if relative == theme_path:
+                    imported = True
+            if not imported:
+                raise RuntimeError("Selected Open VSX theme JSON was missing.")
+            return _run_croft_import(executable, str(root.joinpath(*theme_path.parts)), env)
+
+
+def import_theme(listing: ThemeListing, executable: str, environ=None) -> str:
+    """Import using Croft itself and activate the verified native manifest."""
+    if listing.source not in ("microsoft", "openvsx"):
+        raise ValueError("Select an available marketplace theme.")
+    if not THEME_ID_RE.fullmatch(listing.identifier) or "." not in listing.identifier:
+        raise ValueError("Invalid Marketplace extension identifier.")
+    env = croft_environment(environ)
+    if listing.source == "openvsx":
+        return _import_openvsx_theme(listing, executable, env)
+    return _run_croft_import(executable, listing.identifier, env)
 
 
 def theme_palette(theme_id: str, environ=None) -> dict[str, str]:
@@ -300,7 +380,7 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
                 yield Input(placeholder="Search themes, e.g. GitHub Dark", id="theme-query")
                 yield Select(
                     [("Microsoft Marketplace", "microsoft"),
-                     ("Open VSX (discovery)", "openvsx")],
+                     ("Open VSX", "openvsx")],
                     value="microsoft", allow_blank=False, id="theme-source",
                 )
                 yield Button("Search", id="theme-search", variant="primary")
@@ -379,7 +459,7 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
         else:
             swatches.append("Preview after import (Croft converts VS Code colors).")
         self.query_one("#theme-preview", Static).update(swatches)
-        self.query_one("#theme-install", Button).disabled = item.source != "microsoft"
+        self.query_one("#theme-install", Button).disabled = item.source not in ("microsoft", "openvsx")
         self.query_one("#theme-apply", Button).disabled = not bool(item.theme_id)
 
     async def _search(self) -> None:
@@ -405,8 +485,8 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
 
     async def _install(self) -> None:
         item = self._current()
-        if item is None or item.source != "microsoft":
-            self._status("Select a Microsoft Marketplace theme to install.")
+        if item is None or item.source not in ("microsoft", "openvsx"):
+            self._status("Select a Marketplace theme to install.")
             return
         executable = croft_executable()
         if not executable:
