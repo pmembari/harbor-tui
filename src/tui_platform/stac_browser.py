@@ -968,9 +968,8 @@ class StacBrowser(Vertical):
                                     yield Button("GeoKit", id="stac-menu-geokit")
                                     yield Button("History", id="stac-menu-history")
                                     yield Button("Copy diagnostics", id="stac-menu-copy")
-                            from .stac_nav_graphic import StacNavGraphic
-                            yield StacNavGraphic(self, id="stac-navigation")
-                            # Retain stateful legacy inputs for map keyboard and command APIs.
+                            # Navigation is drawn directly onto map pixels, rather
+                            # than using clipped image widgets over the map.
                             with Vertical(id="stac-navigation-legacy"):
                                 yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
@@ -1588,7 +1587,7 @@ class StacBrowser(Vertical):
         self._wheel_zoom(event, -1)
 
     def _map_controls_contain(self, event):
-        for selector in ("#stac-inspector", "#stac-navigation", "#stac-map-controls"):
+        for selector in ("#stac-inspector", "#stac-map-controls"):
             control = self.query_one(selector)
             if control.display and control.visible and control.region.contains(event.screen_x, event.screen_y):
                 return True
@@ -1598,7 +1597,7 @@ class StacBrowser(Vertical):
         if (self.map_mode != "2D" and not event.ctrl) or not self.query_one("#stac-map").display:
             return
         widget = self.query_one("#stac-map-image")
-        if self._map_controls_contain(event):
+        if self._map_controls_contain(event) or self._nav_hit(event):
             return
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
@@ -1612,7 +1611,21 @@ class StacBrowser(Vertical):
         self._wheel_timer = self.set_timer(.20, self._refresh_map_view)
 
     def on_mouse_down(self, event):
-        if event.button != 1 or self.aoi_drawing:
+        if event.button != 1:
+            return
+        hit = self._nav_hit(event)
+        if hit:
+            event.stop()
+            self._nav_pressed = hit[0]
+            if hit[0] == "slider":
+                from .stac_nav_graphic import slider_percent
+                self._remember()
+                self._nav_dragging = True
+                self.capture_mouse()
+                self.map_percent = slider_percent(hit[1])
+                self._paint_aoi()
+            return
+        if self.aoi_drawing:
             return
         widget = self.query_one("#stac-map-image")
         if self._map_controls_contain(event):
@@ -1624,6 +1637,23 @@ class StacBrowser(Vertical):
         event.stop()
 
     def on_mouse_up(self, event):
+        selected = getattr(self, "_nav_pressed", None)
+        if selected and event.button == 1:
+            self._nav_pressed = None
+            event.stop()
+            if selected == "slider":
+                self._nav_dragging = False
+                self.release_mouse()
+                from .stac_nav_graphic import slider_percent
+                y = self._nav_hit_slider_y(event)
+                if y is not None:
+                    self.map_percent = slider_percent(y)
+                self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
+                self._refresh_map_view()
+            elif self._nav_hit(event) and self._nav_hit(event)[0] == selected:
+                self._remember()
+                self._map_action(selected)
+            return
         start = getattr(self, "_map_drag", None)
         if start is None or event.button != 1:
             return
@@ -1674,14 +1704,46 @@ class StacBrowser(Vertical):
                 draw.line(pixels, fill=(255,179,71,255), width=3)
             for x,y in pixels:
                 draw.ellipse((x-4,y-4,x+4,y+4), fill=(255,179,71,255))
-        self.query_one("#stac-map-image").image = image
+        from .stac_nav_graphic import compose as compose_navigation
+        self.query_one("#stac-map-image").image = compose_navigation(
+            image, self.map_percent)
+
+    def _nav_hit(self, event):
+        """Hit-test the exact compass pixels drawn over the map image."""
+        widget = self.query_one("#stac-map-image")
+        region = widget.region
+        image = getattr(self, "_map_base_image", None)
+        if (image is None or region.width <= 0 or region.height <= 0 or
+                not region.contains(event.screen_x, event.screen_y)):
+            return None
+        from .stac_nav_graphic import hit_test
+        x = (event.screen_x - region.x + .5)*image.width/region.width
+        y = (event.screen_y - region.y + .5)*image.height/region.height
+        action = hit_test(x,y)
+        return action, y if action else None
+
+    def on_mouse_move(self, event):
+        if getattr(self,"_nav_dragging",False):
+            hit_y = self._nav_hit_slider_y(event)
+            if hit_y is not None:
+                from .stac_nav_graphic import slider_percent
+                self.map_percent = slider_percent(hit_y)
+                self._paint_aoi()
+            event.stop()
+
+    def _nav_hit_slider_y(self, event):
+        widget = self.query_one("#stac-map-image")
+        image = getattr(self, "_map_base_image", None)
+        if image is None or widget.region.height <= 0:
+            return None
+        return (event.screen_y - widget.region.y + .5)*image.height/widget.region.height
 
     def on_click(self, event):
         if not self.aoi_drawing:
             return
         widget = self.query_one("#stac-map-image")
         region = widget.region
-        if self._map_controls_contain(event):
+        if self._map_controls_contain(event) or self._nav_hit(event):
             return
         if not region.contains(event.screen_x, event.screen_y):
             return
