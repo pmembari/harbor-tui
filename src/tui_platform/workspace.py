@@ -207,7 +207,7 @@ class PlatformWorkspace(AwsBrowser):
     CSS = AwsBrowser.CSS + """
     #bar-platform { height: 4; background: #171d25; padding: 0 1; }
     #bar-platform Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
-    #icon-harbor-platform, #icon-aws-platform, #icon-stac-platform { width: 20; height: 3; margin-right: 1; }
+    #icon-harbor-platform, #icon-aws-platform, #icon-stac-platform, #icon-code-platform { width: 20; height: 3; margin-right: 1; }
     #bar-platform Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
     #title-platform { width: 1fr; color: #94a3b8; content-align: left middle; }
     #auth-toggle { min-width: 21; }
@@ -371,14 +371,13 @@ class PlatformWorkspace(AwsBrowser):
             from .toolbar_icons import platform_button
             backend = native_backend()
             image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
-            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage"), ("stac", "STAC")):
+            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage"), ("stac", "STAC"), ("code", "Code")):
                 if image_type is not None:
                     yield image_type(platform_button(name, name == self.active_platform), id="icon-" + name + "-platform")
                 button = Button(title, id="stac-open" if name == "stac" else name + "-platform")
                 if image_type is not None:
                     button.display = False
                 yield button
-            yield Button("Code", id="code-platform")
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
@@ -545,7 +544,7 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
         from .toolbar_icons import platform_button
-        for name in ("harbor", "aws", "stac"):
+        for name in ("harbor", "aws", "stac", "code"):
             icons = self.query("#icon-" + name + "-platform")
             if icons:
                 icons.first().image = platform_button(name, name == self.active_platform)
@@ -595,7 +594,7 @@ class PlatformWorkspace(AwsBrowser):
 
     def on_click(self, event: events.Click):
         widget = event.widget
-        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform", "icon-stac-platform"):
+        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform", "icon-stac-platform", "icon-code-platform"):
             self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
 
     def switch_platform(self, target):
