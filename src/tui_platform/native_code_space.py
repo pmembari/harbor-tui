@@ -11,10 +11,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
-INSTALLER_URL = "https://code-server.dev/install.sh"
+INSTALLER_URLS = (
+    "https://code-server.dev/install.sh",
+    "https://raw.githubusercontent.com/coder/code-server/main/install.sh",
+)
 
 
 def find_code_server():
@@ -33,12 +37,31 @@ def _install_user_code_server():
         raise RuntimeError("A POSIX shell is needed to install Code Space.")
     with tempfile.TemporaryDirectory(prefix="tui-code-space-") as directory:
         script = Path(directory) / "install.sh"
-        with urlopen(INSTALLER_URL, timeout=20) as response:
-            if response.geturl().split(":", 1)[0].lower() != "https":
-                raise RuntimeError("Code Space installer redirected outside HTTPS.")
-            data = response.read(500_001)
-        if len(data) > 500_000 or not data.startswith(b"#!/"):
-            raise RuntimeError("Unexpected code-server installer response.")
+        data = None
+        failures = []
+        # The short code-server.dev URL can respond with HTTP 403 under
+        # certain gateways. Fall back only to the official upstream source.
+        for url in INSTALLER_URLS:
+            try:
+                request = Request(url, headers={
+                    "User-Agent": "tui-platform-code-space-installer/1.0",
+                    "Accept": "text/plain",
+                })
+                with urlopen(request, timeout=20) as response:
+                    if response.geturl().split(":", 1)[0].lower() != "https":
+                        raise RuntimeError("Installer redirected outside HTTPS.")
+                    candidate = response.read(500_001)
+                if len(candidate) > 500_000 or not candidate.startswith(b"#!/"):
+                    raise RuntimeError("Unexpected installer response.")
+                data = candidate
+                break
+            except (HTTPError, URLError, TimeoutError, RuntimeError) as exc:
+                failures.append(url.split("/")[2] + ": " + str(exc)[:65])
+        if data is None:
+            raise RuntimeError(
+                "Official code-server downloads unavailable (" +
+                "; ".join(failures) +
+                "). Check GitHub access or run task code-server:install.")
         script.write_bytes(data)
         env = dict(os.environ)
         env["HOME"] = str(Path.home())
