@@ -37,6 +37,7 @@ from .harbor.client import Harbor
 from .harbor.support import CopyableInput, SupportBar, redact
 from .stac_browser import StacBrowser
 from .find_palette import FindPalette
+from .chromium_theme import TEXTUAL_CSS
 
 
 def icon_platform(name):
@@ -232,7 +233,7 @@ class PlatformWorkspace(AwsBrowser):
     #toolbar { height: auto; }
     #bottom-panel { min-height: 4; dock: bottom; }
     #explorer-body { min-height: 0; }
-    """
+    """ + TEXTUAL_CSS
     BINDINGS = [
         *AwsBrowser.BINDINGS,
         Binding(load_shortcuts()["find_text"], "find_text", "Find", priority=True),
@@ -371,16 +372,11 @@ class PlatformWorkspace(AwsBrowser):
         from .aws.app import TGPImage, SixelImage, native_backend
         yield Header()
         with Horizontal(id="bar-platform"):
-            from .toolbar_icons import platform_button
-            backend = native_backend()
-            image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
-            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage"), ("stac", "STAC"), ("code", "Apps")):
-                if image_type is not None:
-                    yield image_type(platform_button(name, name == self.active_platform), id="icon-" + name + "-platform")
-                button = Button(title, id="stac-open" if name == "stac" else name + "-platform")
-                if image_type is not None:
-                    button.display = False
-                yield button
+            # Always expose the same compact, focusable controls in Kitty and
+            # non-graphical terminals; platform artwork no longer changes
+            # the dimensions or click targets of the navigation bar.
+            for name, title in (("harbor", "Harbor"), ("aws", "S3"), ("stac", "STAC"), ("code", "Apps")):
+                yield Button(title, id="stac-open" if name == "stac" else name + "-platform")
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
@@ -552,17 +548,14 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
-        from .toolbar_icons import platform_button
-        for name in ("harbor", "aws", "stac", "code"):
-            icons = self.query("#icon-" + name + "-platform")
-            if icons:
-                icons.first().image = platform_button(name, name == self.active_platform)
         self.query_one("#title-platform", Static).update("Apps / Desktop Workspace" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Not connected"
         )
         self.query_one("#auth-toggle", Button).label = "Authentication ▴" if self.query_one("#auth-panel").display else "Authentication ▾"
+        self.query_one("#auth-toggle", Button).set_class(bool(self.query_one("#auth-panel").display), "menu-open")
+
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
         if code:
@@ -618,6 +611,10 @@ class PlatformWorkspace(AwsBrowser):
                 panel.remove()
         self.active_platform = target
         self.query_one("#auth-panel").display = False
+        from .stac_browser import StacProfiles
+        profiles = self.query(StacProfiles)
+        if profiles:
+            profiles.first().display = False
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
         if target == "code":
@@ -666,10 +663,14 @@ class PlatformWorkspace(AwsBrowser):
     def action_toggle_auth(self):
         if self.active_platform == "code":
             return
+        from .context_actions import ContextActions
+        for panel in self.query(ContextActions):
+            panel.remove()
         if self.active_platform == "stac":
             from .stac_browser import StacProfiles
             panel = self.query_one(StacProfiles)
             panel.display = not panel.display
+            self.query_one("#auth-toggle", Button).set_class(bool(panel.display), "menu-open")
             return
         self.query_one("#auth-panel").display = not self.query_one("#auth-panel").display
         self._render_platform()
@@ -704,11 +705,18 @@ class PlatformWorkspace(AwsBrowser):
 
     def _open_context_actions(self):
         from .context_actions import ContextActions
+        self.query_one("#auth-panel").display = False
+        from .stac_browser import StacProfiles
+        profiles = self.query(StacProfiles)
+        if profiles:
+            profiles.first().display = False
         existing = self.query(ContextActions)
         if existing:
             existing.first().remove()
+            self.query_one("#context-actions", Button).remove_class("menu-open")
             return
         self.screen.mount(ContextActions(self))
+        self.query_one("#context-actions", Button).add_class("menu-open")
 
     def _open_information(self):
         from .information_panel import InformationPanel
