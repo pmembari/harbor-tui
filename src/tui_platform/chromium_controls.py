@@ -92,6 +92,26 @@ BUTTON_SETS = {
         ("reconnect", "Reconnect", "refresh", "utility"),
         ("new-connection", "Connection", "shield", "utility"),
     ),
+    "context_aws": (
+        ("s3-info", "Bucket info", "info", "utility"),
+        ("s3-uri", "Copy S3 URI", "copy", "utility"),
+        ("bucket-load", "List buckets", "refresh", "utility"),
+        ("context-close", "Close", "close", "utility"),
+    ),
+    "context_harbor": (
+        ("harbor-ref", "Copy registry", "copy", "utility"),
+        ("harbor-creds", "Credentials", "key", "utility"),
+        ("context-close", "Close", "close", "utility"),
+    ),
+    "context_stac": (
+        ("stac-items", "Copy items", "copy", "utility"),
+        ("stac-assets", "Copy assets", "layers", "utility"),
+        ("context-close", "Close", "close", "utility"),
+    ),
+    "context_code": (
+        ("apps-path", "Copy path", "copy", "utility"),
+        ("context-close", "Close", "close", "utility"),
+    ),
     "auth": (
         ("auth-connect", "Connect", "check", "primary"),
         ("auth-previous", "Previous", "undo", "utility"),
