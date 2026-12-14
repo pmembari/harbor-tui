@@ -292,8 +292,11 @@ def test_icon_widget_uses_square_terminal_geometry():
     root = Path(__file__).parents[1]
     content = (root / "src/tui_platform/host_apps_widget.py").read_text()
     assert "align: center top;" in content
-    assert "height: 5; width: 10; min-width: 10; max-width: 10;" in content
-    assert "height: 6; width: 12;" not in content
+    assert "height: 4; width: 8; min-width: 8; max-width: 8;" in content
+    assert "height: 5; width: 10;" not in content
+    assert "grid-gutter: 1 1;" in content
+    assert "max_chars = 17" in content
+    assert "name[:split].rstrip()" in content
 
 
 def test_icon_lookup_prefers_vector_and_high_resolution_assets():
