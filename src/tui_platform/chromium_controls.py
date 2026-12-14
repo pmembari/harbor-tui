@@ -400,6 +400,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self._last_native_state = None
         self._runtime = None
         self._automatic_buttons = ()
+        self._frame_ready = False
+        self._capture_failures = 0
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
@@ -505,10 +507,10 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 wait_until="domcontentloaded")
             if not self.is_mounted:
                 return
+            # Keep the functional Textual buttons until Chromium has produced
+            # its first image. A failed screenshot must not blank the toolbar.
             self.display = True
-            self._toggle_native(False)
-            if self.group == "top":
-                self.owner._render_platform()
+            self._frame_ready = False
             self.call_after_refresh(self.capture)
         except Exception:
             # One failed graphical surface must never break authentication or STAC.
@@ -564,9 +566,24 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 widget.image = Image.open(io.BytesIO(raw)).convert("RGB")
                 self.last_digest = digest
             self.last_capture = now
-        except Exception:
-            # Transient viewport changes are expected during terminal resize.
-            pass
+            self._capture_failures = 0
+            if not self._frame_ready:
+                self._frame_ready = True
+                self._toggle_native(False)
+                if self.group == "top":
+                    self.owner._render_platform()
+        except Exception as exc:
+            self._capture_failures += 1
+            if self._capture_failures >= 3:
+                # Restore clickable native controls if the graphics backend
+                # cannot keep producing images (common in container PTYs).
+                self._frame_ready = False
+                self.display = False
+                if self.is_mounted:
+                    self._toggle_native(True)
+                from .runtime_logs import record
+                record("stderr:chromium-controls", type(exc).__name__ + ": " + str(exc)[:160])
+                await self._close_browser()
         finally:
             self.busy = False
 
