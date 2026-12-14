@@ -101,7 +101,7 @@ class NativeDock(Vertical):
                     width=min(width,menu.x-r.x)
             rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(max(1,width)*1000/size.width),round(max(1,r.height-3)*1000/size.height))
             state=(visible,rect)
-            if state!=self.last or (visible and not getattr(self,"attached",False)):
+            if state!=self.last or visible:
                 if visible:
                     await self.call("Attach",self.host,self.token,*rect)
                 else:
@@ -126,7 +126,21 @@ class NativeDock(Vertical):
                 await self.start()
                 return
             import os
-            self.host=os.environ.get("KITTY_PID") or self.host
+            pid=os.environ.get("KITTY_PID")
+            parent=os.getppid()
+            for _ in range(32):
+                if pid and pid.isdigit():
+                    break
+                try:
+                    if Path(f"/proc/{parent}/comm").read_text().strip()=="kitty":
+                        pid=str(parent)
+                        break
+                    parent=int(Path(f"/proc/{parent}/stat").read_text().rsplit(")",1)[1].split()[1])
+                    if parent<=1:
+                        break
+                except (OSError,ValueError,IndexError):
+                    break
+            self.host=pid or self.host
             import sys
             sys.__stdout__.write("\033]2;"+self.host+"\007")
             sys.__stdout__.flush()
