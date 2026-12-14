@@ -2574,10 +2574,10 @@ class StacBrowser(Vertical):
         url = self.query_one("#stac-url", Input).value.strip()
         self.run_worker(self._navigate(url), group="stac-preload", exclusive=True)
 
-    async def _navigate(self, url: str, *, search_body=None) -> None:
+    async def _navigate(self, url: str, *, search_body=None, item_search=False, generation=None) -> None:
         self.preload_running = True
         status = self.query_one("#stac-preload-status", Static)
-        status.update("Requesting results…")
+        status.update("Finding satellite items..." if item_search else "Requesting results…")
         try:
             target = resolve_href(url, url)
             parts = urlsplit(target)
@@ -2617,17 +2617,39 @@ class StacBrowser(Vertical):
             else:
                 document = await fetch_stac(target, auth=self.auth, method="POST" if search_body else "GET",
                                             json_body=search_body)
+            if item_search:
+                summary = search_result_summary(document)
+                if generation != self._search_generation:
+                    return
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
-            status.update("Cannot open catalog: " + type(exc).__name__)
+            if item_search:
+                self._search_progress("Search failed: " + str(exc)[:155], error=True)
+            else:
+                status.update("Cannot open catalog: " + type(exc).__name__)
             return
         finally:
-            self.preload_running = False
+            if not item_search or generation == self._search_generation:
+                self.preload_running = False
+        if item_search and generation != self._search_generation:
+            return
         if self.current_url:
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
-        self._show(target, document)
-        status.update("Results ready")
+        self._show(target, document, item_search=item_search)
+        if item_search:
+            label = (str(summary["matched"]) + " matched" if summary["matched"] is not None
+                     else str(summary["returned"]) + " returned")
+            text = ("No matching satellite items. Adjust the AOI, dates, collection or filters."
+                    if summary["empty"] else
+                    f"{label} · {summary[\u0027returned\u0027]} loaded · footprints shown on map.")
+            self._search_progress(text)
+            if not summary["empty"]:
+                self._set_search_overlay(False)
+        else:
+            status.update("Results ready")
 
-    def _show(self, url: str, document: dict) -> None:
+    def _show(self, url: str, document: dict, *, item_search=False) -> None:
         self._graphic_seen_urls = {url}
         self._preview_layer = None
         if getattr(self.app, "stac_raster_open", False):
@@ -2681,7 +2703,11 @@ class StacBrowser(Vertical):
         self.query_one("#stac-inspector").display = True
         self.query_one("#stac-focus-map", Button).label = "Focus"
         self.query_one("#stac-map").display = True
-        self.call_after_refresh(self._map_action, "fit")
+        if not item_search:
+            self.call_after_refresh(self._map_action, "fit")
+        else:
+            # Keep camera/zoom and map dimensions; only update footprints.
+            self._refresh_map_view()
         self.query_one("#stac-status", Static).update(
             f"{len(self.rows)} entries loaded · {display_page_size(self.document)} per page. "
             + ("Use Next results after the last page." if self.next_batch_url
