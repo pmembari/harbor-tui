@@ -275,7 +275,7 @@ def configure_croft_theme(executable: str, environ=None) -> None:
         ) as staged:
             staged_path = Path(staged.name)
             json.dump(prefs, staged, indent=2)
-            staged.write("\\n")
+            staged.write("\n")
         try:
             os.replace(staged_path, config_file)
         finally:
