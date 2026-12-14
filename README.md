@@ -350,3 +350,42 @@ extension being listed or enabled does not imply its LSP process started.
 `vscode.workspace` and `vscode.commands` namespaces are reference APIs;
 Croft does not implement a full Microsoft extension host or arbitrary VS Code
 webviews. The native Croft codebase remains the rendering authority.
+
+
+### Croft native Chromium-style Code Space controls
+
+The Code Space editor uses the source-controlled fork
+[pmembari/croft (develop)](https://github.com/pmembari/croft/tree/develop).
+The build is pinned to a reviewed fork commit, not a moving upstream branch.
+The native Rust workbench now supports consistent color-backed icon tiles
+in Extensions, compact rounded icon-first buttons in Remote Explorer,
+and a bundled **TUI Platform Chromium** theme aligned with the STAC/S3
+palette. The controls retain mouse hit targets and keyboard accessibility.
+
+This is Chromium-*inspired* native terminal chrome, not an embedded Chromium
+browser or video stream. Croft already supports vector Codicons and graphical
+Kitty overlays for appropriate image content. Using a browser to draw every
+editor widget would add heavyweight dependencies and latency without
+improving keyboard editing.
+
+The [GitHub Actions build](https://github.com/pmembari/tui-platform/actions/workflows/croft-native-extensions.yml)
+runs the fork's Rust UI tests and publishes a checksum-verified Linux x86_64
+release. On clicking **Apps -> Code Space**, TUI Platform installs it only
+if missing, keeps it in the persistent user volume, and falls back to the
+previous working Croft binary if a release is not yet available.
+
+For a new Croft profile, the matching theme is selected automatically.
+Existing user-selected themes are kept; switch via Croft Settings ->
+Color Theme -> TUI Platform Chromium to opt in manually.
+
+Native Kitty update and run:
+
+    cd ~/Desktop/p/P/harbor-tui
+    git switch develop
+    git pull origin develop
+    python -m pip install -e .
+    kitty --hold tui-platform
+
+The native icon list does not yet include downloaded Marketplace pixel logos.
+Arbitrary VS Code JavaScript extensions remain unsupported until Croft has
+a compatible extension host.
