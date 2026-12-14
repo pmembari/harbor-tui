@@ -509,7 +509,7 @@ def stac_tooltip(widget_id: str) -> Text:
 class StacProfiles(Vertical):
     DEFAULT_CSS = """
     StacProfiles { display: none; position: absolute; overlay: screen; layer: popovers;
-                   dock: top; width: 58; max-width: 90%;
+                   width: 58; max-width: 90%;
                    height: auto; max-height: 72%; margin: 0;
                    background: #192630; border: round #405360; }
     #stac-profile-panel { width: 100%; height: auto; max-height: 100%; background: $surface; padding: 1 2; }
@@ -1020,7 +1020,7 @@ class StacBrowser(Vertical):
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
     #stac-zoom-label { background: transparent; width: 100%; height: 5; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
-    StacProfiles { height: 16; max-height: 45%; }
+    StacProfiles { height: auto; max-height: 72%; }
     #stac-inspector { layer: foreground2; dock: right; width: 48%; min-width: 32; height: 100%; margin: 0 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
     #stac-inspector-tabs { height: 3; }
     #stac-inspector-tabs Button { width: 1fr; min-width: 0; padding: 0; }
