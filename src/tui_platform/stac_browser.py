@@ -1878,7 +1878,12 @@ class StacBrowser(Vertical):
 
     def _graphic_refresh(self):
         view = next(iter(self.query(StacGraphicInspector)), None)
-        if view is not None and view.is_mounted and view.page is not None:
+        if view is None or not view.is_mounted:
+            return
+        if view.page is None:
+            if self.rows and self.query_one("#stac-list-panel").display:
+                view.ensure_started()
+        else:
             self.run_worker(view.refresh_data(),
                             group="stac-graphic-refresh", exclusive=True)
 
