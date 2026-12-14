@@ -77,7 +77,8 @@ export default class Dock extends Extension {
         if(!this.preferredSizes.has(this.ideId) && initial.width>0 && initial.height>0)
             this.preferredSizes.set(this.ideId,[initial.width,initial.height]);
         const preferred=this.preferredSizes.get(this.ideId) || [availableWidth,availableHeight];
-        const fill=!this.ideToken.startsWith('app:') || preferred[0]>=availableWidth*0.8 && preferred[1]>=availableHeight*0.8;
+        // Identical sizing policy for every application, including VS Code.
+        const fill=preferred[0]>=availableWidth*0.8 && preferred[1]>=availableHeight*0.8;
         const width=fill?availableWidth:Math.min(preferred[0],availableWidth);
         const height=fill?availableHeight:Math.min(preferred[1],availableHeight);
         const target=[left+Math.floor((availableWidth-width)/2),top+Math.floor((availableHeight-height)/2),width,height];
