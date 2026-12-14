@@ -449,6 +449,35 @@ class CodeWorkspace(Vertical):
         local = Path.home()/".local/bin/code-server"
         return shutil.which("code-server") or (str(local) if local.is_file() else None)
 
+    async def ensure_code_server(self):
+        if getattr(self, "server_installing", False):
+            return
+        if self.code_server_binary():
+            self.launch_code_server()
+            return
+        self.server_installing = True
+        try:
+            import tempfile
+            from urllib.request import urlretrieve
+            self.status("Installing code-server locally...")
+            with tempfile.TemporaryDirectory() as tmp:
+                script = str(Path(tmp)/"install.sh")
+                await asyncio.to_thread(urlretrieve, "https://code-server.dev/install.sh", script)
+                proc = await asyncio.create_subprocess_exec("sh", script, "--method=standalone", "--prefix="+str(Path.home()/".local"), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                while True:
+                    chunk = await proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    self.query_one("#code-output", RichLog).write(chunk.decode(errors="replace"))
+                if await proc.wait() or not self.code_server_binary():
+                    self.status("code-server installation failed; see Code output.")
+                    return
+            self.launch_code_server()
+        except (OSError, ValueError) as exc:
+            self.status("code-server setup failed: "+str(exc))
+        finally:
+            self.server_installing = False
+
     def launch_code_server(self):
         import webbrowser
         import socket
@@ -485,7 +514,7 @@ class CodeWorkspace(Vertical):
             raise ValueError("Choose an existing project directory.")
         if self.query_one(TextArea).text != self.saved_text:
             raise ValueError("Save current edits before opening another editor.")
-        candidates = {"neovim": ("nvim",), "desktop": ("code-oss", "codium"), "agent": ("opencode",)}[backend]
+        candidates = {"neovim": ("nvim",), "desktop": ("code", "code-oss", "codium"), "agent": ("opencode",)}[backend]
         executable = next((p for name in candidates if (p := shutil.which(name))), None)
         if not executable:
             instructions = {"neovim": "Install Neovim from https://neovim.io/", "desktop": "Install Code - OSS or VSCodium from https://vscodium.com/", "agent": "Install OpenCode from https://opencode.ai/docs/"}
@@ -523,12 +552,8 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-server-install":
-                import webbrowser
-                webbrowser.open("https://coder.com/docs/code-server/install")
-                self.status("Follow the official installation instructions, then Open code-server.")
-            elif key == "code-server-open":
-                self.launch_code_server()
+            if key in ("code-server-install", "code-server-open"):
+                self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=False)
             elif key in ("code-neovim", "code-desktop", "code-agent"):
                 self.launch_ide(key.removeprefix("code-"))
             elif key == "code-runtime-toggle":
