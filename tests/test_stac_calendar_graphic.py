@@ -91,6 +91,51 @@ def test_chromium_calendar_days_range_and_year_dropdown():
     asyncio.run(scenario())
 
 
+def test_calendar_anchor_clamps_and_flips_without_moving_layout():
+    from textual.geometry import Region
+    position = StacBrowser._calendar_popover_position
+    viewport = Region(5, 5, 120, 55)
+    assert position(Region(20, 12, 12, 3), viewport) == (20, 15)
+    assert position(Region(100, 50, 12, 3), viewport) == (67, 16)
+    short = Region(5, 5, 75, 38)
+    x, y = position(Region(62, 18, 12, 3), short)
+    assert 5 <= x <= 22
+    assert 5 <= y <= 9
+
+
+def test_search_calendar_and_auth_are_overlay_only_and_preserve_map_viewport():
+    async def scenario():
+        with patch("tui_platform.aws.app.native_backend", return_value="classic"):
+            app = PlatformWorkspace()
+            async with app.run_test(size=(140, 50)) as pilot:
+                browser = app.query_one(StacBrowser)
+                app.switch_platform("stac")
+                await pilot.pause()
+                body = browser.query_one("#stac-body")
+                canvas = browser.query_one("#stac-map-frame")
+                inspector = browser.query_one("#stac-inspector")
+                before = body.region, canvas.region, inspector.region
+                center_zoom = (tuple(browser.map_center), browser.map_zoom, browser.map_percent)
+                browser._set_search_overlay(True)
+                await pilot.pause()
+                assert (body.region, canvas.region, inspector.region) == before
+                browser._open_acquisition_calendar()
+                await pilot.pause()
+                popup = browser.query_one(StacDateCalendar)
+                assert popup.display
+                assert (body.region, canvas.region, inspector.region) == before
+                # A nested popup must render on the topmost declared layer.
+                assert "popovers" in browser.query_one("#stac-dialog").styles.layers
+                assert popup.styles.layer == "popovers"
+                popup.display = False
+                browser._set_search_overlay(False)
+                await pilot.pause()
+                assert (body.region, canvas.region, inspector.region) == before
+                assert (tuple(browser.map_center), browser.map_zoom, browser.map_percent) == center_zoom
+
+    asyncio.run(scenario())
+
+
 def test_calendar_popover_does_not_change_map_or_results_geometry():
     async def scenario():
         with patch("tui_platform.aws.app.native_backend", return_value="classic"):
