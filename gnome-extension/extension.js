@@ -4,13 +4,14 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const IFACE = '<node><interface name="org.tuiplatform.Dock"><method name="Attach"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="Visible"><arg type="b" direction="in"/></method><method name="Detach"/><method name="Status"><arg type="s" direction="out"/></method></interface></node>';
+const IFACE = '<node><interface name="org.tuiplatform.Dock"><method name="Attach"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="Visible"><arg type="b" direction="in"/></method><method name="Prepare"><arg type="s" direction="in"/></method><method name="Detach"/><method name="Status"><arg type="s" direction="out"/></method></interface></node>';
 export default class Dock extends Extension {
     enable() {
         this.visible = false;
         this.windowIds = new Map();
-        this.preferredSizes = new Map();
         this.resizeAttempts = 0;
+        this.preparedToken = null;
+        this.preparedWindowIds = null;
         this.bus = Gio.DBusExportedObject.wrapJSObject(IFACE,this);
         this.bus.export(Gio.DBus.session,'/org/tuiplatform/Dock');
         this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT,50,()=> {
@@ -28,9 +29,27 @@ export default class Dock extends Extension {
         if(this.watchedHost) for(const id of this.hostSignals||[]) this.watchedHost.disconnect(id);
         this.watchedHost=null; this.hostSignals=[];
     }
+    Prepare(token) {
+        // Snapshot existing desktop windows before a new IDE is launched.
+        // If Electron ignores window.title, never attach an unrelated old window.
+        this.preparedToken = token;
+        this.preparedWindowIds = new Set(global.get_window_actors().map(a=>a.meta_window.get_stable_sequence()));
+    }
     Attach(host, ide, x,y,w,h) {
-        if(this.hostToken!==host || this.ideToken!==ide) { if(this.ide && this.ideToken!==ide) this.ide.minimize(); this.hostId=null; this.ideId=this.windowIds.get(ide) ?? null; this.ide=null; this.resizeAttempts=0; }
-        this.hostToken=host; this.ideToken=ide; const next=[x,y,w,h]; if(String(next)!==String(this.rect)) this.resizeAttempts=0; this.rect=next; this.visible=true; this.sync();
+        if(this.hostToken!==host || this.ideToken!==ide) {
+            if(this.ide && this.ideToken!==ide) this.ide.minimize();
+            this.hostId=null;
+            this.ideId=this.windowIds.get(ide) ?? null;
+            this.ide=null;
+            this.resizeAttempts=0;
+            this.spawnBaseline = this.preparedToken===ide ? this.preparedWindowIds : null;
+        }
+        this.hostToken=host; this.ideToken=ide;
+        const next=[x,y,w,h];
+        if(String(next)!==String(this.rect)) this.resizeAttempts=0;
+        this.rect=next;
+        this.visible=true;
+        this.sync();
     }
     Status() { return this.status || 'Waiting for attachment'; }
     Visible(value) { this.visible=value; }
@@ -44,10 +63,29 @@ export default class Dock extends Extension {
             const n=normalize(v);
             return ['gnomecalculator','orggnomecalculator','calculator'].includes(n)?'orggnomecalculator':n;
         };
-        const candidates=windows.filter(w=>w!==host && (this.ideToken.startsWith('app:') ?
-            [w.get_wm_class(),w.get_wm_class_instance(),w.get_gtk_application_id?.(),w.get_sandboxed_app_id?.(),Shell.WindowTracker.get_default().get_window_app(w)?.get_id()].some(v=>v && this.ideToken.slice(4).split('|').some(id=>aliases(v)===aliases(id))) :
-            (w.get_title()||'').includes(this.ideToken)));
-        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId) || (candidates.length===1?candidates[0]:candidates.find(w=>w===global.display.focus_window));
+        const windowIdentity=w=>[
+            w.get_wm_class(),w.get_wm_class_instance(),
+            w.get_gtk_application_id?.(),w.get_sandboxed_app_id?.(),
+            Shell.WindowTracker.get_default().get_window_app(w)?.get_id()
+        ].filter(Boolean);
+        const isVscode=w=>windowIdentity(w).some(v=>
+            ['code','codecode','comvisualstudiocode','visualstudiocode']
+                .includes(normalize(v)));
+        const titled=windows.filter(w=>w!==host &&
+            (w.get_title()||'').includes(this.ideToken));
+        const newCode=windows.filter(w=>w!==host && this.ideToken?.startsWith('TUI-IDE-')
+            && this.spawnBaseline && !this.spawnBaseline.has(w.get_stable_sequence())
+            && isVscode(w));
+        const appCandidates=windows.filter(w=>w!==host && this.ideToken?.startsWith('app:')
+            && windowIdentity(w).some(v=>this.ideToken.slice(4).split('|')
+                .some(id=>aliases(v)===aliases(id))));
+        // The freshly spawned Code window is only a fallback if the uniquely
+        // tagged title is unavailable; never steal an older VS Code window.
+        const candidates=this.ideToken?.startsWith('app:') ? appCandidates :
+            titled.length ? titled : newCode;
+        const ide=windows.find(w=>w.get_stable_sequence()===this.ideId)
+            || (candidates.length===1 ? candidates[0]
+                : candidates.find(w=>w===global.display.focus_window));
         if(!ide) { this.status=candidates.length>1?'Multiple matching application windows; focus the intended window':'Application window not found'; return; }
         if(this.ideId!==ide.get_stable_sequence()) this.resizeAttempts=0;
         this.ide=ide; this.ideId=ide.get_stable_sequence(); this.windowIds.set(this.ideToken,this.ideId);
@@ -73,18 +111,11 @@ export default class Dock extends Extension {
         const bottom=Math.min(frame.y+frame.height,r.y+Math.round(r.height*(y+h)/1000));
         const availableWidth=Math.max(1,right-left);
         const availableHeight=Math.max(1,bottom-top);
-        // Remember the initial natural size, not the size after a constrained resize.
-        const initial=ide.get_frame_rect();
-        if(!this.preferredSizes.has(this.ideId) && initial.width>0 && initial.height>0)
-            this.preferredSizes.set(this.ideId,[initial.width,initial.height]);
-        const preferred=this.preferredSizes.get(this.ideId) || [availableWidth,availableHeight];
-        // Identical sizing policy for every application, including VS Code.
-        const fill=preferred[0]>=availableWidth*0.8 && preferred[1]>=availableHeight*0.8;
-        const width=fill?availableWidth:Math.min(preferred[0],availableWidth);
-        const height=fill?availableHeight:Math.min(preferred[1],availableHeight);
-        const target=[left+Math.floor((availableWidth-width)/2),top+Math.floor((availableHeight-height)/2),width,height];
+        // All managed applications fill the measured Kitty viewport exactly.
+        // Prefer reporting a minimum-size constraint over floating across panels.
+        const target=[left,top,availableWidth,availableHeight];
         if(String(target)!==String(this.lastTarget)) { this.resizeAttempts=0; this.lastTarget=target; }
-        if(this.resizeAttempts>=10) { if(!ide.minimized) ide.minimize(); this.status='Dock blocked: application cannot fit viewport; enlarge Kitty'; return; }
+        if(this.resizeAttempts>=30) { if(!ide.minimized) ide.minimize(); this.status='Dock blocked: application minimum size exceeds the Kitty viewport; enlarge Kitty'; return; }
         if(ide.minimized) ide.unminimize();
         const a=ide.get_frame_rect();
         if(a.width!==target[2]||a.height!==target[3]) ide.move_resize_frame(false,...target);
@@ -94,7 +125,9 @@ export default class Dock extends Extension {
         if(a.width>target[2]+2 || a.height>target[3]+2) this.status='Dock resizing: application may enforce minimum dimensions';
         const final=ide.get_frame_rect();
         if(final.x<left-2 || final.y<top-2 || final.x+final.width>right+2 || final.y+final.height>bottom+2) this.resizeAttempts++; else this.resizeAttempts=0;
-        this.status='Dock tracking v2: centered host '+this.hostId+' app '+this.ideId+' target '+target.join(',')+' actual '+[final.x,final.y,final.width,final.height].join(',');
+        this.status=(this.resizeAttempts===0?'Dock attached v3: ':'Dock aligning v3: ')+\
+            'host '+this.hostId+' app '+this.ideId+' target '+target.join(',')+\
+            ' actual '+[final.x,final.y,final.width,final.height].join(',');
     }
     disable() {
         if(this.timer) GLib.source_remove(this.timer);
