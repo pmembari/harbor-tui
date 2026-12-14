@@ -17,6 +17,7 @@ chmod 644 "$snapshot_dir/apps.json"
 docker run --rm -it \
     -v "$repo_dir:/workspace" -w /workspace \
     -v "$snapshot_dir/apps.json:/run/tui-platform/host-apps.json:ro" \
+    -v tui-platform-code-space:/home/tui/.local/share/tui-platform \
     -e TUI_PLATFORM_HOST_APPS_SNAPSHOT=/run/tui-platform/host-apps.json \
     -e TERM=xterm-kitty -e COLORTERM=truecolor \
     -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 \
