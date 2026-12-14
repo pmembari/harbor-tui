@@ -1187,18 +1187,22 @@ class StacBrowser(Vertical):
                                 yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
                             with Vertical(id="stac-map-controls"):
                                 with StacHoverMenu("◈", id="stac-menu-view"):
+                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-view-icons", classes="chromium-auto-menu")
                                     for label, key in [("2D map","2d"),("3D globe","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
                                         yield Button(label, id="stac-map-"+key)
                                 with StacHoverMenu("⬠", id="stac-menu-aoi"):
+                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-aoi-icons", classes="chromium-auto-menu")
                                     for label,key in [("Draw AOI","draw"),("Undo drawing","undo"),("Clear drawing","clear")]:
                                         yield Button(label,id="stac-map-"+key)
                                     yield Button("AOI / WKT", id="stac-menu-aoi-panel")
                                 with StacHoverMenu("▤", id="stac-menu-items"):
+                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-items-icons", classes="chromium-auto-menu")
                                     yield Button("Browse items", id="stac-menu-browse")
                                     yield Button("Item details", id="stac-menu-details")
                                     yield Button("Fit selected", id="stac-menu-fit")
                                     yield Button("Clear selection", id="stac-menu-clear")
                                 with StacHoverMenu("⚒", id="stac-menu-tools"):
+                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-tools-icons", classes="chromium-auto-menu")
                                     yield Button("GeoKit", id="stac-menu-geokit")
                                     yield Button("History", id="stac-menu-history")
                                     yield Button("Copy diagnostics", id="stac-menu-copy")
