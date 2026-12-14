@@ -29,7 +29,7 @@ chmod 644 "$snapshot_dir/apps.json"
 # The bind mount is the source of truth for reads/writes. Do not mount the
 # Docker socket or the host home directory. Matching UID/GID avoids files
 # being created as an unrelated container account when the directory is writable.
-exec docker run --rm -it \
+docker run --rm -it \
     --user "$(id -u):$(id -g)" \
     --mount "type=bind,source=$workspace_dir,target=/workspace" \
     --workdir /workspace \
