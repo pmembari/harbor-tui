@@ -122,3 +122,13 @@ def test_headless_image_installs_actual_project_distribution():
     assert 'name = "tui-platform"' in project
     assert "--find-links=/wheels tui-platform" in docker
     assert "--find-links=/wheels harbor-tui" not in docker
+
+
+def test_both_images_upgrade_setuptools_and_kitty_checks_nested_packages():
+    root = Path(__file__).parents[1]
+    for filename in ("Dockerfile", "Dockerfile.kitty"):
+        docker = (root / filename).read_text()
+        assert "'setuptools>=84.1.0'" in docker
+    kitty = (root / "Dockerfile.kitty").read_text()
+    assert 'find "$server_root" -type f -path "*/node_modules/$name/package.json"' in kitty
+    assert "Patched code-server dependencies verified" in kitty
