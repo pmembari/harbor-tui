@@ -24,6 +24,12 @@ tasks:
       - python -m pip install -e '.[stac-gui]'
       - python -m playwright install chromium
 
+  code-server:install:
+    desc: Install the official code-server standalone release for local embedded Apps
+    cmds:
+      - curl -fsSL https://code-server.dev/install.sh -o /tmp/tui-platform-code-server-install.sh
+      - sh /tmp/tui-platform-code-server-install.sh --method=standalone
+
   run:
     desc: Start TUI Platform in the current terminal (prefer Kitty)
     cmds:
@@ -45,9 +51,9 @@ tasks:
       - docker build -t harbor-tui:local .
 
   docker:build:
-    desc: Build the Kitty/Chromium TUI Docker image (INSTALL_VSCODE=true includes latest stable VS Code)
+    desc: Build Kitty TUI and embedded code-server (INSTALL_CODE_SERVER=true by default)
     cmds:
-      - docker build --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
     desc: Install TUI Platform as the Kitty Docker image
@@ -57,9 +63,9 @@ tasks:
     desc: Run TUI Platform Docker image inside the current Kitty terminal
     interactive: true
     cmds:
-      - docker run --rm -it -e TERM=${TERM:-xterm-kitty} -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
+      - docker run --rm -it -v "${PWD}:/workspace" -w /workspace -e TERM=${TERM:-xterm-kitty} -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
 
   docker:rebuild:
     desc: Rebuild the image without cached layers
     cmds:
-      - docker build --no-cache --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --no-cache --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
