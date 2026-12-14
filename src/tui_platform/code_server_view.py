@@ -465,9 +465,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             if digest != self.digest and self._editor_visible():
                 frame.image = image
                 self.digest = digest
+                self._displayed_frames.append(time.monotonic())
             self._last_captured_generation = self._dirty_generation
             self.last_frame = time.monotonic()
-            self._displayed_frames.append(self.last_frame)
             self._refresh_fps_status()
         except Exception as exc:
             from .runtime_logs import record
