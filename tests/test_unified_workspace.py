@@ -94,7 +94,7 @@ def test_packaged_or_recovered_icons_are_decodable():
         assert image.width > 0 and image.height > 0
 
 
-def test_apps_navigation_preserves_launcher_when_native_editor_is_open():
+def test_apps_navigation_returns_from_embedded_editor():
     async def scenario():
         app = PlatformWorkspace()
         async with app.run_test() as pilot:
@@ -102,7 +102,13 @@ def test_apps_navigation_preserves_launcher_when_native_editor_is_open():
             app.switch_platform("code")
             assert app.active_platform == "code"
             assert split.has_class("catalog-only")
-            assert not app.query("#code-editor-holder")
+            holder = app.query_one("#code-editor-holder")
+            split.remove_class("catalog-only")
+            split.add_class("code-space-fullscreen")
+            holder.display = True
+            app.switch_platform("code")
+            assert split.has_class("catalog-only")
+            assert not holder.display
             app.switch_platform("harbor")
             app.switch_platform("code")
             assert split.has_class("catalog-only")

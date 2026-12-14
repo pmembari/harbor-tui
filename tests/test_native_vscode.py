@@ -99,11 +99,12 @@ def test_host_bridge_launches_only_fixed_native_editor_for_original_host_dir(tmp
             server.wait(timeout=3)
 
 
-def test_native_code_space_removes_embedded_editor_from_apps():
+def test_live_code_space_embeds_editor_with_native_fallback():
     workspace = (ROOT / "src/tui_platform/workspace.py").read_text()
     widgets = (ROOT / "src/tui_platform/host_apps_widget.py").read_text()
-    assert "asyncio.to_thread(open_code_space, root)" in workspace
-    assert "from .code_server_view import EmbeddedCodeServer" not in workspace
-    assert '"code-editor-holder"' not in workspace
+    editor = (ROOT / "src/tui_platform/code_server_view.py").read_text()
+    assert "await holder.mount(EmbeddedCodeServer(" in workspace
+    assert '"code-editor-holder"' in workspace
     assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in widgets
-    assert '"description": "Open native VS Code in a separate desktop window"' in widgets
+    assert 'id="code-server-native"' in editor
+    assert "asyncio.to_thread(open_code_space, self.root)" in editor

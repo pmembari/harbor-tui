@@ -1,7 +1,7 @@
 """Single-window VS Code launcher, dock identity and icon regressions."""
 import asyncio
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 from tui_platform.desktop_apps import is_vscode_icon, vscode_fallback_icon
 from tui_platform.native_dock import NativeDock
@@ -32,28 +32,31 @@ def test_gnome_extension_uses_new_window_identity_and_exact_viewport():
     assert 'this.preferredSizes' not in code
 
 
-def test_switching_back_to_apps_preserves_catalog_and_opens_native_vscode():
+def test_switching_back_to_apps_preserves_embedded_code_server():
     from tui_platform.host_apps_widget import HostAppsCatalog
+    from tui_platform.code_server_view import EmbeddedCodeServer
 
     async def scenario():
-        with patch("tui_platform.native_vscode.open_code_space",
-                   return_value="Native VS Code launch requested.") as native:
-            app = PlatformWorkspace()
-            async with app.run_test() as pilot:
-                app.switch_platform("code")
-                await pilot.pause()
-                catalog = app.query_one(HostAppsCatalog)
-                assert app.query_one("#apps-split").has_class("catalog-only")
-                assert not app.query("#code-editor-holder")
-                await app._load_code()
-                assert native.call_count == 1
-                assert app.query_one(HostAppsCatalog) is catalog
-                assert app.query_one("#apps-sidebar").display
-                assert not app.query(NativeDock)
-                app.switch_platform("stac")
-                app.switch_platform("code")
-                await pilot.pause()
-                assert app.query_one(HostAppsCatalog) is catalog
-                assert app.query_one("#apps-split").has_class("catalog-only")
+        with patch("tui_platform.aws.app.native_backend", return_value="classic"):
+            with patch.object(EmbeddedCodeServer, "start", new_callable=AsyncMock):
+                app = PlatformWorkspace()
+                async with app.run_test() as pilot:
+                    app.switch_platform("code")
+                    catalog = app.query_one(HostAppsCatalog)
+                    await app._load_code()
+                    await pilot.pause()
+                    view = app.query_one(EmbeddedCodeServer)
+                    assert app.query_one("#apps-split").has_class("code-space-fullscreen")
+                    assert not app.query_one("#apps-sidebar").display
+                    assert not app.query(NativeDock)
+                    app.switch_platform("stac")
+                    app.switch_platform("code")
+                    await pilot.pause()
+                    assert app.query_one(EmbeddedCodeServer) is view
+                    assert app.query_one(HostAppsCatalog) is catalog
+                    assert app.query_one("#apps-split").has_class("catalog-only")
+                    await app._load_code()
+                    await pilot.pause()
+                    assert app.query_one(EmbeddedCodeServer) is view
 
     asyncio.run(scenario())

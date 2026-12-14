@@ -142,9 +142,9 @@ def test_editor_frame_pipeline_has_bounded_latest_frame_and_hidden_pause():
     assert "self._frame_stream.stop()" in source
     assert "self._stream_failed = True" in source
     assert "asyncio.create_task(self._capture_after_input())" in source
-    # Legacy transport remains testable but is no longer mounted by Apps.
-    assert "asyncio.to_thread(open_code_space, root)" in workspace
-    assert 'from .code_server_view import EmbeddedCodeServer' not in workspace
+    assert 'editor.pause_rendering()' in workspace
+    assert 'views.first().request_capture' in workspace
+    assert 'await holder.mount(EmbeddedCodeServer(' in workspace
 
 
 def test_input_transport_recovers_after_transient_keyboard_failure():
