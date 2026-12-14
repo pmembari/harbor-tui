@@ -10,7 +10,7 @@ def safe_url(value):
     return urlunsplit((p.scheme, p.netloc.rsplit("@", 1)[-1], p.path, "", ""))
 
 class ContextActions(Vertical):
-    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; } ContextActions #bucket-list { height: auto; } ContextActions Collapsible { height: auto; border: round #435361; }"
+    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; } ContextActions #bucket-list { height: auto; } ContextActions .bucket-secret-row { height: 3; } ContextActions .bucket-secret-value { width: 1fr; height: 3; background: #101820; border: round #435361; padding: 0 1; } ContextActions .bucket-secret-row Button { width: 8; min-width: 8; } ContextActions Collapsible { height: auto; border: round #435361; }"
     def __init__(self, workspace):
         super().__init__()
         self.workspace = workspace
@@ -58,6 +58,9 @@ class ContextActions(Vertical):
 
     def on_mount(self):
         self.query_one("#secret-heading").display = False
+        if self.workspace.bucket:
+            self.bucket_names = [self.workspace.bucket]
+            self.run_worker(self.render_buckets(), group="initial-buckets", exclusive=True)
         for i in range(3):
             self.query_one(f"#secret-card-{i}").display = False
             self.query_one(f"#secret-label-{i}").display = False
@@ -202,13 +205,29 @@ class BucketCard(Collapsible):
             Static("Permissions: not verified", id="bucket-details", markup=False),
             Button("Inspect permissions / objects", id="inspect"),
             Button("Copy bucket URI", id="uri"),
-            Collapsible(Static("Credentials belong to the active AWS identity, not this bucket."),
+            Collapsible(Static("AWS credentials | active identity"),
                 Button("Load credentials", id="load"),
-                *[Vertical(Static(label), Horizontal(Static("••••••••", id=f"value-{i}", markup=False),
-                    Button("Show", id=f"show-{i}", disabled=True), Button("Copy", id=f"clip-{i}", disabled=True)),
+                *[Vertical(Static(label), Horizontal(Static("••••••••", id=f"value-{i}", markup=False, classes="bucket-secret-value"),
+                    Button("Show", id=f"show-{i}", disabled=True), Button("Copy", id=f"clip-{i}", disabled=True), classes="bucket-secret-row"),
                     classes="credential-card") for i,label in enumerate(("Access key ID","Secret access key","Session token"))],
-                title="Credentials", collapsed=True),
-            title=name, collapsed=True)
+                title="Credentials", collapsed=False),
+            title=name, collapsed=False)
+
+    def on_mount(self):
+        self.run_worker(self.load_credentials(), group="bucket-credentials", exclusive=True)
+
+    async def load_credentials(self):
+        try:
+            def read():
+                c = self.workspace.cloud.session.get_credentials().get_frozen_credentials()
+                return {0:c.access_key,1:c.secret_key,2:c.token}
+            self.values = await asyncio.to_thread(read)
+            self.mask()
+            for i in range(3):
+                for prefix in ("show","clip"):
+                    self.query_one(f"#{prefix}-{i}", Button).disabled = not bool(self.values.get(i))
+        except Exception:
+            self.mask()
 
     def mask(self):
         for i in range(3):
