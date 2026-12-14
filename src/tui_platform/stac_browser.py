@@ -541,41 +541,71 @@ class StacProfiles(Vertical):
             self.query_one("#stac-profile-status", Static).update("Cannot load/save profile. Check fields, HTTPS endpoints and file permissions.")
 
 
-class StacDateCalendar(ModalScreen):
+class StacDateCalendar(Vertical):
+    """Inline, keyboard-accessible calendar; never opens a Textual Screen."""
+
     DEFAULT_CSS = """
-    StacDateCalendar { align: center middle; }
-    #date-dialog { width: 64; height: auto; padding: 1; background: $surface; border: solid $accent; }
+    StacDateCalendar {
+        display: none; layer: calendars; dock: right;
+        width: 58; max-width: 90%; height: auto; max-height: 85%;
+        background: #202b35; border: round #66d9c8; padding: 1;
+    }
+    #date-dialog { height: auto; width: 100%; }
     #date-dialog Horizontal { height: 3; }
-    #date-dialog Button { width: 1fr; min-width: 4; }
-    #date-month { width: 1fr; content-align: center middle; }
+    #date-dialog Button { width: 1fr; min-width: 5; margin: 0; padding: 0; }
+    #date-dialog #date-prev, #date-dialog #date-next { width: 7; min-width: 7; }
+    #date-month { width: 1fr; content-align: center middle; color: #e9f1f5; }
+    #date-mode-label { height: 1; color: #9eb0bd; }
+    #date-count { height: 1; color: #66d9c8; }
     """
-    def __init__(self):
-        super().__init__()
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
         self.selected = set()
+        self.mode = "multiple"
         today = date.today()
         self.year, self.month = today.year, today.month
 
     def compose(self):
         with Vertical(id="date-dialog"):
+            yield Static("Acquisition dates", id="date-mode-label")
             with Horizontal():
-                yield Button("<", id="date-prev")
+                yield Button("‹", id="date-prev")
                 yield Static("", id="date-month")
-                yield Button(">", id="date-next")
-            yield Static(" Mon   Tue   Wed   Thu   Fri   Sat   Sun")
+                yield Button("›", id="date-next")
+            yield Static("  Mon    Tue    Wed    Thu    Fri    Sat    Sun")
             for week in range(6):
                 with Horizontal():
                     for day in range(7):
                         yield Button(" ", id=f"date-cell-{week*7+day}")
             yield Static("", id="date-count")
             with Horizontal():
+                yield Button("Today", id="date-today")
                 yield Button("Clear", id="date-clear")
                 yield Button("Cancel", id="date-cancel")
-                yield Button("Apply", id="date-apply")
+                yield Button("Apply", id="date-apply", variant="primary")
 
     def on_mount(self):
         self.refresh_days()
 
+    def open(self, mode, current=""):
+        self.mode = mode if mode in ("single", "range", "multiple") else "multiple"
+        days = []
+        for part in current.split(",") if self.mode == "multiple" else current.split("/"):
+            try:
+                days.append(date.fromisoformat(part.strip()[:10]).isoformat())
+            except ValueError:
+                continue
+        self.selected = set(days[:31])
+        if self.selected:
+            first = date.fromisoformat(sorted(self.selected)[0])
+            self.year, self.month = first.year, first.month
+        self.display = True
+        self.refresh_days()
+
     def refresh_days(self):
+        self.query_one("#date-mode-label", Static).update(
+            {"single":"Single date", "range":"Select start and end", "multiple":"Select nonconsecutive dates"}[self.mode])
         self.query_one("#date-month", Static).update(f"{calendar.month_name[self.month]} {self.year}")
         days = [d for week in calendar.Calendar().monthdayscalendar(self.year,self.month) for d in week]
         self.days = days + [0]*(42-len(days))
@@ -584,19 +614,32 @@ class StacDateCalendar(ModalScreen):
             button.label = str(d) if d else " "
             button.disabled = not d
             button.variant = "primary" if d and date(self.year,self.month,d).isoformat() in self.selected else "default"
-        self.query_one("#date-count", Static).update(f"{len(self.selected)} dates selected")
+        self.query_one("#date-count", Static).update(f"{len(self.selected)} selected")
 
-    def on_button_pressed(self,event):
+    def on_button_pressed(self, event):
         event.stop()
         key = event.button.id
         if key == "date-cancel":
-            self.dismiss(None)
+            self.display = False
             return
         if key == "date-apply":
-            self.dismiss(sorted(self.selected))
+            owner = self.parent
+            while owner is not None and not isinstance(owner, StacBrowser):
+                owner = owner.parent
+            if owner is None:
+                return
+            try:
+                owner._apply_calendar_dates(self.mode, sorted(self.selected))
+            except ValueError as exc:
+                self.query_one("#date-count", Static).update(str(exc))
+                return
+            self.display = False
             return
         if key == "date-clear":
             self.selected.clear()
+        elif key == "date-today":
+            today = date.today()
+            self.year, self.month = today.year, today.month
         elif key in ("date-prev","date-next"):
             n = self.year*12+self.month-1+(-1 if key=="date-prev" else 1)
             self.year,m = divmod(n,12)
@@ -604,13 +647,24 @@ class StacDateCalendar(ModalScreen):
         elif key.startswith("date-cell-"):
             d = self.days[int(key.rsplit("-",1)[1])]
             if d:
-                self.selected.symmetric_difference_update({date(self.year,self.month,d).isoformat()})
+                selected = date(self.year,self.month,d).isoformat()
+                if self.mode == "single":
+                    self.selected = {selected}
+                elif self.mode == "range":
+                    if len(self.selected) != 1:
+                        self.selected = {selected}
+                    else:
+                        self.selected.add(selected)
+                elif selected in self.selected:
+                    self.selected.remove(selected)
+                elif len(self.selected) < 31:
+                    self.selected.add(selected)
         self.refresh_days()
 
-    def on_key(self,event):
+    def on_key(self, event):
         if event.key == "escape":
             event.stop()
-            self.dismiss(None)
+            self.display = False
 
 
 class StacHoverMenu(Vertical):
