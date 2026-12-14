@@ -981,6 +981,7 @@ class StacBrowser(Vertical):
         self._search_polygon = None
         self._search_area_bbox = None
         self._place_cache = {}
+        self._place_last_at = 0.0
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
@@ -1649,6 +1650,13 @@ class StacBrowser(Vertical):
             key = query.casefold()
             result = self._place_cache.get(key)
             if result is None:
+                # Respect the geocoder’s public-service limit of one request
+                # per second, including when a user quickly changes places.
+                clock = asyncio.get_running_loop()
+                delay = 1.1 - (clock.time() - self._place_last_at)
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                self._place_last_at = clock.time()
                 result = await geocode_place(query)
                 if len(self._place_cache) >= 30:
                     self._place_cache.pop(next(iter(self._place_cache)))
@@ -1665,9 +1673,21 @@ class StacBrowser(Vertical):
         try:
             if self.aoi_drawing:
                 raise ValueError("Finish the current AOI polygon before searching")
-            from .geo_operations import drawn_multipolygon
+            from .geo_operations import drawn_multipolygon, parse_wkt, reproject
             from shapely.geometry import mapping
-            geometry = drawn_multipolygon(self.aoi_polygons)
+            if self.aoi_polygons:
+                geometry = drawn_multipolygon(self.aoi_polygons)
+            else:
+                # The existing AOI inspector also accepts a pasted WKT polygon.
+                source = self.query_one("#stac-aoi-input", TextArea).text.strip()
+                if not source:
+                    raise ValueError("Draw and finish an AOI, or paste a polygon into AOI / WKT")
+                geometry = parse_wkt(source)
+                epsg = self.query_one("#stac-aoi-source-epsg", Input).value.strip() or "4326"
+                if epsg.upper().removeprefix("EPSG:") != "4326":
+                    geometry = reproject(geometry, epsg, "4326")
+                if geometry.geom_type not in ("Polygon", "MultiPolygon"):
+                    raise ValueError("STAC AOI search requires a polygon or multipolygon")
             self._remember()
             self._use_search_bbox(geometry.bounds, "AOI selected · exact polygon when POST search is supported")
             self._search_polygon = mapping(geometry)
