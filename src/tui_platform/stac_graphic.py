@@ -37,7 +37,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .heading{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--accent);background:var(--panel2);padding:10px;display:flex;justify-content:space-between;gap:6px}
 .list,.details{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}
 .item{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 6px;border-bottom:1px solid #2a3c46;cursor:pointer}
-.item:hover{background:#283d45}.item.active{background:#24494d;border-left:3px solid var(--accent);padding-left:3px}
+.item:hover{background:#283d45}.item.active{background:#24494d;border-left:3px solid var(--accent);padding-left:3px}.link-glyph{color:var(--accent);font-size:21px;width:15px;text-align:center;flex:none}
 .item input{appearance:none;flex:none;width:15px;height:15px;border:1.5px solid #6f8995;border-radius:50%;margin:0;cursor:pointer}
 .item input:checked{background:var(--accent);border-color:var(--accent)}
 .item input:checked:after{content:"✓";color:#15313a;display:block;font-weight:900;text-align:center;line-height:12px}
@@ -87,7 +87,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 <script>
 "use strict";
 let data={items:[],page:1,pages:1,more:false,selected:-1,checked:[],document:{},title:"STAC Explorer"};
-let expanded={};let filterText="";let maxCloud=null;
+let expanded={};let filterText="";let maxCloud=null;let currentBatchKey="";let lastSelected=-99;
 const byId=id=>document.getElementById(id);
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
 function send(type,extra){window.stacAction({type,...(extra||{})}).catch(()=>{});}
@@ -139,24 +139,35 @@ function renderInspector(){
 function renderItems(){
  const host=byId("items");const scroll=host.scrollTop;host.replaceChildren();
  let rows=data.items.filter(x=>{const props=x.details&&x.details.properties||{};return (x.id+" "+(x.details&&x.details.collection||"")).toLowerCase().includes(filterText) && (maxCloud===null||(Number.isFinite(props["eo:cloud_cover"])&&props["eo:cloud_cover"]<=maxCloud));});
- for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;
- let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);
+ for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;row.dataset.stacAction=item.kind==="Item"?"highlight":"navigate";row.dataset.stacIndex=String(item.index);
+ if(item.kind==="Item"){
+ let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);check.dataset.stacAction="toggle";check.dataset.stacIndex=String(item.index);
  check.addEventListener("click",ev=>{ev.stopPropagation();send("toggle",{index:item.index});});row.appendChild(check);
- let url=thumb(item),img=el("img","thumb");img.alt="";img.referrerPolicy="no-referrer";img.loading="lazy";if(url){img.src=url;img.onerror=()=>{img.removeAttribute("src");};img.onload=()=>window.__stacDirty=true;}row.appendChild(img);
+ }else{row.appendChild(el("span","link-glyph","›"));}
+ let url=item.kind==="Item"?thumb(item):null;let img=el("img","thumb");img.alt="";img.referrerPolicy="no-referrer";img.loading="lazy";img.decoding="async";if(url){img.src=url;img.onerror=()=>{img.removeAttribute("src");};img.onload=()=>window.__stacDirty=true;}row.appendChild(img);
  let info=el("div","item-info");info.appendChild(el("div","item-name",item.id));
  let p=item.details&&item.details.properties||{};info.appendChild(el("div","item-meta",[formatDate(p.datetime||p.start_datetime),p.platform,p["eo:cloud_cover"]!=null?Math.round(p["eo:cloud_cover"])+"% cloud":""].filter(Boolean).join(" · ")));
- row.appendChild(info);row.addEventListener("click",()=>send("highlight",{index:item.index}));host.appendChild(row);}
+ row.appendChild(info);row.addEventListener("click",()=>send(item.kind==="Item"?"highlight":"navigate",{index:item.index}));host.appendChild(row);}
  if(!rows.length)host.appendChild(el("div","note", "No items match the current search."));
  host.scrollTop=scroll;
 }
 function renderPager(){
  const p=byId("pager");p.replaceChildren();let page=data.page;
- const btn=(label,n,disabled=false,active=false)=>{let b=el("button",active?"active":"",label);b.disabled=disabled;b.onclick=()=>send("page",{page:n});p.appendChild(b);};
+ const btn=(label,n,disabled=false,active=false)=>{let b=el("button",active?"active":"",label);b.disabled=disabled;b.dataset.stacAction="page";b.dataset.stacPage=String(n);b.onclick=()=>send("page",{page:n});p.appendChild(b);};
  btn("«",1,page===1);btn("‹",page-1,page===1);
  for(let i=Math.max(1,page-2);i<=Math.max(1,page-2)+4;i++){if(i>data.pages+Number(data.more))break;btn(String(i),i,false,i===page);}
  btn("›",page+1,!data.more&&page>=data.pages);byId("jump").value=String(page);
 }
-function render(){
+function updateRows(){
+ const selected=data.selected;
+ for(const row of byId("items").children){
+  const index=Number(row.dataset.stacIndex);
+  row.classList.toggle("active",index===selected);
+  const input=row.querySelector('input[type="checkbox"]');
+  if(input){const item=data.items.find(x=>x.index===index);if(item)input.checked=data.checked.includes(item.href);}
+ }
+}
+function updateLabels(){
  byId("heading").textContent=data.title||"STAC Explorer";
  byId("subtitle").textContent=data.subtitle||"STAC items and assets";
  byId("selectedCount").textContent=data.checked.length+" selected";
@@ -164,10 +175,19 @@ function render(){
  byId("range").textContent="Page "+data.page+" · "+data.items.length+" loaded";
  byId("more").textContent=data.more?"More results available":"End of results";
  byId("notice").textContent=data.notice||"";
- renderItems();renderInspector();renderPager();window.__stacDirty=true;
 }
 window.__stacDirty=true;
-window.stacSet=(payload)=>{data=payload;render();};
+window.stacSet=(payload)=>{
+ const key=String(payload.page)+"|"+payload.items.map(x=>String(x.href)+"#"+String(x.kind)).join("|");
+ const changed=key!==currentBatchKey;
+ const focused=payload.selected!==lastSelected;
+ const pagerChanged=changed||payload.more!==data.more||payload.pages!==data.pages;
+ data=payload;updateLabels();
+ if(changed){renderItems();currentBatchKey=key;}else{updateRows();}
+ if(changed||focused){renderInspector();lastSelected=data.selected;}
+ if(pagerChanged)renderPager();
+ window.__stacDirty=true;
+};
 byId("filter").addEventListener("input",e=>{filterText=e.target.value.toLowerCase();renderItems();window.__stacDirty=true;});
 byId("jump").addEventListener("keydown",e=>{if(e.key==="Enter")send("page",{page:Number(e.target.value)});});
 byId("go").onclick=()=>send("page",{page:Number(byId("jump").value)});
@@ -177,7 +197,10 @@ byId("sort").onclick=()=>send("sort");
 byId("clear").onclick=()=>send("clear");
 byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("open").onclick=()=>send("open");
 document.addEventListener("scroll",()=>window.__stacDirty=true,true);
-render();
+window.stacSet(data);
+for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["clear","clear"],["sort","sort"],["go","jump"]]){
+ const button=byId(id);if(button)button.dataset.stacAction=type;
+}
 </script></body></html>"""
 
 
@@ -250,7 +273,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
             return
-        if payload.get("type") not in {"toggle","highlight","open","fit","back","page","sort","clear"}:
+        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear"}:
             return
         self.last_activity = time.monotonic()
         self.owner.run_worker(self.owner.graphic_action(payload),
