@@ -16,7 +16,7 @@ import tempfile
 import threading
 from urllib.request import urlopen
 
-UI_TAG = "croft-chromium-ui-v0.2.264-r1"
+UI_TAG = "croft-chromium-ui-v0.2.264-r2"
 UI_RELEASE = (
     "https://github.com/pmembari/tui-platform/releases/download/" + UI_TAG
 )
