@@ -1,0 +1,14 @@
+# Audited false-positive only. All other vulnerabilities remain scan failures.
+# The built-in VS Code extension "vscode.markdown" is NOT the npm package
+# "markdown" (markdown-js) addressed by GHSA-wx77-rp39-c6vg.
+# Its 30.0.0 is a VS Code extension version, not npm markdown.
+# This exact file-path exception must be reviewed when code-server updates.
+vulnerabilities:
+  - id: GHSA-wx77-rp39-c6vg
+    paths:
+      - "usr/local/lib/code-server-4.150.0/lib/vscode/extensions/markdown-basics/package.json"
+    expired_at: 2027-03-31
+    statement: >-
+      False positive: this is Microsoft's built-in vscode.markdown grammar
+      extension (version 30.0.0), not evilstreak/markdown-js npm markdown.
+      The cited ReDoS markdown.toHTML() implementation is not this extension.
