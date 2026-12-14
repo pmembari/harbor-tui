@@ -12,11 +12,18 @@ import math
 
 from PIL import Image
 
-from .stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch
+from .stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch, _colorize, _asset, _is_cog
 from .stac_asset_access import selected_candidates
 
 
-def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = "auto", auth_headers=None):
+def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = "auto",
+                  auth_headers=None, asset_key: str | None = None,
+                  palette: str = "auto", opacity: float = 0.8):
+    """Render a declared COG asset's georeferenced overview, never a thumbnail."""
+    if palette not in ("auto", "gray", "red", "viridis", "terrain"):
+        raise ValueError("Unsupported raster palette")
+    if not isinstance(opacity, (float, int)) or not 0 <= opacity <= 1:
+        raise ValueError("Opacity must be between 0 and 1")
     import numpy as np
     import rasterio
     from rasterio.enums import Resampling
@@ -24,8 +31,15 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
     import tempfile
     import os
 
-    raster_candidates = [entry for entry in selected_candidates(item, item_url, source)
-                         if entry["kind"] == "raster" and len(entry["assets"]) == 1]
+    if asset_key is None:
+        raster_candidates = [entry for entry in selected_candidates(item, item_url, source)
+                             if entry["kind"] == "raster" and len(entry["assets"]) == 1]
+    else:
+        if not isinstance(asset_key, str) or asset_key not in (item.get("assets") or {}):
+            return None
+        entry = _asset(item, asset_key, item_url)
+        raster_candidates = ([{"kind": "raster", "assets": [entry], "render": {}}]
+                             if entry and _is_cog(entry[1], entry[2]) else [])
     for entry in raster_candidates:
         name, asset, url = entry["assets"][0]
         if not url.lower().split("?", 1)[0].endswith((".tif", ".tiff")):
@@ -60,7 +74,7 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
                     factor = min(1.0, max_side / max(src.width, src.height))
                     width = max(1, round(src.width * factor))
                     height = max(1, round(src.height * factor))
-                    bands = [1, 2, 3] if src.count >= 3 else [1]
+                    bands = [1] if asset_key is not None else ([1, 2, 3] if src.count >= 3 else [1])
                     data = src.read(indexes=bands, out_shape=(len(bands), height, width),
                                     masked=True, resampling=Resampling.average)
                     transform = src.transform * Affine.scale(src.width / width,
@@ -71,15 +85,20 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
                 rgb = np.stack(channels, axis=-1)
             else:
                 gray = data[0]
-                palette = _classification_colors(asset, name)
-                if palette:
+                classes = _classification_colors(asset, name) if palette == "auto" else {}
+                if classes:
                     rgb = np.zeros((height, width, 3), dtype=np.uint8)
                     raw = np.asarray(gray.astype(np.int32).filled(-99999))
-                    for value, color in palette.items():
+                    for value, color in classes.items():
                         rgb[raw == value] = color
                 else:
                     scaled = _stretch(gray, _statistics_bounds(asset))
-                    rgb = np.stack([scaled] * 3, axis=-1)
+                    if palette == "red":
+                        rgb = np.stack([scaled, scaled // 9, scaled // 9], axis=-1)
+                    elif palette in ("viridis", "terrain"):
+                        rgb = _colorize(scaled, palette)
+                    else:
+                        rgb = np.stack([scaled] * 3, axis=-1)
             mask = np.ma.getmaskarray(data)
             valid = np.all(~mask, axis=0).astype(np.uint8) * 255
             rgba = np.dstack((rgb, valid))
@@ -87,7 +106,7 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
             Image.fromarray(rgba).save(output, "PNG")
             return {"png": output.getvalue(), "crs": crs,
                     "transform": tuple(transform)[:6], "item_url": item_url,
-                    "source_name": name}
+                    "source_name": name, "palette": palette, "opacity": float(opacity)}
         except (OSError, ValueError, ImportError, RuntimeError):
             continue
         finally:
