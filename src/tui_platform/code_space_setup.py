@@ -24,6 +24,13 @@ EOAP_REPOS = (
     "cwl-metadata-editor",
     "cwl-uml-viewer",
 )
+# These are the extension IDs from the upstream eoap/* package.json files.
+# The GitHub repository names are not accepted as VS Code extension IDs.
+EOAP_EXTENSION_IDS = {
+    "eoap-validator-vscode": "terradue.eoap-validator-vscode",
+    "cwl-metadata-editor": "terradue.cwl-metadata-editor",
+    "cwl-uml-viewer": "terradue.cwl-uml",
+}
 TOOLS = ("cwltool", "rasterio", "transpiler-mate")
 PREFERENCES = {"workbench.colorTheme": "Default Dark Modern"}
 KEYBINDINGS = (
@@ -86,6 +93,30 @@ def _run_extension_command(executable, *args):
         raise RuntimeError(f"Extension CLI failed with exit code {result.returncode}")
 
 
+def _installed_extensions(executable):
+    """Ask the actual code-server profile which extensions are installed.
+
+    The old .done marker could permanently suppress missing or failed VSIX
+    installations; a fresh profile must never inherit that false success.
+    """
+    command = [str(executable), "--user-data-dir", str(user_data_dir()),
+               "--extensions-dir", str(extensions_dir()), "--list-extensions"]
+    result = subprocess.run(
+        command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, timeout=30, check=False,
+    )
+    if result.returncode:
+        raise RuntimeError("Cannot list installed Code Space extensions")
+    return {line.strip().split("@", 1)[0].casefold()
+            for line in result.stdout.splitlines() if "." in line}
+
+
+def code_space_tools_bin(home=None):
+    """The isolated venv used by CWL, rasterio, and Transpiler-Mate."""
+    return ((Path.home() if home is None else Path(home)) /
+            ".local/share/tui-platform/code-space-tools/bin")
+
+
 def _latest_vsix(repo):
     url = f"https://api.github.com/repos/eoap/{repo}/releases/latest"
     req = Request(url, headers={
@@ -102,21 +133,33 @@ def _latest_vsix(repo):
 
 
 def install_extensions(executable, *, include_eoap=True):
-    """Install requested extensions; collect failures without crashing Code Space."""
+    """Ensure the requested Marketplace and exact EOAP GitHub VSIX extensions.
+
+    Repair a missing extension even when a previous run wrote a .done marker.
+    Install only missing entries to avoid constant heavy reinstallations.
+    """
     configure_code_space()
     extensions_dir().mkdir(parents=True, exist_ok=True)
-    marker = user_data_dir() / "eoap-extensions-v1.done"
-    if marker.is_file():
-        return []
+    marker = user_data_dir() / "eoap-extensions-v2.done"
     errors = []
+    try:
+        installed = _installed_extensions(executable)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        # Without a trustworthy inventory, don't claim the setup is complete.
+        return [f"Code Space extension inventory: {type(exc).__name__}"]
     for extension in EXTENSIONS:
+        if extension.casefold() in installed:
+            continue
         try:
             _run_extension_command(executable, "--install-extension", extension)
+            installed.add(extension.casefold())
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             errors.append(f"{extension}: {type(exc).__name__}")
     if include_eoap:
         with tempfile.TemporaryDirectory(prefix="tui-code-vsix-") as directory:
-            for repo in EOAP_REPOS:
+            for repo, extension_id in EOAP_EXTENSION_IDS.items():
+                if extension_id.casefold() in installed:
+                    continue
                 try:
                     url = _latest_vsix(repo)
                     req = Request(url, headers={"User-Agent": "tui-platform-code-space"})
@@ -128,12 +171,17 @@ def install_extensions(executable, *, include_eoap=True):
                     destination.write_bytes(data)
                     _run_extension_command(executable, "--install-extension",
                                            str(destination))
+                    installed.add(extension_id.casefold())
                 except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     errors.append(f"{repo}: {type(exc).__name__}")
-    if not errors:
+    expected = {name.casefold() for name in EXTENSIONS}
+    if include_eoap:
+        expected.update(name.casefold() for name in EOAP_EXTENSION_IDS.values())
+    if not errors and expected.issubset(installed):
         marker.write_text("installed\n", encoding="utf-8")
+    elif marker.exists():
+        marker.unlink()
     return errors
-
 
 def install_python_tools(*, home=None):
     """Only three direct EO tools, in their own venv; not in the TUI's interpreter."""
@@ -141,7 +189,7 @@ def install_python_tools(*, home=None):
         # Tools are installed in the Docker build, not a pip-less runtime.
         return []
     import venv
-    base = (Path.home() if home is None else Path(home)) / ".local/share/tui-platform/code-space-tools"
+    base = code_space_tools_bin(home).parent
     python = base / "bin/python"
     if (base / ".eo-tools-ready").is_file():
         return []
