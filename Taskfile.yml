@@ -28,8 +28,7 @@ tasks:
   code-server:install:
     desc: Install the official code-server standalone release for local embedded Apps
     cmds:
-      - curl -fsSL https://code-server.dev/install.sh -o /tmp/tui-platform-code-server-install.sh
-      - sh /tmp/tui-platform-code-server-install.sh --method=standalone
+      - python -c "from tui_platform.native_code_space import _install_user_code_server; print(_install_user_code_server())"
 
   run:
     desc: Start TUI Platform inside Kitty (opens a Kitty window when necessary)
