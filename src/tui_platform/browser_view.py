@@ -80,6 +80,11 @@ class BrowserView(Vertical):
         self.busy = True
         self.last_capture = now
         try:
+            region = self.query_one("#browser-frame").content_region
+            size = (max(320, region.width * 9), max(200, region.height * 18))
+            if size != self.viewport:
+                await self.page.set_viewport_size({"width":size[0],"height":size[1]})
+                self.viewport = size
             data = await self.page.screenshot(type="jpeg",quality=85,timeout=3000)
             digest = hashlib.blake2b(data,digest_size=16).digest()
             if digest != self.last_frame:
@@ -94,11 +99,12 @@ class BrowserView(Vertical):
         region = self.query_one("#browser-frame").content_region
         if not region.width or not region.height or not region.contains(event.screen_x,event.screen_y):
             return None
-        return ((event.screen_x-region.x)*1280/region.width,(event.screen_y-region.y)*720/region.height)
+        return ((event.screen_x-region.x)*self.viewport[0]/region.width,(event.screen_y-region.y)*self.viewport[1]/region.height)
 
     async def on_mouse_down(self,event):
         point = self.point(event)
         if self.page and point:
+            self.screen.set_focus(None)
             self.last_activity = time.monotonic()
             await self.page.mouse.move(*point)
             await self.page.mouse.down(button={1:"left",2:"middle",3:"right"}.get(event.button,"left"))
@@ -129,7 +135,7 @@ class BrowserView(Vertical):
             event.stop()
 
     async def on_key(self,event):
-        if not self.page or event.key == "ctrl+q" or isinstance(self.focused,Input):
+        if not self.page or event.key in ("left_control","right_control","left_shift","right_shift","left_alt","right_alt","ctrl+q") or isinstance(self.screen.focused,Input):
             return
         event.stop()
         event.prevent_default()
