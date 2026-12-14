@@ -109,7 +109,7 @@ def test_kitty_patches_reported_code_server_node_dependencies():
     assert "'undici@7.30.5'" in docker
     assert "'ws@8.23.2'" in docker
     assert "'katex@0.18.2'" in docker
-    assert "COPY --from=patched-node" in docker
+    assert "COPY --from=code-server-patched" in docker
     assert "ln -s \"/opt/secure-node/node_modules/$name\"" in docker
     assert "code-server --version" in docker
     assert "--ignore-unfixed" not in docker
