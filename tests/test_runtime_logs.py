@@ -15,7 +15,7 @@ def test_runtime_streams_capture_printable_output_and_redact_secrets():
             runtime_logs.install()
             print("workflow complete")
             print("password=topsecret", file=runtime_logs.sys.stderr)
-            print("\\x1b[2J", end="")
+            print(chr(27) + "[2J", end="")
             logging.getLogger("tui-test").warning("GNOME dock failed")
             items = runtime_logs.snapshot()
             assert any(e["source"] == "stdout" and "workflow complete" in e["message"] for e in items)
