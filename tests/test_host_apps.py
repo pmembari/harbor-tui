@@ -126,7 +126,7 @@ def test_code_space_and_missing_icon_backgrounds_are_transparent():
         icon = placeholder("Code Space" if code_space else "QGIS",
                            code_space=code_space)
         assert icon.getpixel((0, 0))[3] == 0
-        assert icon.getpixel((63, 63))[3] == 0
+        assert icon.getpixel((icon.width - 1, icon.height - 1))[3] == 0
         assert icon.getbbox() is not None
 
 
