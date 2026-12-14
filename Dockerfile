@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG ROCKY_IMAGE=rockylinux:10.2-minimal
+ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
 FROM ${ROCKY_IMAGE} AS builder
 RUN microdnf -y update && microdnf -y install python3 python3-pip ca-certificates && microdnf clean all
 WORKDIR /build
