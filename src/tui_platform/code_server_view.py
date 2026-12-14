@@ -21,6 +21,39 @@ from textual.containers import Vertical
 from textual.widgets import Button, Static
 
 
+# Throttled browser-to-TUI event bridge, installed before each navigation.
+# It never transmits file contents, workspace paths, or credentials.
+_WORKBENCH_CHANGE_SCRIPT = r"""
+(() => {
+  let pending = false;
+  function notifyChanged() {
+    if (pending) return;
+    pending = true;
+    setTimeout(() => {
+      pending = false;
+      if (typeof window._tui_code_space_dirty === "function") {
+        window._tui_code_space_dirty().catch(() => {});
+      }
+    }, 170);
+  }
+  function attach() {
+    if (!document.documentElement) return;
+    new MutationObserver(notifyChanged).observe(document.documentElement, {
+      subtree: true, childList: true, characterData: true, attributes: true
+    });
+    document.addEventListener("scroll", notifyChanged, true);
+    window.addEventListener("resize", notifyChanged, {passive: true});
+    notifyChanged();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attach, {once: true});
+  } else {
+    attach();
+  }
+})();
+"""
+
+
 def local_port() -> int:
     """Reserve an available loopback port briefly for the local server."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -56,6 +89,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._output_tasks = []
         self._last_mouse = 0.0
         self._capture_task = None
+        self._dirty_generation = 0
+        self._last_captured_generation = -1
+        self.path_index = None
 
     def compose(self):
         from textual.containers import Horizontal
@@ -80,9 +116,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             status.first().update(message)
 
     def on_mount(self):
-        # Idle frames need not consume terminal bandwidth at 3 FPS.
-        # Pointer and keyboard actions request a fresh frame immediately.
-        self.set_interval(0.8, self.capture)
+        # Render only when input or the workbench changes. The previous
+        # perpetual screenshot timer consumed CPU and Kitty bandwidth even idle.
         self.run_worker(self.start(), group="code-server-start", exclusive=True)
 
     async def start(self):
@@ -146,6 +181,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.page = await self.browser.new_page(
                 viewport={"width": self.viewport[0], "height": self.viewport[1]},
                 device_scale_factor=1, accept_downloads=False)
+            # Playwright's browser-to-Python callback tells the TUI to render
+            # after Monaco/Explorer DOM changes, including async folder reads.
+            # Coalescing on both sides avoids screenshot storms.
+            await self.page.expose_binding(
+                "_tui_code_space_dirty", lambda source: self.request_capture())
+            await self.page.add_init_script(script=_WORKBENCH_CHANGE_SCRIPT)
             url = f"http://127.0.0.1:{self.port}/"
             ready = False
             for _ in range(60):
@@ -164,6 +205,11 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 raise RuntimeError("code-server did not become ready on localhost")
             self._status("code-server | Embedded | Ctrl+Shift+P: Command Palette")
             await self.capture(force=True)
+            # Warm directory metadata only after the editor becomes usable.
+            # VS Code still owns all authoritative file reads/writes/watchers.
+            self.run_worker(
+                self._warm_workspace(), group="code-space-workspace-index",
+                exclusive=True, exit_on_error=False)
             # Avoid competing for CPU/network with Chromium's initial load.
             # Extension setup runs only after the editor can be used.
             self.run_worker(
@@ -200,6 +246,21 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 self.app.notify("Code Space tools could not be configured. See Logs.",
                                 severity="warning", timeout=12)
 
+    async def _warm_workspace(self):
+        from .workspace_path_index import WorkspacePathIndex
+        from .runtime_logs import record
+        try:
+            await asyncio.sleep(0.75)
+            self.path_index = WorkspacePathIndex(self.root)
+            result = await asyncio.to_thread(self.path_index.warm)
+            record("code-server", "workspace metadata warmed: "
+                   + str(result["directories"]) + " directories; "
+                   + str(result["entries"]) + " paths")
+        except asyncio.CancelledError:
+            raise
+        except (OSError, ValueError):
+            record("code-server", "workspace metadata warm skipped")
+
     async def _read_output(self, stream, source):
         """Drain both server pipes and expose their messages in Information > Logs."""
         from .runtime_logs import record
@@ -214,31 +275,42 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         except Exception:
             pass
 
+    def _editor_visible(self):
+        """Check the whole active workspace, not only the direct parent."""
+        if not self.is_mounted or not self.display or not self.parent or not self.parent.display:
+            return False
+        if getattr(self.app, "active_platform", None) != "code":
+            return False
+        split = self.app.query("#apps-split")
+        return bool(split and split.first().has_class("code-space-fullscreen"))
+
     async def capture(self, force=False):
-        if self.busy or not self.page or not self.display or not self.parent or not self.parent.display:
+        if self.busy or not self.page or not self._editor_visible():
+            return
+        if not force and self._dirty_generation == self._last_captured_generation:
             return
         now = time.monotonic()
-        if not force and now - self.last_frame < .8:
-            return
         self.busy = True
         try:
             frame = self.query_one("#code-server-frame")
             region = frame.content_region
             if region.width < 5 or region.height < 3:
                 return
-            size = (max(380, min(1440, region.width * 8)),
-                    max(280, min(960, region.height * 16)))
+            # Keep terminal-cell aspect ratio but bound costly image transfers.
+            size = (max(380, min(1200, region.width * 7)),
+                    max(280, min(800, region.height * 14)))
             if size != self.viewport:
                 self.viewport = size
                 await self.page.set_viewport_size({"width": size[0], "height": size[1]})
                 force = True
             # JPEG substantially lowers image decoding and Kitty/Sixel
             # traffic compared with frequent full-size PNG screenshots.
-            raw = await self.page.screenshot(type="jpeg", quality=82, timeout=4500)
+            raw = await self.page.screenshot(type="jpeg", quality=76, timeout=4500)
             digest = hashlib.blake2b(raw, digest_size=16).digest()
-            if force or digest != self.digest:
+            if digest != self.digest:
                 frame.image = Image.open(io.BytesIO(raw)).copy()
                 self.digest = digest
+            self._last_captured_generation = self._dirty_generation
             self.last_frame = now
         except Exception as exc:
             from .runtime_logs import record
@@ -247,15 +319,26 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.busy = False
 
     def request_capture(self):
-        """Coalesce rapid input into a prompt, non-blocking visual refresh."""
-        if self.page is None:
+        """Coalesce editor DOM and input events into a single visual refresh."""
+        self._dirty_generation += 1
+        if self.page is None or not self._editor_visible():
             return
         if self._capture_task is None or self._capture_task.done():
             self._capture_task = asyncio.create_task(self._capture_after_input())
 
     async def _capture_after_input(self):
-        await asyncio.sleep(.075)
-        await self.capture(force=True)
+        # If more input arrives during screenshot encoding, capture the final
+        # state afterward; don't spawn overlapping browser screenshots.
+        while self.page is not None and self._editor_visible():
+            await asyncio.sleep(.09)
+            generation = self._dirty_generation
+            await self.capture(force=True)
+            if generation == self._dirty_generation:
+                break
+
+    def on_resize(self, event: events.Resize):
+        # VS Code must recalculate its viewport after Kitty geometry changes.
+        self.request_capture()
 
     def point(self, event):
         frame = self.query_one("#code-server-frame")
@@ -382,6 +465,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         output_tasks = self._output_tasks
         self._output_tasks = []
         self.page = self.browser = self.driver = self.process = None
+        self._last_captured_generation = -1
+        self.digest = None
         if page:
             try:
                 await page.close()
