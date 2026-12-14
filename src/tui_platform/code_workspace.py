@@ -81,7 +81,7 @@ def discover_versions(lang, force=False):
             arch = {"x86_64":"64","aarch64":"aarch64","arm64":"arm64"}.get(platform.machine())
             subdir = {"Linux":"linux","Darwin":"osx"}.get(platform.system(),"unsupported")+"-"+str(arch)
             for f in data["files"]:
-                if f.get("attrs",{}).get("subdir") in (subdir,"noarch"):
+                if f.get("attrs",{}).get("subdir") in (subdir,"noarch") or f.get("basename","").split("/")[0] in (subdir,"noarch"):
                     candidates.add(f["version"])
         valid = []
         for v in candidates:
@@ -141,7 +141,8 @@ class CodeWorkspace(Vertical):
     #code-completion { height: auto; max-height: 7; background: #263746; color: #a5f3fc; display: none; }
     #code-status { height: 2; }
     #code-runtime-menu { height: auto; }
-    #code-runtime-options { height: auto; display: none; width: 52; max-width: 100%; background: #202e37; border: round #526575; }
+    #code-runtime-options { height: auto; max-height: 24; overflow-y: auto; display: none; width: 60; max-width: 100%; background: #202e37; border: round #526575; }
+    #code-version-page { width: 1fr; content-align: center middle; }
     #code-runtime-options Static { height: auto; }
     #code-runtime { width: 1fr; }
     """
@@ -157,6 +158,9 @@ class CodeWorkspace(Vertical):
         self.installing = False
         self.versions = {}
         self.menu_timer = None
+        self.release_versions = []
+        self.release_page = 0
+        self.release_source = ""
 
     def compose(self):
         yield Static("Code | Local files and STAC context")
@@ -191,6 +195,10 @@ class CodeWorkspace(Vertical):
                     with Vertical(id="code-runtime-options"):
                         yield Select([(label, ext) for ext,label in LANGUAGES.items()], value=".py", allow_blank=False, id="code-language")
                         yield Select([("System","system"),("Latest","latest")], value="system", allow_blank=False, id="code-version")
+                        with Horizontal():
+                            yield Button("Prev", id="code-version-prev")
+                            yield Static("0 / 0", id="code-version-page")
+                            yield Button("Next", id="code-version-next")
                         yield Button("Refresh versions", id="code-version-refresh")
                         yield Static("", id="code-version-status", markup=False)
                         yield Static("system = existing runtime; latest or numeric version = isolated install", markup=False)
@@ -230,6 +238,8 @@ class CodeWorkspace(Vertical):
 
     def load_versions(self, force=False):
         lang = self.selected_language
+        self.release_versions = []
+        self.release_page = 0
         select = self.query_one("#code-version", Select)
         current = self.versions.get(lang,"system")
         root = runtime_root(lang).parent
@@ -245,15 +255,28 @@ class CodeWorkspace(Vertical):
             versions, source = await asyncio.to_thread(discover_versions,lang,force)
             if lang != self.selected_language:
                 return
-            select = self.query_one("#code-version",Select)
-            current = select.value
-            values = list(dict.fromkeys(["system","latest",current]+versions))
-            select.set_options([(v+(" (installed)" if runtime(lang,v) else ""),v) for v in values if isinstance(v,str)])
-            if isinstance(current,str):
-                select.value = current
-            self.query_one("#code-version-status",Static).update(f"{source}: {len(versions)} releases")
+            self.release_versions = versions
+            self.release_page = 0
+            self.release_source = source
+            self.render_version_page()
         except Exception as exc:
-            self.query_one("#code-version-status",Static).update("Version lookup failed; refresh to retry.")
+            self.query_one("#code-version-status",Static).update("Lookup failed: "+type(exc).__name__+". Refresh to retry.")
+            self.query_one("#code-output",RichLog).write("Version lookup failed: "+type(exc).__name__)
+
+    def render_version_page(self):
+        select = self.query_one("#code-version",Select)
+        total = len(self.release_versions)
+        pages = max(1,(total+9)//10)
+        self.release_page = max(0,min(self.release_page,pages-1))
+        start = self.release_page*10
+        values = ["system","latest"]+self.release_versions[start:start+10]
+        current = select.value
+        select.set_options([(v+(" (installed)" if runtime(self.selected_language,v) else ""),v) for v in values])
+        select.value = current if current in values else (values[2] if len(values)>2 else "system")
+        self.query_one("#code-version-page",Static).update(f"{self.release_page+1}/{pages}")
+        self.query_one("#code-version-prev",Button).disabled = self.release_page == 0
+        self.query_one("#code-version-next",Button).disabled = self.release_page+1 >= pages
+        self.query_one("#code-version-status",Static).update(f"{self.release_source}: {start+1 if total else 0}-{min(start+10,total)} of {total} releases")
 
     def refresh_runtime(self):
         version = self.versions.get(self.selected_language, "system")
@@ -406,6 +429,9 @@ class CodeWorkspace(Vertical):
                     self.load_versions()
             elif key == "code-version-refresh":
                 self.load_versions(True)
+            elif key in ("code-version-prev","code-version-next"):
+                self.release_page += 1 if key.endswith("next") else -1
+                self.render_version_page()
             elif key in ("code-version-apply", "code-runtime-install") and not self.installing:
                 version = self.query_one("#code-version", Select).value
                 if not re.fullmatch(r"system|latest|[0-9]+(?:\.[0-9]+){0,4}", version):
