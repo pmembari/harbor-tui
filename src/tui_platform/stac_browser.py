@@ -807,14 +807,14 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: left; margin: 1 0 0 1; width: 11; height: auto; max-height: 100%; background: transparent; border: none; }
+    #stac-navigation { layer: navigation; dock: left; margin: 1 0 0 1; width: 15; height: auto; max-height: 100%; background: transparent; border: none; }
     #stac-pan-label { height: 1; width: 6; text-align: center; background: transparent; }
-    #stac-pan-step { height: 1; width: 5; border: none; padding: 0; }
-    #stac-navigation Horizontal { height: 1; background: transparent; }
+    #stac-pan-step { height: 3; width: 5; padding: 0; }
+    #stac-navigation Horizontal { height: 3; background: transparent; }
     #stac-navigation .nav-spacer { width: 1fr; background: transparent; }
     #stac-navigation .compass-north { height: 1; content-align: center middle; color: #5eead4; }
-    #stac-navigation Input { height: 1; min-height: 1; border: none !important; background: #263238; padding: 0; }
-    #stac-navigation Button { height: 1; min-height: 1; min-width: 0; width: 1fr; padding: 0; border: none !important; background: #263238; color: #e2e8f0; }
+    #stac-navigation Input { height: 3; min-height: 3; border: round #526575; background: #263238; padding: 0; }
+    #stac-navigation Button { height: 3; min-height: 3; min-width: 0; width: 1fr; padding: 0; border: round #526575; background: #263238; color: #e2e8f0; }
     #stac-navigation Button:hover { background: #40515a; color: #5eead4; }
     #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
