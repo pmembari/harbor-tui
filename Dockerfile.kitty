@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Rocky Linux 10.2 minimal native Kitty TUI with embedded code-server (no desktop dock).
-ARG ROCKY_IMAGE=rockylinux:10.2-minimal
+ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
 FROM ${ROCKY_IMAGE}
 
 ENV PYTHONUNBUFFERED=1 \
