@@ -24,7 +24,7 @@ PAGE_SIZE = 24
 
 class AppIconTile(Vertical, can_focus=True):
     DEFAULT_CSS = """
-    AppIconTile { height: 9; min-width: 13; padding: 0 1;
+    AppIconTile { height: 8; min-width: 12; padding: 0 1;
                   background: transparent; border: none;
                   align: center top; }
     AppIconTile:hover, AppIconTile:focus {
@@ -35,14 +35,14 @@ class AppIconTile(Vertical, can_focus=True):
     AppIconTile:hover .app-name, AppIconTile:focus .app-name {
         color: #a6f4f3; text-style: bold;
     }
-    /* A 10x5 cell image is square in the Kitty pixel geometry.
+    /* An 8x4 cell image is approximately square in Kitty pixel geometry.
        Keep the actual art smaller than the tappable tile. */
     AppIconTile .app-image {
-        height: 5; width: 10; min-width: 10; max-width: 10;
+        height: 4; width: 8; min-width: 8; max-width: 8;
         content-align: center middle;
     }
     AppIconTile .app-name { height: 2; width: 100%; text-align: center;
-                            color: #dbefea; }
+                            content-align: center top; color: #dbefea; }
     """
 
     def __init__(self, owner, item, **kwargs):
@@ -59,8 +59,15 @@ class AppIconTile(Vertical, can_focus=True):
         else:
             yield Static("▣", classes="app-image app-click-target")
         name = self.item["name"]
-        if len(name) > 25:
-            name = name[:22] + "…"
+        # Keep every tile label within a fixed two-line area.
+        max_chars = 17
+        if len(name) > max_chars * 2:
+            name = name[:max_chars * 2 - 1].rstrip() + "…"
+        if len(name) > max_chars:
+            split = name.rfind(" ", 0, max_chars + 1)
+            if split < max_chars // 2:
+                split = max_chars
+            name = name[:split].rstrip() + "\n" + name[split:].lstrip()
         yield Static(name, classes="app-name app-click-target", markup=False)
 
     def _activate(self):
@@ -92,7 +99,7 @@ class HostAppsCatalog(Vertical):
                                    background: #051514;
                                    layers: wallpaper icons; }
     HostAppsCatalog #apps-grid { height: auto; min-height: 8;
-                                 grid-size: 8; grid-gutter: 1 2;
+                                 grid-size: 8; grid-gutter: 1 1;
                                  background: transparent; layer: icons; }
     HostAppsCatalog #apps-actions { height: 3; }
     HostAppsCatalog #apps-actions Button { width: auto; min-width: 10; margin-right: 1; }
@@ -169,7 +176,7 @@ class HostAppsCatalog(Vertical):
         self.page = min(self.page, pages - 1)
         subset = matches[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
         grid = self.query_one("#apps-grid", Grid)
-        columns = max(2, min(10, max(1, self.size.width) // 17))
+        columns = max(2, min(10, max(1, self.size.width) // 14))
         if self._columns != columns:
             self._columns = columns
         grid.styles.grid_size_columns = columns
@@ -218,7 +225,7 @@ class HostAppsCatalog(Vertical):
                     image_widgets.first().image = enhanced
 
     def on_resize(self, event: events.Resize):
-        columns = max(2, min(9, max(1, self.size.width) // 17))
+        columns = max(2, min(10, max(1, self.size.width) // 14))
         if columns != self._columns:
             self._schedule_render()
 
