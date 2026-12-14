@@ -807,13 +807,14 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: left; margin-top: 1; width: 11; height: auto; max-height: 100%; background: #202a34; border: round #526575; margin-left: 1; }
-    #stac-pan-label { height: 1; text-align: center; }
-    #stac-pan-step { height: 1; width: 100%; border: none; padding: 0; text-align: center; }
-    #stac-navigation Horizontal { height: 1; }
+    #stac-navigation { layer: navigation; dock: left; margin: 1 0 0 1; width: 11; height: auto; max-height: 100%; background: transparent; border: none; }
+    #stac-pan-label { height: 1; width: 6; text-align: center; background: transparent; }
+    #stac-pan-step { height: 1; width: 5; border: none; padding: 0; }
+    #stac-navigation Horizontal { height: 1; background: transparent; }
+    #stac-navigation .nav-spacer { width: 1fr; background: transparent; }
     #stac-navigation .compass-north { height: 1; content-align: center middle; color: #5eead4; }
-    #stac-navigation Input { height: 1; }
-    #stac-navigation Button { height: 1; min-width: 0; width: 1fr; padding: 0; border: none; background: #263238; }
+    #stac-navigation Input { height: 1; min-height: 1; border: none !important; background: #263238; padding: 0; }
+    #stac-navigation Button { height: 1; min-height: 1; min-width: 0; width: 1fr; padding: 0; border: none !important; background: #263238; color: #e2e8f0; }
     #stac-navigation Button:hover { background: #40515a; color: #5eead4; }
     #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
@@ -830,7 +831,7 @@ class StacBrowser(Vertical):
     StacHoverMenu Button:hover { background: #40515a; }
     StacHoverMenu.menu-open { width: 16; background: #263238; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
-    #stac-zoom-label { width: 100%; height: 5; content-align: center middle; text-align: center; }
+    #stac-zoom-label { background: transparent; width: 100%; height: 5; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { layer: foreground2; dock: right; width: 48%; min-width: 32; height: 100%; margin: 0 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
@@ -961,18 +962,23 @@ class StacBrowser(Vertical):
                             with Vertical(id="stac-navigation"):
                                 yield Static("N", classes="compass-north")
                                 with Horizontal():
+                                    yield Static("", classes="nav-spacer")
                                     yield Button("↑", id="stac-map-up")
+                                    yield Static("", classes="nav-spacer")
                                 with Horizontal():
                                     yield Button("←", id="stac-map-left")
-                                    yield Button("F", id="stac-map-fit")
+                                    yield Button("⌗", id="stac-map-fit")
                                     yield Button("→", id="stac-map-right")
                                 with Horizontal():
+                                    yield Static("", classes="nav-spacer")
                                     yield Button("↓", id="stac-map-down")
+                                    yield Static("", classes="nav-spacer")
                                 with Horizontal():
                                     yield Button("−", id="stac-map-minus")
                                     yield Button("+", id="stac-map-plus")
-                                yield Static("Step°", id="stac-pan-label")
-                                yield Input(value="5", id="stac-pan-step", type="number")
+                                with Horizontal():
+                                    yield Static("Step°", id="stac-pan-label")
+                                    yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
