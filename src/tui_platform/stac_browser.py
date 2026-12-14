@@ -26,6 +26,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree, Select
 from .stac_graphic import StacGraphicInspector
+from .chromium_controls import ChromiumControlStrip
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
 MAX_BYTES = 32 * 1024 * 1024
@@ -910,6 +911,7 @@ class StacBrowser(Vertical):
             yield Static("STAC Browser  |  Read-only catalog explorer", id="stac-title")
             with Horizontal(id="stac-toolbar"):
                 yield Input(value=self.initial_url, placeholder="HTTPS STAC API or catalog.json URL", id="stac-url")
+                yield ChromiumControlStrip(self, group="stac", id="chromium-stac-controls")
                 yield Button("Open", id="stac-open-url", variant="primary")
                 yield Button("Auth ▾", id="stac-auth")
                 yield Button("Search ▾", id="stac-search-toggle")
@@ -1282,6 +1284,7 @@ class StacBrowser(Vertical):
             if not self.preload_running:
                 panel = self.query_one(StacProfiles)
                 panel.display = not panel.display
+                self.query_one("#chromium-stac-controls", ChromiumControlStrip).update_state(stacAuth=bool(panel.display))
         elif control == "stac-focus-map":
             inspector = self.query_one("#stac-inspector")
             if inspector.display:
