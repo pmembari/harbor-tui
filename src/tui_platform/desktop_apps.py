@@ -167,6 +167,8 @@ class DesktopPicker(VerticalScroll):
         with Grid(id="desktop-grid"):
             yield AppTile("Visual Studio Code","visual-studio-code",-1,True)
 
+        from .chromium_controls import ChromiumControlStrip
+        yield ChromiumControlStrip(self, group="auto", id="chromium-desktop-actions", classes="chromium-auto-row")
         yield Button("Back",id="desktop-cancel")
     def on_mount(self):
         self.query_one("#desktop-search",Input).focus()
