@@ -91,7 +91,7 @@ def test_extension_installer_repairs_old_marker_and_checks_actual_inventory(tmp_
          patch("tui_platform.code_space_setup.extensions_dir", return_value=root / "extensions"), \
          patch("tui_platform.code_space_setup._installed_extensions", return_value=set(EXTENSIONS)), \
          patch("tui_platform.code_space_setup._latest_vsix", return_value="https://example.invalid/release.vsix"), \
-         patch("tui_platform.code_space_setup.urlopen", return_value=BytesIO(b"PK" + b"0" * 25)), \
+         patch("tui_platform.code_space_setup.urlopen", side_effect=lambda *a, **k: BytesIO(b"PK" + b"0" * 25)), \
          patch("tui_platform.code_space_setup._run_extension_command") as install:
         assert install_extensions("/usr/bin/code-server") == []
     assert install.call_count == len(EOAP_EXTENSION_IDS)
