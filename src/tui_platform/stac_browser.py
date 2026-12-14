@@ -1911,10 +1911,10 @@ class StacBrowser(Vertical):
                 if url in self._graphic_seen_urls:
                     self.next_batch_url = None
                     break
-                self._graphic_seen_urls.add(url)
                 document = await fetch_stac(url, auth=self.auth)
                 if not self.is_mounted or self.document is not source_document:
                     return
+                self._graphic_seen_urls.add(url)
                 fresh = catalog_rows(document, url)
                 if not fresh:
                     self.next_batch_url = None
