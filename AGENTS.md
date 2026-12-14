@@ -10,3 +10,7 @@
 
 ## Apps launcher
 - Apps opens the installed application icon grid first. Highlight VS Code as the default tile, but never automatically launch or install VS Code, code-server, or any desktop application. Launch only after explicit user selection.
+
+## Global information and IDE configuration
+- Keep sanitized view information, logs, persistent action history and diagnostics copyable from every workspace. Never export credentials or raw subprocess output.
+- Keep runtime configuration under VS Code, not the legacy editor. Install only on explicit request. Use inline panels, never new windows for controls.
