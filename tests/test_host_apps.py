@@ -111,13 +111,13 @@ def test_apps_grid_uses_borderless_icons_and_dark_geospatial_plate():
     widget = (root / "src/tui_platform/host_apps_widget.py").read_text()
     plate = (root / "src/tui_platform/geo_apps_plate.py").read_text()
     artwork = (root / "src/tui_platform/app_icons.py").read_text()
-    assert "yield GeoAppsPlate(id=\"apps-geo-plate\")" in widget
-    assert "layers: cartography icons" in widget
+    assert 'with GeoAppsScroll(id="apps-scroll"):' in widget
+    assert "layers: wallpaper icons" in widget
     assert "layer: icons" in widget
     assert "background: transparent; border: none" in widget
-    assert "layer: cartography" in plate
-    assert "math.sin" in plate and "math.cos" in plate
-    assert 'Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))' in artwork
+    assert "class GeoAppsScroll(VerticalScroll):" in plate
+    assert "ImageOps.fit" in plate
+    assert 'Image.new("RGBA", (target, target), (0, 0, 0, 0))' in artwork
 
 
 def test_code_space_and_missing_icon_backgrounds_are_transparent():
