@@ -56,9 +56,6 @@ tasks:
   docker:run:
     desc: Run TUI Platform Docker image inside the current Kitty terminal
     interactive: true
-    preconditions:
-      - sh: test -t 0 && test -t 1
-        msg: 'Use an interactive terminal (Kitty recommended).'
     cmds:
       - docker run --rm -it -e TERM=${TERM:-xterm-kitty} -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
 
