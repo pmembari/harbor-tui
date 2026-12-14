@@ -114,7 +114,9 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                 page.set_viewport_size(size)
             page.evaluate("""a => {
                 map.jumpTo(a.camera);
-                map.setTerrain(a.camera.zoom >= 5 ? {source:'dem',exaggeration:a.exaggeration} : null);
+                const terrain = map.getTerrain();
+                if (a.camera.zoom >= 5) { if (!terrain || terrain.exaggeration !== a.exaggeration) map.setTerrain({source:'dem',exaggeration:a.exaggeration}); }
+                else if (terrain) map.setTerrain(null);
                 map.setPaintProperty('science','raster-opacity',a.opacity);
                 map.setLayoutProperty('terrain-relief','visibility',a.opacity > 0 ? 'visible' : 'none');
                 map.setPaintProperty('terrain-relief','hillshade-exaggeration',0.35 + 0.6*a.opacity);
@@ -123,7 +125,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             _sync_vectors(page, vectors)
-            return _capture(page)
+            return _capture(page, settle=False)
         except Exception:
             _close()
     p = sync_playwright().start()
@@ -194,13 +196,14 @@ def _pick_location(x, y):
     }""", [x,y])
 
 
-def _capture(page):
+def _capture(page, settle=True):
     from playwright.sync_api import TimeoutError
     try:
-        page.wait_for_function("map.areTilesLoaded() && !map.isMoving()", timeout=1800)
+        if settle:
+            page.wait_for_function("map.areTilesLoaded() && !map.isMoving()", timeout=1800)
     except TimeoutError:
         pass
-    return Image.open(io.BytesIO(page.screenshot(timeout=10000))).convert("RGB")
+    return Image.open(io.BytesIO(page.screenshot(type="jpeg", quality=85, timeout=10000))).convert("RGB")
 
 
 def _sync_vectors(page, vectors):
