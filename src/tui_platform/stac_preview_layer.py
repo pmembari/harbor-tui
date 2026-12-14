@@ -55,7 +55,7 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384):
                 palette = _classification_colors(asset, name)
                 if palette:
                     rgb = np.zeros((height, width, 3), dtype=np.uint8)
-                    raw = np.asarray(gray.filled(-99999))
+                    raw = np.asarray(gray.astype(np.int32).filled(-99999))
                     for value, color in palette.items():
                         rgb[raw == value] = color
                 else:
