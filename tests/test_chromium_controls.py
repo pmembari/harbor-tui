@@ -103,3 +103,15 @@ def test_contextual_chromium_strips_keep_native_secure_actions():
                 assert not app.query(ContextActions)
 
     asyncio.run(scenario())
+
+
+def test_chromium_toolbar_never_hides_native_buttons_before_first_frame():
+    import inspect
+    source = inspect.getsource(ChromiumControlStrip.start)
+    capture = inspect.getsource(ChromiumControlStrip.capture)
+    assert "self._frame_ready = False" in source
+    assert "self._toggle_native(False)" not in source
+    assert "self._frame_ready = True" in capture
+    assert capture.index("widget.image =") < capture.index("self._toggle_native(False)")
+    assert "self._toggle_native(True)" in capture
+    assert "stderr:chromium-controls" in capture
