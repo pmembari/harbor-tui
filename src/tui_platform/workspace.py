@@ -39,6 +39,7 @@ from .stac_browser import StacBrowser
 from .find_palette import FindPalette
 from .chromium_theme import TEXTUAL_CSS
 from .chromium_controls import ChromiumControlStrip
+from .host_apps_widget import HostAppsCatalog
 
 
 def icon_platform(name):
@@ -230,6 +231,14 @@ class PlatformWorkspace(AwsBrowser):
     #auth-feedback { height: auto; min-height: 1; color: #fbbf24; }
     #auth-key-row, #auth-secret-row, #auth-token-row { display: none; }
     #code-holder { height: 1fr; display: none; }
+    #apps-split { height: 1fr; min-height: 0; width: 100%; }
+    #apps-sidebar { width: 38%; min-width: 34; max-width: 72; height: 1fr;
+                    padding: 1; background: #19232d; border-right: solid #334455; }
+    #apps-heading { height: 1; color: #5eead4; text-style: bold; }
+    #apps-vscode { height: 3; width: 100%; margin: 1 0; }
+    #apps-description { height: auto; margin-bottom: 1; color: #a4bdc7; }
+    #code-editor-holder { width: 1fr; height: 1fr; min-height: 0; }
+    #apps-welcome { padding: 2; color: #a4bdc7; }
     #harbor-holder { height: 1fr; display: none; }
     Screen { layers: base foreground foreground2 foreground3; background: #151d25; }
     #toolbar { height: auto; }
@@ -443,9 +452,14 @@ class PlatformWorkspace(AwsBrowser):
                 yield HarborPane()
             yield StacBrowser()
             with Vertical(id="code-holder"):
-                yield Static("Apps | Select an application", id="apps-heading")
-                yield Button("VS Code | Embedded editor", id="apps-vscode")
-                yield Static("Launch the VS Code-style web editor inside Kitty. No external desktop window.", id="apps-description")
+                with Horizontal(id="apps-split"):
+                    with Vertical(id="apps-sidebar"):
+                        yield Static("Apps | Installed on Ubuntu", id="apps-heading")
+                        yield Button("VS Code | Embedded editor", id="apps-vscode")
+                        yield Static("Browse desktop, Snap and Flatpak apps.", id="apps-description")
+                        yield HostAppsCatalog()
+                    with Vertical(id="code-editor-holder"):
+                        yield Static("Select VS Code to open the embedded editor. Search installed applications in the left panel.", id="apps-welcome")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -636,10 +650,10 @@ class PlatformWorkspace(AwsBrowser):
     async def _load_code(self):
         """Show the real code-server UI inside Kitty, not an external GNOME app."""
         from .code_server_view import EmbeddedCodeServer
-        holder = self.query_one("#code-holder")
+        holder = self.query_one("#code-editor-holder")
         views = holder.query(EmbeddedCodeServer)
         if views:
-            return  # Keep the same IDE and editor state when switching tabs.
+            return  # Preserve editor and searchable host app catalog.
         await holder.remove_children()
         await holder.mount(EmbeddedCodeServer(Path.cwd()))
 
