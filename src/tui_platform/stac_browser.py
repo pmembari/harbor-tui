@@ -645,6 +645,8 @@ class StacHoverMenu(Vertical):
                 if isinstance(sibling, StacHoverMenu) and sibling is not self:
                     sibling._set_open(False)
         self.set_class(opened, "menu-open")
+        if self.parent is not None:
+            self.parent.styles.width = 16 if any(isinstance(child, StacHoverMenu) and child.has_class("menu-open") for child in self.parent.children) else 6
         for child in self.children:
             if not child.has_class("stac-menu-trigger") and not child.has_class("stac-menu-art"):
                 child.display = opened
@@ -816,7 +818,7 @@ class StacBrowser(Vertical):
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { layer: menus; dock: right; width: 16; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
+    #stac-map-controls { layer: menus; dock: right; width: 6; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
     StacHoverMenu { width: 6; height: auto; align: center top; background: #263238; border: round #46565e; }
     StacHoverMenu .stac-menu-art { width: 4; height: 2; }
     StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
