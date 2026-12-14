@@ -236,6 +236,10 @@ class PlatformWorkspace(AwsBrowser):
                     padding: 1; background: #19232d; border-right: solid #334455; }
     #apps-split.catalog-only #apps-sidebar { width: 100%; max-width: 100%; }
     #apps-split.catalog-only #code-editor-holder { display: none; }
+    #apps-split.code-space-fullscreen #apps-sidebar { display: none; }
+    #apps-split.code-space-fullscreen #code-editor-holder {
+        display: block; width: 100%; height: 1fr; min-height: 0;
+    }
     #apps-vscode { display: none; }
     #apps-heading { height: 1; color: #5eead4; text-style: bold; }
     #apps-vscode { height: 3; width: 100%; margin: 1 0; }
@@ -654,6 +658,7 @@ class PlatformWorkspace(AwsBrowser):
         """Show the real code-server UI inside Kitty, not an external GNOME app."""
         from .code_server_view import EmbeddedCodeServer
         self.query_one("#apps-split").remove_class("catalog-only")
+        self.query_one("#apps-split").add_class("code-space-fullscreen")
         holder = self.query_one("#code-editor-holder")
         holder.display = True
         views = holder.query(EmbeddedCodeServer)
@@ -661,6 +666,14 @@ class PlatformWorkspace(AwsBrowser):
             return  # Preserve editor and searchable host app catalog.
         await holder.remove_children()
         await holder.mount(EmbeddedCodeServer(Path.cwd()))
+
+    def close_code_space(self):
+        """Close the full-screen editor view without quitting Kitty or TUI Platform."""
+        split = self.query_one("#apps-split")
+        split.remove_class("code-space-fullscreen")
+        split.add_class("catalog-only")
+        self.query_one("#code-editor-holder").display = False
+        self.notify("Code Space closed. Returned to Apps.", severity="information")
 
     def action_code_platform(self):
         self.switch_platform("code")
