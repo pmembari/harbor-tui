@@ -21,7 +21,7 @@ def test_embedded_code_server_exposes_real_chromium_input_surface():
     assert 'await self.page.mouse.up' in source
     assert '"--bind-addr", f"127.0.0.1:{self.port}"' in source
     assert '"--auth", "none"' in source
-    assert "GNOME" not in source.split("class EmbeddedCodeServer", 1)[1].split('DEFAULT_CSS',1)[0]
+    assert "NativeDock(" not in source
 
 
 def test_container_installs_code_server_and_uses_unprivileged_user():
