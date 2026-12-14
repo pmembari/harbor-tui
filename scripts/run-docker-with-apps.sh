@@ -1,24 +1,42 @@
 #!/bin/sh
-# Runs only on Ubuntu inside the host Kitty PTY. Expose a read-only list of
-# app names to Docker, never the desktop session, sockets or host executables.
+# Host-side Docker launcher. Keep the invoking directory as Code Space's
+# writable workspace; no copies, file synchronization or extra user flags.
 set -eu
+
 image="${1:-tui-platform:kitty}"
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
+workspace_dir=$(pwd -P)
+
+if [ ! -d "$workspace_dir" ] || [ ! -r "$workspace_dir" ]; then
+    echo "Workspace directory is not accessible: $workspace_dir" >&2
+    exit 1
+fi
+if ! command -v docker >/dev/null 2>&1; then
+    echo "Docker is not installed on this host." >&2
+    exit 1
+fi
+
 snapshot_dir=$(mktemp -d)
-trap 'rm -rf "$snapshot_dir"' EXIT HUP INT TERM
-chmod 711 "$snapshot_dir"  # Let the unprivileged container read only the mounted JSON file.
+trap 'rm -rf "$snapshot_dir"' EXIT
+chmod 711 "$snapshot_dir"
 if command -v python3 >/dev/null 2>&1; then
     python3 "$script_dir/export-host-apps.py" > "$snapshot_dir/apps.json" || printf '[]\n' > "$snapshot_dir/apps.json"
 else
     printf '[]\n' > "$snapshot_dir/apps.json"
 fi
 chmod 644 "$snapshot_dir/apps.json"
-docker run --rm -it \
-    -v "$repo_dir:/workspace" -w /workspace \
-    -v "$snapshot_dir/apps.json:/run/tui-platform/host-apps.json:ro" \
-    -v tui-platform-code-space:/home/tui/.local/share/tui-platform \
+
+# The bind mount is the source of truth for reads/writes. Do not mount the
+# Docker socket or the host home directory. Matching UID/GID avoids files
+# being created as an unrelated container account when the directory is writable.
+exec docker run --rm -it \
+    --user "$(id -u):$(id -g)" \
+    --mount "type=bind,source=$workspace_dir,target=/workspace" \
+    --workdir /workspace \
+    --mount "type=bind,source=$snapshot_dir/apps.json,target=/run/tui-platform/host-apps.json,readonly" \
+    --mount "type=volume,source=tui-platform-code-space,target=/home/tui/.local/share/tui-platform" \
     -e TUI_PLATFORM_HOST_APPS_SNAPSHOT=/run/tui-platform/host-apps.json \
+    -e TUI_PLATFORM_WORKSPACE=/workspace \
     -e TERM=xterm-kitty -e COLORTERM=truecolor \
     -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 \
     "$image"
