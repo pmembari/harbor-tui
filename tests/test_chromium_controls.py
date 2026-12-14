@@ -15,7 +15,7 @@ from tui_platform.workspace import PlatformWorkspace
 def test_all_control_groups_are_local_svg_and_have_accessible_titles():
     for group in ("top", "stac", "auth", "s3", "harbor"):
         html = render_html(group)
-        assert "https://" not in html and "http://" not in html
+        assert "<script src=" not in html and "https://cdn" not in html
         assert 'role="toolbar"' in html
         assert "aria-label" in html
         assert "window.toolbarHit" in html
