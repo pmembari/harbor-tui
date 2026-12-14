@@ -14,6 +14,7 @@ from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Static
 
 from .app_icons import image_for_app
+from .geo_apps_plate import GeoAppsPlate
 from .host_apps import list_applications, launch_host_application
 
 PAGE_SIZE = 48
@@ -22,9 +23,15 @@ PAGE_SIZE = 48
 class AppIconTile(Vertical, can_focus=True):
     DEFAULT_CSS = """
     AppIconTile { height: 10; min-width: 13; padding: 0 1;
-                  background: transparent; border: round transparent; }
-    AppIconTile:hover, AppIconTile:focus { background: #233848;
-                                           border: round #4aaac6; }
+                  background: transparent; border: none; }
+    AppIconTile:hover, AppIconTile:focus {
+        background: transparent;
+        border: none;
+        color: #a6f4f3;
+    }
+    AppIconTile:hover .app-name, AppIconTile:focus .app-name {
+        color: #a6f4f3; text-style: bold;
+    }
     AppIconTile .app-image { height: 6; width: 100%; content-align: center middle; }
     AppIconTile .app-name { height: 2; width: 100%; text-align: center;
                             color: #e0edf5; }
@@ -61,12 +68,18 @@ class AppIconTile(Vertical, can_focus=True):
 
 class HostAppsCatalog(Vertical):
     DEFAULT_CSS = """
-    HostAppsCatalog { height: 1fr; min-height: 0; width: 100%; }
-    HostAppsCatalog #apps-search { height: 3; margin-bottom: 1; }
+    HostAppsCatalog { height: 1fr; min-height: 0; width: 100%;
+                      background: #0b1420; }
+    HostAppsCatalog #apps-search { height: 3; margin-bottom: 1;
+                                   background: #152535; border: round #345566;
+                                   color: #e4f6fa; }
     HostAppsCatalog #apps-scroll { height: 1fr; min-height: 8;
-                                   overflow-y: auto; overflow-x: hidden; }
+                                   overflow-y: auto; overflow-x: hidden;
+                                   background: #0b1420;
+                                   layers: cartography icons; }
     HostAppsCatalog #apps-grid { height: auto; min-height: 8;
-                                 grid-size: 6; grid-gutter: 1 1; }
+                                 grid-size: 6; grid-gutter: 1 1;
+                                 background: transparent; layer: icons; }
     HostAppsCatalog #apps-actions { height: 3; }
     HostAppsCatalog #apps-actions Button { width: auto; min-width: 10; margin-right: 1; }
     HostAppsCatalog #apps-catalog-status { height: auto; min-height: 1;
@@ -84,6 +97,7 @@ class HostAppsCatalog(Vertical):
     def compose(self) -> ComposeResult:
         yield Input(placeholder="Search apps · Calculator, QGIS, Firefox, Snap...", id="apps-search")
         with VerticalScroll(id="apps-scroll"):
+            yield GeoAppsPlate(id="apps-geo-plate")
             yield Grid(id="apps-grid")
         with Horizontal(id="apps-actions"):
             yield Button("Open selected", id="apps-launch", variant="primary")
