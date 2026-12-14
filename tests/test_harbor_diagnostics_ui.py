@@ -37,21 +37,21 @@ def test_transport_errors_have_human_readable_guidance():
     assert "network connection" in describe_error(httpx.ReadError("broken", request=request))
 
 
-@pytest.mark.asyncio
-async def test_disconnected_registry_explorer_renders_connect_instead_of_crashing():
+def test_disconnected_registry_explorer_renders_connect_instead_of_crashing():
+    import asyncio
     from textual.app import App
 
-    class TestApp(App):
-        def compose(self):
-            yield RegistryExplorer(None)
+    async def scenario():
+        app = App()
+        async with app.run_test() as pilot:
+            app.push_screen(RegistryExplorer(None))
+            await pilot.pause()
+            assert "Not connected" in str(app.query_one("#registry-tree").root.label)
+            assert app.query_one("#advanced-query").disabled
+            assert not app.query_one("#explorer-connect").disabled
+            assert "not connected" in str(app.query_one("#explorer-status").render()).lower()
 
-    app = TestApp()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        assert "Not connected" in str(app.query_one("#registry-tree").root.label)
-        assert app.query_one("#advanced-query").disabled
-        assert not app.query_one("#explorer-connect").disabled
-        assert "not connected" in str(app.query_one("#explorer-status").render()).lower()
+    asyncio.run(scenario())
 
 
 def test_explorer_and_commands_guard_missing_client():
