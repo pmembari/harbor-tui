@@ -1,77 +1,74 @@
 # syntax=docker/dockerfile:1
-# Kitty-compatible TUI Platform image. Run with docker run -it from host Kitty.
-FROM python:3.12-slim
+# Rocky Linux 9 native Kitty TUI with embedded code-server (no desktop dock).
+ARG ROCKY_IMAGE=rockylinux:9-minimal
+FROM ${ROCKY_IMAGE}
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TERM=xterm-kitty \
     TUI_PLATFORM_TERMINAL_READY=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
-# Playwright ships a Node binary that requires libatomic.so.1.
-# Install it before invoking playwright's browser/dependency installer.
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends libatomic1 ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
+# Playwright's install --with-deps is Debian/Ubuntu-oriented. On Rocky Linux,
+# install Chromium's native shared libraries via microdnf instead.
+RUN microdnf -y update && \
+    microdnf -y install \
+      python3.12 python3.12-pip \
+      ca-certificates curl tar gzip shadow-utils \
+      libatomic libstdc++ \
+      alsa-lib atk at-spi2-atk cairo cups-libs \
+      gtk3 glib2 nss nspr \
+      libX11 libXcomposite libXdamage libXext libXfixes libXrandr \
+      libxcb libxkbcommon libdrm mesa-libgbm \
+      pango fontconfig liberation-fonts && \
+    microdnf clean all
 
 WORKDIR /app
-
-# Playwright installs its matching browser and Linux dependencies at build time.
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
-RUN python -m pip install --no-cache-dir '.[stac-gui]' && \
-    python -m playwright install --with-deps chromium && \
+RUN python3.12 -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' && \
+    /opt/venv/bin/python -m playwright install chromium && \
+    chmod -R a+rX /ms-playwright && \
     tui-platform --help
 
-# code-server is the browser-based VS Code editor shown inside the TUI Apps pane.
-# Unlike the Electron desktop package, this is rendered by headless Chromium.
+# The default Apps > VS Code implementation renders this web IDE inside Kitty
+# via headless Chromium; it does not spawn an external GNOME/Electron window.
 ARG INSTALL_CODE_SERVER=true
 RUN case "$INSTALL_CODE_SERVER" in \
       true) \
-        apt-get update && \
-        apt-get install -y --no-install-recommends curl tar && \
         curl -fsSL https://code-server.dev/install.sh -o /tmp/install-code-server.sh && \
         sh /tmp/install-code-server.sh --method=standalone --prefix=/usr/local && \
         rm -f /tmp/install-code-server.sh && \
-        code-server --version && \
-        rm -rf /var/lib/apt/lists/* ;; \
+        code-server --version ;; \
       false) ;; \
       *) echo "INSTALL_CODE_SERVER must be true or false" >&2; exit 2 ;; \
     esac
 
-# Optional newest VS Code Stable .deb from Microsoft's signed APT repository.
-# This installs the official "code" binary for tooling/experiments only.
-# Microsoft does not support running the full desktop editor inside Linux containers.
+# Optional desktop VS Code RPM for experiments; not used by embedded Apps.
 ARG INSTALL_VSCODE=false
 RUN case "$INSTALL_VSCODE" in \
       true) \
-        apt-get update && \
-        apt-get install -y --no-install-recommends curl gnupg && \
-        curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | \
-          gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft.gpg && \
-        printf '%s\n' \
-          'Types: deb' \
-          'URIs: https://packages.microsoft.com/repos/code' \
-          'Suites: stable' \
-          'Components: main' \
-          'Architectures: amd64 arm64 armhf' \
-          'Signed-By: /usr/share/keyrings/microsoft.gpg' \
-          > /etc/apt/sources.list.d/vscode.sources && \
-        apt-get update && \
-        apt-get install -y --no-install-recommends code && \
-        rm -rf /var/lib/apt/lists/* ;; \
+        curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /tmp/microsoft.asc && \
+        rpm --import /tmp/microsoft.asc && \
+        printf '%s\n' '[code]' 'name=Visual Studio Code' \
+          'baseurl=https://packages.microsoft.com/yumrepos/vscode' \
+          'enabled=1' 'gpgcheck=1' \
+          'gpgkey=https://packages.microsoft.com/keys/microsoft.asc' \
+          > /etc/yum.repos.d/vscode.repo && \
+        microdnf -y install code && \
+        microdnf clean all && \
+        rm -f /tmp/microsoft.asc ;; \
       false) ;; \
       *) echo "INSTALL_VSCODE must be true or false" >&2; exit 2 ;; \
     esac
 
-# Do not run VS Code-derived tools as root, and keep the sample workspace
-# writable. Task mounts the host working directory at /workspace.
-RUN useradd --create-home --uid 1000 tui && mkdir -p /workspace && \
+RUN useradd --create-home --uid 1000 tui && \
+    mkdir -p /workspace && \
     chown -R tui:tui /workspace
 USER tui
 ENV HOME=/home/tui
 WORKDIR /workspace
 
-# The host Kitty terminal interprets the images written through the TTY.
-# Do not launch a second terminal or GNOME Shell inside Docker.
 ENTRYPOINT ["tui-platform"]
