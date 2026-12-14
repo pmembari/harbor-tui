@@ -40,6 +40,7 @@ from .aoi import export_aoi, polygon_overlay, to_wkt, from_wkt
 from .raster_render import PALETTE_NAMES, render as render_raster, pixel_image
 
 from ..harbor.support import CopyableInput
+from ..chromium_controls import ChromiumControlStrip
 
 try:
     from textual_image.widget import TGPImage, SixelImage
@@ -257,6 +258,7 @@ class AwsLogin(SafeDiagnostics, App):
         with VerticalScroll(id="home-panel"):
             yield Static("AWS authentication", id="heading")
             with Horizontal(classes="row"):
+                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-0", classes="chromium-auto-row")
                 yield Button("Previous connection", id="history-next")
                 yield Button("Clear history", id="history-clear")
             yield Static("AWS CLI profile (~/.aws/config and ~/.aws/credentials; blank uses default chain)")
@@ -275,12 +277,14 @@ class AwsLogin(SafeDiagnostics, App):
             yield CopyableInput(id="session-token", password=True)
             yield Static("", id="profiles", markup=False)
             with Horizontal(classes="row"):
+                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-1", classes="chromium-auto-row")
                 yield Button("Connect", id="connect", variant="primary")
                 yield Button("AWS configure", id="configure")
                 yield Button("SSO login", id="sso")
                 yield Button("Cancel", id="cancel")
             yield Static("Leave keys blank to reuse aws configure credentials. AWS configure opens the native CLI.", id="auth-status", markup=False)
             with Horizontal(classes="row"):
+                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-2", classes="chromium-auto-row")
                 yield Button("Copy view", id="diagnostic-copy")
                 yield Button("Save report", id="diagnostic-save")
         yield Footer()
@@ -412,6 +416,7 @@ class TransferDialog(ModalScreen):
             yield CopyableInput(value=self.destination, id="destination")
             yield Static("Existing destinations are not overwritten. Confirm to execute.", markup=False)
             with Horizontal(classes="row"):
+                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-3", classes="chromium-auto-row")
                 yield Button("Confirm", id="confirm-transfer", variant="primary")
                 yield Button("Cancel", id="cancel-transfer")
 
@@ -753,6 +758,7 @@ class AwsBrowser(App):
             yield Static(self._connection_label(), id="status", markup=False)
             yield Static("Buckets", id="path", markup=False)
             with Horizontal(classes="row"):
+                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-4", classes="chromium-auto-row")
                 yield CopyableInput(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Bucket or s3://bucket/prefix", id="open-bucket-name")
                 yield Button("Open", id="open-bucket", variant="primary")
             with Horizontal(classes="command-row"):
@@ -803,6 +809,7 @@ class AwsBrowser(App):
                             yield Static("", id="aoi-status", markup=False)
                             yield CopyableInput(placeholder="Local output GeoTIFF path", id="aoi-output")
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-5", classes="chromium-auto-row")
                                 control = Button("Export AOI", id="raster-aoi-export", variant="primary")
                                 control.tooltip = "Export the selected area of interest."
                                 yield control
@@ -825,6 +832,7 @@ class AwsBrowser(App):
                             control.tooltip = "Drag to adjust scientific raster opacity; release to apply."
                             yield control
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-6", classes="chromium-auto-row")
                                 control = Button("OSM", id="raster-provider-osm")
                                 control.tooltip = "Select OpenStreetMap streets and geographic features."
                                 yield control
@@ -838,6 +846,7 @@ class AwsBrowser(App):
                                 control.tooltip = "Select VIIRS true-color imagery for the chosen date."
                                 yield control
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-7", classes="chromium-auto-row")
                                 control = Button("Railway network", id="raster-provider-railway")
                                 control.tooltip = "Select OpenRailwayMap railway infrastructure overlay."
                                 yield control
@@ -851,6 +860,7 @@ class AwsBrowser(App):
                             yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
                         with Collapsible(title="Raster filtering", collapsed=True):
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-8", classes="chromium-auto-row")
                                 control = Input(placeholder="Show values greater than…", id="raster-threshold-value")
                                 control.tooltip = "Enter a numeric threshold; only values strictly above it are displayed."
                                 yield control
@@ -884,6 +894,7 @@ class AwsBrowser(App):
                             control.tooltip = "Open or update the 3D map at the entered zoom percentage."
                             yield control
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-9", classes="chromium-auto-row")
                                 control = Button("Load DEM", id="raster-terrain-load")
                                 control.tooltip = "Load elevation data for the current view."
                                 yield control
@@ -891,6 +902,7 @@ class AwsBrowser(App):
                                 control.tooltip = "Cycle terrain visualization surfaces."
                                 yield control
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-10", classes="chromium-auto-row")
                                 control = Button("Rotate", id="raster-terrain-rotate")
                                 control.tooltip = "Change the camera bearing around the terrain."
                                 yield control
@@ -906,6 +918,7 @@ class AwsBrowser(App):
                             yield Static("No DEM loaded", id="terrain-status", markup=False)
                         with Collapsible(title="Display settings", collapsed=True):
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-11", classes="chromium-auto-row")
                                 control = Button("Band −", id="raster-band-prev")
                                 control.tooltip = "Display the previous raster band."
                                 yield control
@@ -919,6 +932,7 @@ class AwsBrowser(App):
                                 control.tooltip = "Select the next raster color palette."
                                 yield control
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-12", classes="chromium-auto-row")
                                 control = Button("Contrast −", id="raster-stretch-down")
                                 control.tooltip = "Decrease percentile contrast stretch."
                                 yield control
@@ -926,6 +940,7 @@ class AwsBrowser(App):
                                 control.tooltip = "Increase percentile contrast stretch."
                                 yield control
                             with Horizontal(classes="raster-row"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-13", classes="chromium-auto-row")
                                 control = Button("Renderer: Classic", id="raster-renderer")
                                 control.tooltip = "Cycle available terminal graphics renderers."
                                 yield control
@@ -946,6 +961,7 @@ class AwsBrowser(App):
                 with Vertical(id="raster-inspector"):
                     yield Static("RASTER EDITOR  |  GeoKit", id="raster-header")
                     with Horizontal(id="editor-tabs"):
+                        yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-14", classes="chromium-auto-row")
                         control = Button("Raster", id="editor-raster", classes="active")
                         control.tooltip = "Raster map and visualization controls."
                         yield control
@@ -958,6 +974,7 @@ class AwsBrowser(App):
                     with Horizontal(id="gis-workspace"):
                         with Vertical(id="raster-map-pane"):
                             with Horizontal(id="map-controller"):
+                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-15", classes="chromium-auto-row")
                                 for label, key, tip in [
                                     ("−","zoom-out","Zoom out"),("+","zoom-in","Zoom in"),
                                     ("←","pan-left","Pan west"),("→","pan-right","Pan east"),
@@ -975,6 +992,7 @@ class AwsBrowser(App):
         yield PaneDivider("y", id="split-y")
         with Vertical(id="bottom-panel"):
             with Horizontal(id="panel-tabs"):
+                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-16", classes="chromium-auto-row")
                 yield Button("Terminal", id="panel-terminal")
                 yield Button("Logs", id="panel-logs", classes="active")
                 yield Button("Expand 50%", id="panel-expand")
