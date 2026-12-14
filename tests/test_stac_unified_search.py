@@ -67,7 +67,7 @@ def test_combined_location_dates_cloud_and_collection_item_search():
                 assert browser.map_doc["features"][0]["id"]=="scene-1"
                 assert (tuple(browser.map_center),browser.map_zoom,browser.map_percent)==camera
                 assert "1 matched" in browser.query_one("#stac-search-progress",Static).renderable
-                assert not browser.query_one("#stac-search-cancel").disabled is False
+                assert browser.query_one("#stac-search-cancel").disabled
     asyncio.run(scenario())
 
 
