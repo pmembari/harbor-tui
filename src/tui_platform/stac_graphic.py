@@ -69,6 +69,17 @@ details[open]>summary:before{transform:rotate(90deg)}
 .actions{padding-top:6px;border-top:1px solid var(--line)}.actions button{flex:1;padding:8px 5px;font-size:12px}
 .actions .primary{background:#d9e8e9;color:#14252f;font-weight:700}
 .small{font-size:10px;color:var(--muted)}.error{color:#ffb48e}
+.asset-render{padding:9px 10px 11px;border-top:1px solid #38505a;display:flex;flex-direction:column;gap:7px}
+.asset-render .asset-actions{display:flex;gap:5px}
+.asset-render button{flex:1;font-size:11px;padding:6px;border-radius:8px}
+.asset-render select{background:#172630;border:1px solid #536671;color:#f5fbfc;border-radius:7px;padding:6px;min-width:0;flex:1;font-size:11px}
+.asset-render input[type=range]{accent-color:#5eead4;width:100%}
+.asset-render .asset-style{display:flex;align-items:center;gap:6px}
+.asset-render .asset-visual{margin-top:5px;max-width:100%;border-radius:8px;display:none}
+.asset-render .asset-visual[src]{display:block}
+.asset-render .asset-status{font-size:10px;color:#a8c4cc}
+.asset-render .asset-shades{display:flex;width:100%;height:7px;border-radius:4px;overflow:hidden}
+.asset-render .asset-shades span{flex:1}
 ::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:#58717c;border-radius:6px}
 @media(max-width:450px){body{font-size:11px}.shell{padding:6px;gap:5px}.content{gap:5px}.heading{padding:6px}.item{padding:5px 3px;gap:4px}.thumb{width:26px;height:28px}.item-name{font-size:10px}.sections{padding:3px}summary{padding:7px 5px}.detail-top{padding:7px 5px}.footer{gap:4px}.actions button{font-size:10px;padding:6px 3px}}
 </style></head><body>
@@ -130,6 +141,61 @@ function chart(parent,hist){let counts=hist&&hist.buckets;if(!Array.isArray(coun
  const ctx=canvas.getContext("2d");let max=Math.max(1,...counts.filter(Number.isFinite));
  counts.forEach((v,i)=>{const h=60*Math.max(0,v)/max;ctx.fillStyle="#5ce2d0";ctx.fillRect(i*260/counts.length,65-h,Math.max(1,260/counts.length-.5),h);});return true;
 }
+function assetPanel(parent,item,key){
+ const assets=item.details&&item.details.assets||{};
+ const container=el("details");const cache=key+"/Assets";container.open=expanded[cache]===undefined?true:expanded[cache];
+ container.appendChild(el("summary",null,"Assets ("+Object.keys(assets).length+")"));
+ const host=el("div","section-body");container.appendChild(host);parent.appendChild(container);
+ function fill(){
+  if(host.childElementCount)return;
+  for(const [name,asset] of Object.entries(assets)){
+   if(!asset||typeof asset!=="object")continue;
+   const media=String(asset.type||"").toLowerCase();
+   const path=String(asset.href||"").split("?")[0].toLowerCase();
+   const cog=media.includes("tiff")||media.includes("geotiff")||/\\.tiff?$/.test(path);
+   const itemKey=cache+"/"+name;
+   const row=el("details","nested asset-entry");row.open=expanded[itemKey]===true;
+   row.appendChild(el("summary",null,name+" · "+(cog?"COG / GeoTIFF":"Asset")));
+   const body=el("div","section-body");row.appendChild(body);
+   if(cog){
+    const tools=el("div","asset-render");
+    const line=el("div","asset-style");line.appendChild(el("span","small","Palette"));
+    const picker=el("select","asset-palette");
+    for(const [label,value] of [["Grayscale","gray"],["Red intensity","red"],["Viridis","viridis"],["Terrain","terrain"]]){
+     const option=el("option",null,label);option.value=value;picker.appendChild(option);
+    }
+    line.appendChild(picker);tools.appendChild(line);
+    const colors=el("div","asset-shades");tools.appendChild(colors);
+    function swatch(){
+     const ramps={gray:["#000000","#555555","#aaaaaa","#ffffff"],red:["#000000","#530000","#ba1111","#ffcccc"],
+     viridis:["#440154","#31688e","#35b779","#fde725"],terrain:["#3068aa","#6aaa61","#eee3bd","#ffffff"]};
+     colors.replaceChildren();for(const color of ramps[picker.value]){const bar=el("span");bar.style.background=color;colors.appendChild(bar);}
+    }
+    picker.onchange=()=>{swatch();window.__stacDirty=true;};swatch();
+    const op=el("input");op.type="range";op.min="0";op.max="100";op.value="80";
+    const caption=el("div","small","Opacity 80%");
+    op.oninput=()=>{caption.textContent="Opacity "+op.value+"%";window.__stacDirty=true;};
+    tools.appendChild(caption);tools.appendChild(op);
+    const actions=el("div","asset-actions");
+    for(const [label,type] of [["Preview","asset-preview"],["Render on map","asset-layer"]]){
+     const button=el("button",null,label);button.dataset.stacAction=type;
+     button.dataset.stacIndex=String(item.index);button.dataset.stacAsset=name;
+     button.onclick=e=>{e.stopPropagation();send(type,{index:item.index,asset:name,palette:picker.value,opacity:Number(op.value)/100});};
+     actions.appendChild(button);
+    }
+    tools.appendChild(actions);
+    const status=el("div","asset-status","Small HTTP-range COG overview. Requires valid CRS.");
+    status.dataset.assetStatus=name;tools.appendChild(status);
+    const image=el("img","asset-visual");image.alt="Preview of "+name;image.dataset.assetPreview=name;tools.appendChild(image);
+    body.appendChild(tools);
+   }
+   renderValue(body,asset,itemKey,1);row.addEventListener("toggle",()=>{expanded[itemKey]=row.open;window.__stacDirty=true;});
+   host.appendChild(row);
+  }
+ }
+ container.addEventListener("toggle",()=>{expanded[cache]=container.open;if(container.open)fill();window.__stacDirty=true;});
+ if(container.open)fill();
+}
 function renderInspector(){
  const host=byId("inspector");host.replaceChildren();
  const item=data.items.find(x=>x.index===data.selected)||data.items[0];
@@ -149,7 +215,7 @@ function renderInspector(){
  section(sections,"Overview",overview,key+"/Overview",true);
  section(sections,"Properties",props,key+"/Properties",false);
  section(sections,"Geometry & CRS",{geometry:doc.geometry,bbox:doc.bbox,projection:Object.fromEntries(Object.entries(props).filter(([k])=>k.startsWith("proj:")))},key+"/Geometry",false);
- section(sections,"Assets",doc.assets||{} ,key+"/Assets",false);
+ assetPanel(sections,item,key);
  const stats={};const histogram={};
  for(const [name,asset] of Object.entries(doc.assets||{})){if(!asset||typeof asset!=="object")continue;
  const bands=asset["raster:bands"]||asset["eo:bands"]||[];
@@ -226,6 +292,15 @@ function updateLabels(){
  byId("layer").textContent=data.layerLoading?"Loading layer…":data.layerActive?"Hide imagery":"◈ Map layer";
  byId("layer").disabled=!!data.layerLoading||!data.items.some(x=>x.kind==="Item");
 }
+window.stacShowAssetPreview=(name,png,error)=>{
+ const images=Array.from(document.querySelectorAll(".asset-visual"));
+ const image=images.find(e=>e.dataset.assetPreview===name);
+ if(image && png)image.src=png;
+ const statuses=Array.from(document.querySelectorAll(".asset-status"));
+ const status=statuses.find(e=>e.dataset.assetStatus===name);
+ if(status)status.textContent=error||(png?"Georeferenced raster overview loaded.":"Preview unavailable.");
+ window.__stacDirty=true;
+};
 window.__stacDirty=true;
 window.stacSet=(payload)=>{
  const key=String(payload.page)+"|"+payload.items.map(x=>String(x.href)+"#"+String(x.kind)).join("|");
@@ -256,6 +331,12 @@ window.stacHit = coords => {
  if(node.dataset.stacPage!==undefined)action.page=Number(node.dataset.stacPage);
  if(action.type==="jump"){action.type="page";action.page=Number(byId("jump").value);}
  if(action.type==="layer")action.index=data.selected;
+ if(action.type==="asset-layer"||action.type==="asset-preview"){
+  action.asset=node.dataset.stacAsset;
+  const box=node.closest(".asset-render");
+  action.palette=box?.querySelector(".asset-palette")?.value||"gray";
+  action.opacity=Number(box?.querySelector('input[type="range"]')?.value||80)/100;
+ }
  return action;
 };
 for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","layer"],["clear","clear"],["sort","sort"],["go","jump"]]){
