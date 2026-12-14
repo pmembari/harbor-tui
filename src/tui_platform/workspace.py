@@ -634,23 +634,14 @@ class PlatformWorkspace(AwsBrowser):
             self.run_worker(self._load_code(), group="code-load", exclusive=True)
 
     async def _load_code(self):
-        from .native_dock import NativeDock
-        from .desktop_apps import DesktopPicker
-        from pathlib import Path
+        """Show the real code-server UI inside Kitty, not an external GNOME app."""
+        from .code_server_view import EmbeddedCodeServer
         holder = self.query_one("#code-holder")
-        docks = holder.query(NativeDock)
-        if docks:
-            dock = docks.first()
-            # Returning to Apps must restore the existing attached application,
-            # not mount another picker and hide a running VS Code session.
-            if not dock.ready and not dock.query(DesktopPicker):
-                await dock.mount(DesktopPicker(dock))
-            elif dock.ready:
-                dock.last = None
-                dock.run_worker(dock.sync(), group="dock-return-sync", exclusive=True)
-            return
+        views = holder.query(EmbeddedCodeServer)
+        if views:
+            return  # Keep the same IDE and editor state when switching tabs.
         await holder.remove_children()
-        await holder.mount(NativeDock(Path.cwd(), picker_only=True))
+        await holder.mount(EmbeddedCodeServer(Path.cwd()))
 
     async def _install_code(self):
         button = self.query_one("#code-install", Button)
