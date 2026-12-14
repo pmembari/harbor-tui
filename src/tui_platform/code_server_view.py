@@ -55,6 +55,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._error = None
         self._output_tasks = []
         self._last_mouse = 0.0
+        self._capture_task = None
 
     def compose(self):
         from textual.containers import Horizontal
@@ -62,6 +63,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         with Horizontal(id="code-server-toolbar"):
             yield Static("code-server | Embedded IDE", id="code-server-state")
             yield Button("Reload", id="code-server-reload")
+            yield Button("Copy direct URL", id="code-server-direct-url",
+                         disabled=bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT")
+                                       or Path("/.dockerenv").exists()))
             yield Button("Restart", id="code-server-restart")
             yield Button("Close Code Space", id="code-server-close", variant="error")
         backend = native_backend()
@@ -77,7 +81,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             status.first().update(message)
 
     def on_mount(self):
-        self.set_interval(0.35, self.capture)
+        # Idle frames need not consume terminal bandwidth at 3 FPS.
+        # Pointer and keyboard actions request a fresh frame immediately.
+        self.set_interval(0.8, self.capture)
         self.run_worker(self.start(), group="code-server-start", exclusive=True)
 
     async def start(self):
@@ -113,12 +119,13 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             # immediately. Extension downloads and three optional EO tools
             # must never delay the first editor frame.
             configure_code_space()
-            self.run_worker(
-                self._setup_code_space(executable),
-                group="code-space-extensions", exclusive=True, exit_on_error=False,
-            )
             self.port = local_port()
             env = dict(os.environ)
+            from .code_space_setup import code_space_tools_bin
+            # The editor's integrated terminal and extension host must find
+            # installed CWL/rasterio/Transpiler-Mate tools without pip in the
+            # main application interpreter.
+            env["PATH"] = str(code_space_tools_bin()) + os.pathsep + env.get("PATH", "")
             # Never pick up external code-server config that could bind publicly.
             # Loopback-only, no-auth is acceptable for this per-session local
             # application; do not expose this port via Docker -p.
@@ -158,6 +165,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 raise RuntimeError("code-server did not become ready on localhost")
             self._status("code-server | Embedded | Ctrl+Shift+P: Command Palette")
             await self.capture(force=True)
+            # Avoid competing for CPU/network with Chromium's initial load.
+            # Extension setup runs only after the editor can be used.
+            self.run_worker(
+                self._setup_code_space(executable),
+                group="code-space-extensions", exclusive=True, exit_on_error=False,
+            )
         except Exception as exc:
             self._error = type(exc).__name__ + ": " + str(exc)[:160]
             self._status("Embedded code-server failed: " + self._error)
@@ -206,7 +219,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         if self.busy or not self.page or not self.display or not self.parent or not self.parent.display:
             return
         now = time.monotonic()
-        if not force and now - self.last_frame < .35:
+        if not force and now - self.last_frame < .8:
             return
         self.busy = True
         try:
@@ -214,13 +227,15 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             region = frame.content_region
             if region.width < 5 or region.height < 3:
                 return
-            size = (max(380, min(1600, region.width * 8)),
-                    max(280, min(1100, region.height * 16)))
+            size = (max(380, min(1440, region.width * 8)),
+                    max(280, min(960, region.height * 16)))
             if size != self.viewport:
                 self.viewport = size
                 await self.page.set_viewport_size({"width": size[0], "height": size[1]})
                 force = True
-            raw = await self.page.screenshot(type="png", timeout=6000)
+            # JPEG substantially lowers image decoding and Kitty/Sixel
+            # traffic compared with frequent full-size PNG screenshots.
+            raw = await self.page.screenshot(type="jpeg", quality=82, timeout=4500)
             digest = hashlib.blake2b(raw, digest_size=16).digest()
             if force or digest != self.digest:
                 frame.image = Image.open(io.BytesIO(raw)).copy()
@@ -231,6 +246,17 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             record("stderr:code-server-capture", type(exc).__name__ + ": " + str(exc)[:120])
         finally:
             self.busy = False
+
+    def request_capture(self):
+        """Coalesce rapid input into a prompt, non-blocking visual refresh."""
+        if self.page is None:
+            return
+        if self._capture_task is None or self._capture_task.done():
+            self._capture_task = asyncio.create_task(self._capture_after_input())
+
+    async def _capture_after_input(self):
+        await asyncio.sleep(.075)
+        await self.capture(force=True)
 
     def point(self, event):
         frame = self.query_one("#code-server-frame")
@@ -251,6 +277,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             try:
                 await self.page.mouse.move(*pos)
                 await self.page.mouse.down(button="left" if event.button == 1 else "right")
+                self.request_capture()
             except Exception:
                 pass
 
@@ -264,6 +291,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._last_mouse = now
         try:
             await self.page.mouse.move(*pos)
+            if self._pressed:
+                self.request_capture()
         except Exception:
             pass
 
@@ -279,6 +308,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 if pos is not None:
                     await self.page.mouse.move(*pos)
                 await self.page.mouse.up(button="left" if pressed[1] == 1 else "right")
+                self.request_capture()
             except Exception:
                 pass
 
@@ -291,6 +321,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         try:
             await self.page.mouse.move(*pos)
             await self.page.mouse.wheel(0, delta)
+            self.request_capture()
         except Exception:
             pass
 
@@ -301,7 +332,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         await self._scroll(event, -125)
 
     async def on_key(self, event: events.Key):
-        if self.page is None or event.key in ("escape", "ctrl+q"):
+        if self.page is None or event.key == "ctrl+q":
             return
         event.stop()
         event.prevent_default()
@@ -309,6 +340,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             x in event.key for x in ("ctrl+", "alt+", "meta+")
         ):
             await self.page.keyboard.type(event.character)
+            self.request_capture()
             return
         aliases = {"ctrl": "Control", "alt": "Alt", "meta": "Meta", "shift": "Shift",
                    "enter": "Enter", "backspace": "Backspace", "tab": "Tab",
@@ -321,13 +353,20 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                    "f12": "F12"}
         try:
             await self.page.keyboard.press("+".join(aliases.get(k, k) for k in event.key.split("+")))
+            self.request_capture()
         except Exception:
             pass
 
     async def on_button_pressed(self, event: Button.Pressed):
-        if event.button.id not in ("code-server-reload", "code-server-restart", "code-server-close"):
+        if event.button.id not in ("code-server-reload", "code-server-restart",
+                                   "code-server-close", "code-server-direct-url"):
             return
         event.stop()
+        if event.button.id == "code-server-direct-url":
+            if self.page is not None and not event.button.disabled:
+                self.app.copy_to_clipboard(f"http://127.0.0.1:{self.port}/")
+                self.app.notify("Local code-server URL copied. Open in a host browser for native IDE interaction.")
+            return
         if event.button.id == "code-server-close":
             # Closing the view must not quit Kitty or terminate the TUI.
             # The editor stays mounted, preserving open files across tabs.
@@ -343,6 +382,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.run_worker(self.start(), group="code-server-start", exclusive=True)
 
     async def stop(self):
+        if self._capture_task is not None:
+            self._capture_task.cancel()
+            self._capture_task = None
         page, browser, driver, process = self.page, self.browser, self.driver, self.process
         output_tasks = self._output_tasks
         self._output_tasks = []
