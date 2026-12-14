@@ -25,7 +25,8 @@ def selected_candidates(item: dict, item_url: str, source: str = "auto") -> list
     if source in ("thumbnail", "overview"):
         expected = source
         return [c for c in options if c["kind"] == "image" and any(
-            expected in (str(k).lower(), *(str(role).lower() for role in a.get("roles") or []))
+            expected in (str(k).lower(), str(a.get("rel", "")).lower(),
+                         *(str(role).lower() for role in a.get("roles") or []))
             for k, a, _ in c["assets"])]
     if source == "renders":
         return [c for c in options if c["kind"] == "raster" and c.get("render", {}).get("name")]
