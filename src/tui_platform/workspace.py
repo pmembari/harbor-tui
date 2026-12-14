@@ -261,6 +261,8 @@ class PlatformWorkspace(AwsBrowser):
         Binding(load_shortcuts()["aws_platform"], "aws_platform", "S3"),
         Binding(load_shortcuts()["code_platform"], "code_platform", "Code"),
         Binding(load_shortcuts()["stac_platform"], "stac_platform", "STAC"),
+        Binding("ctrl+alt+l", "show_logs", "Logs"),
+        Binding("ctrl+alt+shift+l", "copy_logs", "Copy logs"),
         Binding(load_shortcuts()["toggle_auth"], "toggle_auth", "Authentication"),
         Binding("m", "harbor_manage", "Harbor operations"),
         Binding("t", "harbor_tree", "Harbor tree"),
@@ -288,6 +290,16 @@ class PlatformWorkspace(AwsBrowser):
             "bucket": previous.get("bucket", ""),
         }
         self.history_index = 0
+
+    def log_event(self, action, outcome, **fields):
+        """Mirror structured workspace actions into one safe cross-app log."""
+        super().log_event(action, outcome, **fields)
+        from . import runtime_logs
+        source = {"aws": "s3", "harbor": "harbor", "stac": "stac",
+                  "code": "code-server"}.get(getattr(self, "active_platform", ""), "runtime")
+        # Never pass free-form paths, object keys, URLs or credential-bearing
+        # fields into the copyable global log. The detailed S3 RichLog remains.
+        runtime_logs.record(source, f"{outcome} {action}", level=outcome)
 
     def _diagnostic_snapshot(self):
         # Never serialize widget text, URLs, credentials, resource names or raw logs.
@@ -399,6 +411,7 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
             yield Button("Actions ▾", id="context-actions")
+            yield Button("Logs", id="workspace-logs")
             yield Button("Info", id="workspace-info")
             yield Button("Auth ▾", id="auth-toggle")
         yield ChromiumControlStrip(self, group="top", id="chromium-toolbar")
@@ -637,6 +650,15 @@ class PlatformWorkspace(AwsBrowser):
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac", "code"):
             return
+        # The same Apps navigation button is the universal return control.
+        # Hide any embedded editor without killing code-server or discarding
+        # its open tabs; returning to Apps always starts at the launcher.
+        if target == "code":
+            split = self.query("#apps-split")
+            if split and split.first().has_class("code-space-fullscreen"):
+                self.close_code_space()
+                if self.active_platform == "code":
+                    return
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
         if target != self.active_platform:
@@ -668,7 +690,7 @@ class PlatformWorkspace(AwsBrowser):
         await holder.mount(EmbeddedCodeServer(Path.cwd()))
 
     def close_code_space(self):
-        """Close the full-screen editor view without quitting Kitty or TUI Platform."""
+        """Return to the Apps grid, preserving the mounted editor session."""
         split = self.query_one("#apps-split")
         split.remove_class("code-space-fullscreen")
         split.add_class("catalog-only")
@@ -747,13 +769,27 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#context-actions", Button).add_class("menu-open")
         self._render_platform()
 
-    def _open_information(self):
+    def _open_information(self, mode="view"):
         from .information_panel import InformationPanel
         existing = self.screen.query(InformationPanel)
         if existing:
-            existing.first().remove()
+            panel = existing.first()
+            if panel.mode == mode:
+                panel.remove()
+            else:
+                panel.set_mode(mode)
         else:
-            self.screen.mount(InformationPanel(self))
+            self.screen.mount(InformationPanel(self, mode=mode))
+
+    def action_show_logs(self):
+        self._open_information(mode="logs")
+
+    def action_copy_logs(self):
+        """Same sanitized clipboard export from Harbor, S3, STAC and Apps."""
+        from . import runtime_logs
+        text = runtime_logs.format_logs(runtime_logs.snapshot())
+        self.copy_to_clipboard(text)
+        self.notify("Runtime logs copied to clipboard.", severity="information")
 
     def action_find_actions(self):
         if not isinstance(self.screen, FindPalette):
@@ -769,7 +805,12 @@ class PlatformWorkspace(AwsBrowser):
             self._open_context_actions()
             return
         if name == "workspace-info":
+            event.stop()
             self._open_information()
+            return
+        if name == "workspace-logs":
+            event.stop()
+            self.action_show_logs()
             return
         if name == "shortcut-settings":
             self.push_screen(ShortcutSettings())
