@@ -26,6 +26,8 @@ The optional `INSTALL_VSCODE=true` build argument uses Microsoft's signed Stable
 
 `task docker:run` mounts the current directory at `/workspace`, so code-server can edit the project files. Use this only with a trusted repository, as code-server has file editing and terminal execution privileges. The browser does not need external GNOME integration.
 
+Both `task run` and `task docker:run` **always use a Kitty window**. From GNOME Terminal or another graphical terminal, Task automatically opens a new Kitty terminal for the TUI; from an existing Kitty session, Task uses that window. The host must have `kitty` installed. Docker continues to run inside the Kitty PTY with native image and mouse input support. Do not use the ordinary terminal for TUI rendering.
+
 Use `task docker:rebuild` for a clean Docker image rebuild, and `task --list` to see all available operations. Docker rendering needs a real interactive Kitty host terminal; GNOME docking remains host-side.
 
 ## Manual Python installation (alternative)
