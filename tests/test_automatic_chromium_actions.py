@@ -6,7 +6,7 @@ import pytest
 from textual.widgets import Button
 
 from tui_platform.chromium_controls import (
-    BUTTON_SETS, ChromiumControlStrip, icon_for_action,
+    BUTTON_SETS, ChromiumControlStrip, icon_for_action, display_label,
     markup_for_icons, render_html,
 )
 from tui_platform.stac_browser import StacBrowser, StacHoverMenu
@@ -136,6 +136,42 @@ def test_browser_svg_action_hitboxes():
                 coords = [box["x"]+box["width"]/2, box["y"]+box["height"]/2]
                 hit = await page.evaluate("(p)=>window.toolbarHit(p)", coords)
                 assert hit == "stac-aoi-to-geojson"
+            finally:
+                await browser.close()
+
+    asyncio.run(scenario())
+
+
+def test_dynamic_labels_drop_duplicate_arrow_glyphs():
+    assert display_label("stac-page-prev", "‹ Previous") == "Previous"
+    assert display_label("stac-page-next", "Next") == "Next"
+    assert display_label("stac-inspector-close", "×") == "Close"
+
+
+def test_compact_chromium_map_menu_has_visible_last_action():
+    pytest.importorskip("playwright")
+    from playwright.async_api import async_playwright
+
+    async def scenario():
+        async with async_playwright() as driver:
+            browser = await driver.chromium.launch(headless=True)
+            page = await browser.new_page(viewport={"width":160,"height":210})
+            try:
+                menu = render_html("auto", [
+                    ("stac-map-2d", "2D map", "map", "utility"),
+                    ("stac-map-3d", "3D globe", "globe", "utility"),
+                    ("stac-map-rotate", "Rotate", "refresh", "utility"),
+                    ("stac-map-pitch", "Pitch", "settings", "utility"),
+                    ("stac-map-height", "Height", "settings", "utility"),
+                ], vertical=True)
+                await page.set_content(menu)
+                assert await page.locator("button svg").count() == 5
+                box = await page.locator('[data-control="stac-map-height"]').bounding_box()
+                assert box["y"] + box["height"] <= 210
+                hit = await page.evaluate("(p)=>window.toolbarHit(p)", [
+                    box["x"]+box["width"]/2, box["y"]+box["height"]/2
+                ])
+                assert hit == "stac-map-height"
             finally:
                 await browser.close()
 
