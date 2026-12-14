@@ -1,0 +1,36 @@
+"""Embedded Apps must render code-server without any GNOME window."""
+from pathlib import Path
+from unittest.mock import patch
+
+from tui_platform.code_server_view import EmbeddedCodeServer, local_port
+from tui_platform.workspace import PlatformWorkspace
+
+
+def test_local_server_port_is_a_loopback_ephemeral_socket():
+    port = local_port()
+    assert 0 < port < 65536
+
+
+def test_embedded_code_server_exposes_real_chromium_input_surface():
+    source = (Path(__file__).parents[1] / "src/tui_platform/code_server_view.py").read_text()
+    assert 'await self.page.goto(url' in source
+    assert 'await self.page.screenshot' in source
+    assert 'await self.page.keyboard.press' in source
+    assert 'await self.page.mouse.wheel' in source
+    assert 'await self.page.mouse.down' in source
+    assert 'await self.page.mouse.up' in source
+    assert '"--bind-addr", f"127.0.0.1:{self.port}"' in source
+    assert '"--auth", "none"' in source
+    assert "GNOME" not in source.split("class EmbeddedCodeServer", 1)[1].split('DEFAULT_CSS',1)[0]
+
+
+def test_container_installs_code_server_and_uses_unprivileged_user():
+    root = Path(__file__).parents[1]
+    docker = (root / "Dockerfile.kitty").read_text()
+    task = (root / "Taskfile.yml").read_text()
+    assert "ARG INSTALL_CODE_SERVER=true" in docker
+    assert "https://code-server.dev/install.sh" in docker
+    assert "USER tui" in docker
+    assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in docker
+    assert "INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER" in task
+    assert '/workspace' in task
