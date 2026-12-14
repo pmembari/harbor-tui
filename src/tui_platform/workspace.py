@@ -530,6 +530,8 @@ class PlatformWorkspace(AwsBrowser):
         harbor = self.active_platform == "harbor"
         stac = self.active_platform == "stac"
         code = self.active_platform == "code"
+        self.query_one("#auth-toggle", Button).disabled = code
+        self.query_one("#context-actions", Button).tooltip = "Actions for " + {"code":"Apps","aws":"S3","stac":"STAC","harbor":"Harbor"}[self.active_platform]
         self.query_one("#code-holder").display = code
         self.query_one("#code-platform", Button).set_class(code, "active")
         editing = stac and getattr(self, "stac_raster_open", False)
@@ -609,6 +611,11 @@ class PlatformWorkspace(AwsBrowser):
             return
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
+        if target != self.active_platform:
+            from .context_actions import ContextActions
+            for panel in self.query(ContextActions):
+                panel.display = False
+                panel.remove()
         self.active_platform = target
         self.query_one("#auth-panel").display = False
         self._render_platform()
@@ -657,6 +664,8 @@ class PlatformWorkspace(AwsBrowser):
         self.switch_platform("stac")
 
     def action_toggle_auth(self):
+        if self.active_platform == "code":
+            return
         if self.active_platform == "stac":
             from .stac_browser import StacProfiles
             panel = self.query_one(StacProfiles)
