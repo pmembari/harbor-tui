@@ -24,7 +24,7 @@ from textual.app import ComposeResult
 from textual.screen import ModalScreen
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree
+from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree, Select
 from .stac_graphic import StacGraphicInspector
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
@@ -849,6 +849,12 @@ class StacBrowser(Vertical):
     #stac-graphic { height: 1fr; width: 100%; }
     #stac-info-panel { display: none; }
     #stac-aoi-panel { display: none; height: 1fr; }
+    #stac-preview-panel { display: none; height: 1fr; }
+    #stac-preview-panel Select, #stac-preview-panel Input { width: 100%; }
+    #stac-preview-panel Button { min-width: 9; width: 1fr; }
+    #stac-preview-panel .preview-label { color: #5eead4; height: 1; }
+    #stac-preview-result { height: auto; color: #fbbf24; }
+    #stac-preview-panel .preview-secret { height: 3; }
     #stac-aoi-scroll { height: 1fr; }
     #stac-aoi-input, #stac-aoi-result { height: 7; min-height: 5; }
     #stac-aoi-import, #stac-aoi-transform, #stac-aoi-export, #stac-aoi-crs { height: 3; }
@@ -895,6 +901,9 @@ class StacBrowser(Vertical):
         self._graphic_seen_urls = set()
         self._preview_layer = None
         self._preview_layer_loading = False
+        self.preview_settings = {'source': 'auto', 'auth': 'inherit', 'origin': ''}
+        self.preview_secrets = {}
+        self.preview_version = 0
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
@@ -972,6 +981,7 @@ class StacBrowser(Vertical):
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
                         yield Button("AOI / WKT", id="stac-aoi-tab")
+                        yield Button("Preview", id="stac-preview-tab")
                         yield Button("×", id="stac-inspector-close")
                     with Vertical(id="stac-list-panel"):
                         yield Static("Collections / STAC items / Assets", id="stac-list-title")
@@ -998,6 +1008,37 @@ class StacBrowser(Vertical):
                             yield Button("Raw JSON", id="stac-document-json")
                         with VerticalScroll(id="stac-info-scroll"):
                             yield Static("Item and asset metadata", id="stac-details", markup=False)
+                    with VerticalScroll(id="stac-preview-panel"):
+                        yield Static("STAC asset preview", classes="preview-label")
+                        yield Static("Choose how imagery thumbnails are read. Only declared STAC assets are used.")
+                        yield Select([
+                            ("Automatic (thumbnail, renders, COG)", "auto"),
+                            ("Thumbnail asset", "thumbnail"),
+                            ("Overview asset", "overview"),
+                            ("STAC Render Extension", "renders"),
+                            ("RGB COG composite", "rgb"),
+                            ("Single COG overview", "cog"),
+                        ], value="auto", id="stac-preview-source", allow_blank=False)
+                        yield Static("Asset authentication", classes="preview-label")
+                        yield Select([
+                            ("Inherit STAC profile (same origin only)", "inherit"),
+                            ("Anonymous / public", "public"),
+                            ("Explicit Bearer token", "bearer"),
+                            ("Explicit HTTP Basic", "basic"),
+                            ("Signed STAC asset URL (existing)", "signed"),
+                        ], value="inherit", id="stac-preview-auth", allow_blank=False)
+                        yield Static("Explicit credentials are sent ONLY to this HTTPS origin:")
+                        yield Input(placeholder="https://assets.example.org", id="stac-preview-origin")
+                        yield Input(placeholder="Bearer token (session only)", password=True,
+                                    id="stac-preview-token", classes="preview-secret")
+                        yield Input(placeholder="Basic username", id="stac-preview-user")
+                        yield Input(placeholder="Basic password (session only)", password=True,
+                                    id="stac-preview-password", classes="preview-secret")
+                        with Horizontal():
+                            yield Button("Apply", id="stac-preview-apply", variant="primary")
+                            yield Button("Test access", id="stac-preview-test")
+                            yield Button("Map layer", id="stac-preview-map")
+                        yield Static("No credentials are saved. Signed URLs are read from item metadata.", id="stac-preview-result", markup=False)
                     with Vertical(id="stac-aoi-panel"):
                         with VerticalScroll(id="stac-aoi-scroll"):
                             yield Static("GEO-WKT: extract, convert and reproject geometries locally.", id="stac-aoi-description")
@@ -1036,17 +1077,19 @@ class StacBrowser(Vertical):
         self.query_one("#stac-focus-map", Button).label = "Restore"
 
 
-    def _inspector_tab(self, info: bool, aoi: bool = False) -> None:
-        self.query_one("#stac-list-panel").display = not (info or aoi)
+    def _inspector_tab(self, info: bool, aoi: bool = False, preview: bool = False) -> None:
+        self.query_one("#stac-list-panel").display = not (info or aoi or preview)
         self.query_one("#stac-info-panel").display = info
         self.query_one("#stac-aoi-panel").display = aoi
+        self.query_one("#stac-preview-panel").display = preview
         for button, active in (
-            ("stac-list-tab", not (info or aoi)),
+            ("stac-list-tab", not (info or aoi or preview)),
             ("stac-info-tab", info),
             ("stac-aoi-tab", aoi),
+            ("stac-preview-tab", preview),
         ):
             self.query_one("#" + button, Button).variant = "primary" if active else "default"
-        if not (info or aoi):
+        if not (info or aoi or preview):
             self._graphic_refresh()
 
     def action_close(self) -> None:
@@ -1190,6 +1233,16 @@ class StacBrowser(Vertical):
             self._inspector_tab(True)
         elif control == "stac-aoi-tab":
             self._inspector_tab(False, aoi=True)
+        elif control == "stac-preview-tab":
+            self._inspector_tab(False, preview=True)
+        elif control == "stac-preview-apply":
+            self._apply_preview_settings()
+        elif control == "stac-preview-test":
+            if self._apply_preview_settings():
+                self.run_worker(self._test_preview_asset(), group="stac-preview-test", exclusive=True)
+        elif control == "stac-preview-map":
+            if self._apply_preview_settings():
+                self.run_worker(self.graphic_action({"type":"layer","index":self.selected_index}), group="stac-preview-map", exclusive=True)
         elif control and control.startswith("stac-aoi-"):
             self._aoi_operation(control)
         elif control == "stac-sort-nearby":
@@ -1849,6 +1902,80 @@ class StacBrowser(Vertical):
             if self.rows else "No browsable links or assets in this document."
         )
 
+    def _apply_preview_settings(self):
+        """Keep explicit asset credentials in memory only, never in the browser payload."""
+        from .stac_asset_access import SOURCES, AUTH_MODES, validate_origin
+        source = self.query_one("#stac-preview-source", Select).value
+        mode = self.query_one("#stac-preview-auth", Select).value
+        message = self.query_one("#stac-preview-result", Static)
+        if source not in SOURCES or mode not in AUTH_MODES:
+            message.update("Select a valid preview source and authentication method.")
+            return False
+        origin = ""
+        secrets = {}
+        if mode in ("bearer", "basic"):
+            try:
+                origin = validate_origin(self.query_one("#stac-preview-origin", Input).value)
+            except ValueError:
+                message.update("Enter the trusted asset HTTPS origin first.")
+                return False
+            token = self.query_one("#stac-preview-token", Input).value
+            username = self.query_one("#stac-preview-user", Input).value
+            password = self.query_one("#stac-preview-password", Input).value
+            if (mode == "bearer" and not token) or (mode == "basic" and not password):
+                message.update("Enter the chosen authentication credentials.")
+                return False
+            if any("\r" in v or "\n" in v for v in (token, username, password)):
+                message.update("Credentials may not contain line breaks.")
+                return False
+            secrets = {"token": token, "username": username, "password": password}
+        self.preview_settings = {"source": source, "auth": mode, "origin": origin}
+        self.preview_secrets.clear()
+        self.preview_secrets.update(secrets)
+        self.preview_version += 1
+        self._graphic_refresh()
+        message.update("Preview settings applied. Open Collections / Items to view thumbnails.")
+        return True
+
+    async def preview_asset_headers(self, url):
+        """Authorization cannot escape the configured profile or explicit origin."""
+        from .stac_asset_access import explicit_headers
+        mode = self.preview_settings.get("auth", "inherit")
+        if mode == "inherit" and self.auth is not None:
+            return await self.auth.headers(url)
+        return explicit_headers(url, self.preview_settings, self.preview_secrets)
+
+    async def _test_preview_asset(self):
+        from .stac_asset_access import selected_candidates
+        status = self.query_one("#stac-preview-result", Static)
+        index = self.selected_index
+        if index is None or index >= len(self.rows) or self.rows[index]["kind"] != "Item":
+            status.update("Select a STAC Item before testing asset access.")
+            return
+        row = self.rows[index]
+        options = selected_candidates(row.get("details") or {}, row["href"],
+                                       self.preview_settings["source"])
+        if not options:
+            status.update("No asset matches this preview source.")
+            return
+        url = options[0]["assets"][0][2]
+        try:
+            headers = await self.preview_asset_headers(url)
+            headers = {"Range": "bytes=0-0", **headers}
+            async with httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
+                async with client.stream("GET", url, headers=headers) as response:
+                    code = response.status_code
+            if code in (200, 206):
+                status.update("Asset is reachable. HTTP " + str(code) + ".")
+            elif code in (401, 403):
+                status.update("Asset access denied. Check the asset origin and credentials.")
+            elif code in (301,302,303,307,308):
+                status.update("Asset redirects elsewhere; automatic credential forwarding is disabled.")
+            else:
+                status.update("Asset returned HTTP " + str(code) + ".")
+        except Exception:
+            status.update("Asset request failed. Check connectivity, permissions, or signed URL expiry.")
+
     def graphic_payload(self):
         """One-page, JSON-safe snapshot for the local Chromium surface."""
         size = display_page_size(self.document)
@@ -1903,6 +2030,7 @@ class StacBrowser(Vertical):
             "notice": "Loading results..." if self.preload_running else "",
             "layerActive": bool(self._preview_layer),
             "layerLoading": self._preview_layer_loading,
+            "previewVersion": self.preview_version,
         }
 
     def _graphic_refresh(self):
