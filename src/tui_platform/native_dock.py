@@ -21,10 +21,11 @@ class NativeDock(Vertical):
             yield Static("Native IDE | GNOME Wayland")
         yield Static("Connecting to GNOME docking extension...",id="dock-status")
     async def call(self,method,*args):
-        proc=await asyncio.create_subprocess_exec("gdbus","call","--session","--dest","org.gnome.Shell","--object-path","/org/tuiplatform/Dock","--method","org.tuiplatform.Dock."+method,*map(str,args),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-        _,err=await proc.communicate()
+        proc=await asyncio.create_subprocess_exec("gdbus","call","--session","--dest","org.gnome.Shell","--object-path","/org/tuiplatform/Dock","--method","org.tuiplatform.Dock."+method,*map(str,args),stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+        out,err=await proc.communicate()
         if proc.returncode:
             raise OSError(err.decode(errors="replace").strip())
+        return out.decode(errors="replace").strip()
     def on_mount(self):
         self.run_worker(self.start())
         self.set_interval(0.5,self.sync)
@@ -33,7 +34,10 @@ class NativeDock(Vertical):
             if not shutil.which(self.executable):
                 raise OSError("IDE executable not found: "+self.executable)
             await self.call("Visible","false")
-            self.app.title=self.host
+            import os
+            pid=os.environ.get("KITTY_PID")
+            if pid and pid.isdigit():
+                self.host=pid
             # Kitty accepts OSC 2 title changes.
             import sys
             sys.__stdout__.write("\\033]2;"+self.host+"\\007")
@@ -51,7 +55,7 @@ class NativeDock(Vertical):
             self.process=await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             self.ready=True
             await self.sync()
-            self.query_one("#dock-status",Static).update("Waiting for native IDE window. Back to editor detaches it.")
+
         except Exception as exc:
             self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)+" | Install gnome-extension/install.sh")
     async def sync(self):
@@ -71,6 +75,8 @@ class NativeDock(Vertical):
                 else:
                     await self.call("Visible","false")
                 self.last=state
+            status=await self.call("Status")
+            self.query_one("#dock-status",Static).update(status)
         except Exception as exc:
             self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc))
     async def on_button_pressed(self,event):
