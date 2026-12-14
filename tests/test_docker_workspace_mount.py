@@ -42,6 +42,9 @@ def test_docker_launcher_bind_mounts_invoking_directory_with_host_permissions(tm
     assert run[run.index("--workdir") + 1] == "/workspace"
     assert run[run.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
     assert "TUI_PLATFORM_WORKSPACE=/workspace" in run
+    assert any("target=/run/tui-platform/native-vscode" in arg for arg in run)
+    assert "TUI_PLATFORM_NATIVE_VSCODE_BRIDGE=/run/tui-platform/native-vscode/vscode.sock" in run
+    assert "native-vscode-host.py" in SCRIPT.read_text()
     assert "tui-platform:kitty" in run
     assert "source=" + str(ROOT) + ",target=/workspace" not in "\n".join(run)
     assert "/var/run/docker.sock" not in "\n".join(run)
