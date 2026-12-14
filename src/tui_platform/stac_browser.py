@@ -891,6 +891,8 @@ class StacBrowser(Vertical):
         self.inspected = {}
         self._undo_history = []
         self._graphic_seen_urls = set()
+        self._preview_layer = None
+        self._preview_layer_loading = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
@@ -1703,6 +1705,15 @@ class StacBrowser(Vertical):
             image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [])
             if self.map_doc is not source:
                 return
+            layer = self._preview_layer
+            if (self.map_mode == "2D" and layer is not None and
+                    image.info.get("camera_center") is not None):
+                from .stac_preview_layer import composite_2d
+                image = await asyncio.to_thread(
+                    composite_2d, image, layer, image.info["camera_center"],
+                    image.info["camera_zoom"], self.map_bearing, self.map_percent / 100)
+                if self.map_doc is not source or self._preview_layer is not layer:
+                    return
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
@@ -1797,6 +1808,7 @@ class StacBrowser(Vertical):
 
     def _show(self, url: str, document: dict) -> None:
         self._graphic_seen_urls = {url}
+        self._preview_layer = None
         if getattr(self.app, "stac_raster_open", False):
             self.app.close_raster()
         self._undo_history.clear()
@@ -1892,6 +1904,8 @@ class StacBrowser(Vertical):
                          self.document.get("collection") or "STAC Explorer")[:90],
             "subtitle": str(self.current_url.split("?")[0])[:100],
             "notice": "Loading results..." if self.preload_running else "",
+            "layerActive": bool(self._preview_layer),
+            "layerLoading": self._preview_layer_loading,
         }
 
     def _graphic_refresh(self):
@@ -1991,12 +2005,41 @@ class StacBrowser(Vertical):
             self.page_index = 0
             self._show_page()
             return
+        if kind == "layer" and self._preview_layer is not None:
+            self._preview_layer = None
+            self._graphic_refresh()
+            self._refresh_map_view()
+            return
         index = payload.get("index", self.selected_index)
         if kind == "open" and index is None:
             index = self.page_index * display_page_size(self.document)
         if index is None or not isinstance(index, int) or not (0 <= index < len(self.rows)):
             return
         row = self.rows[index]
+        if kind == "layer" and row["kind"] == "Item":
+            if self._preview_layer_loading:
+                return
+            self._preview_layer_loading = True
+            self._graphic_refresh()
+            current_document = self.document
+            try:
+                from .stac_preview_layer import prepare_layer
+                layer = await asyncio.to_thread(prepare_layer, row.get("details") or {}, row["href"])
+                if current_document is not self.document or not self.is_mounted:
+                    return
+                if layer is None:
+                    self.query_one("#stac-status", Static).update(
+                        "No georeferenced public COG could be previewed; check asset availability.")
+                else:
+                    self._preview_layer = layer
+                    self.map_mode = "2D"
+                    self._zoom_selection(include_preview=True, preview_row=row)
+                    self.query_one("#stac-status", Static).update(
+                        "Georeferenced imagery layer enabled: " + layer["source_name"])
+            finally:
+                self._preview_layer_loading = False
+                self._graphic_refresh()
+            return
         if kind == "open":
             self._open_row(row)
         elif kind == "navigate":
