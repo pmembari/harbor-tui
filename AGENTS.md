@@ -7,3 +7,6 @@
 - Close overlays in place and restore focus. Do not launch external applications or windows unless the user explicitly requests an exception. The existing native docked IDE is a legacy exception; do not create additional IDE windows without explicit approval.
 - Keep credentials masked by default, reveal only on explicit user action, automatically remask, and never write secrets to logs or diagnostics.
 - Verify new UI changes against these rules before committing.
+
+## Apps launcher
+- Apps opens the installed application icon grid first. Highlight VS Code as the default tile, but never automatically launch or install VS Code, code-server, or any desktop application. Launch only after explicit user selection.
