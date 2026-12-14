@@ -85,7 +85,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         if native_backend() not in ("kitty", "sixel"):
             self._status("Embedded code-server needs a Kitty/Sixel terminal")
             return
-        executable = shutil.which("code-server")
+        executable = shutil.which("code-server") or str(Path.home() / ".local/bin/code-server")
+        if not Path(executable).is_file() and not shutil.which("code-server"):
+            executable = None
         if not executable:
             self._status("code-server not installed. Use task docker:install (or task code-server:install).")
             return
