@@ -564,7 +564,7 @@ class StacDateCalendar(Vertical):
     DEFAULT_CSS = """
     StacDateCalendar {
         display: none; dock: right; layer: calendars; overlay: screen;
-        width: 55; max-width: 92%; height: 32; max-height: 85%;
+        width: 58; max-width: 92%; height: 34; max-height: 90%;
         margin: 0 2 0 0; padding: 0;
         overflow: hidden; background: #19242e;
         border: round #405360;
@@ -573,6 +573,7 @@ class StacDateCalendar(Vertical):
         height: 100%; width: 100%; padding: 1;
         overflow-y: auto; background: #19242e;
     }
+    #date-dialog #date-apply, #date-dialog #date-cancel { min-width: 10; }
     #date-dialog Horizontal { height: 3; min-height: 3; width: 100%; }
     #date-dialog Button { width: 1fr; min-width: 4; margin: 0; padding: 0; }
     #date-dialog #date-prev, #date-dialog #date-next { width: 6; min-width: 6; }
@@ -1056,8 +1057,12 @@ class StacBrowser(Vertical):
     #stac-toolbar { height: 3; min-height: 3; width: 100%; min-width: 0; }
     #stac-toolbar ChromiumControlStrip { width: 100%; min-width: 0; }
     /* The search panel is collapsible and scrolls independently of the map. */
-    #stac-search { height: auto; max-height: 58%; overflow-y: auto;
-                   background: #192630; padding: 0 1; }
+    /* Search criteria floats over the canvas: it never takes layout height. */
+    #stac-search { display: none; overlay: screen; layer: calendars;
+                   dock: top; width: 100%; height: auto; max-height: 58%;
+                   margin: 6 0 0 0; overflow-y: auto;
+                   background: #192630; border: round #405360;
+                   padding: 0 1; }
     #stac-search Horizontal { height: 3; min-height: 3; width: 100%; }
     #stac-search Input { min-width: 0; width: 1fr; }
     #stac-search Button { width: auto; min-width: 8; padding: 0 1; }
@@ -1100,6 +1105,7 @@ class StacBrowser(Vertical):
         self._place_last_at = 0.0
         self._calendar_collection_cache = {}
         self._calendar_generation = 0
+        self._search_overlay_open = False
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
@@ -1324,6 +1330,7 @@ class StacBrowser(Vertical):
             self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
         self.query_one("#stac-search").display = False
+        self._search_overlay_open = False
         self.query_one("#stac-map").display = True
         self.query_one("#stac-inspector").display = False
         self.query_one("#stac-focus-map", Button).label = "Restore"
@@ -1449,7 +1456,7 @@ class StacBrowser(Vertical):
         elif self.query_one(StacProfiles).display:
             self.query_one(StacProfiles).display = False
         elif self.query_one("#stac-search").display:
-            self.query_one("#stac-search").display = False
+            self._set_search_overlay(False)
         elif not self.query_one("#stac-inspector").display:
             self.query_one("#stac-inspector").display = True
             self.query_one("#stac-focus-map", Button).label = "Focus"
@@ -1546,21 +1553,20 @@ class StacBrowser(Vertical):
             inspector = self.query_one("#stac-inspector")
             if inspector.display:
                 self._focus_search_visible = self.query_one("#stac-search").display
-                self.query_one("#stac-search").display = False
+                self._set_search_overlay(False)
                 self.query_one(StacProfiles).display = False
                 self.query_one("#stac-map").display = True
                 inspector.display = False
                 event.button.label = "Restore"
             else:
                 inspector.display = True
-                self.query_one("#stac-search").display = getattr(self, "_focus_search_visible", False)
+                self._set_search_overlay(getattr(self, "_focus_search_visible", False))
                 event.button.label = "Focus"
             self.call_after_refresh(self._refresh_map_view)
         elif control == "stac-search-toggle":
-            panel = self.query_one("#stac-search")
-            panel.display = not panel.display
+            self._set_search_overlay(not self.query_one("#stac-search").display)
         elif control == "stac-search-close":
-            self.query_one("#stac-search").display = False
+            self._set_search_overlay(False)
         elif control == "stac-find-place":
             self.run_worker(self._geocode_location(), group="stac-geocode", exclusive=True)
         elif control == "stac-search-draw-aoi":
@@ -1590,7 +1596,7 @@ class StacBrowser(Vertical):
         elif control == "stac-search-run":
             try:
                 target, body = self._search_request()
-                self.query_one("#stac-search").display = False
+                self._set_search_overlay(False)
                 self.run_worker(self._navigate(target, search_body=body),
                                 group="stac-preload", exclusive=True)
             except ValueError as exc:
@@ -1665,7 +1671,7 @@ class StacBrowser(Vertical):
                 elif control == "stac-aoi-search-bbox":
                     bbox = geo.search_bbox(geom, source.value)
                     self.query_one("#stac-bbox", Input).value = bbox
-                    self.query_one("#stac-search").display = True
+                    self._set_search_overlay(True)
                     message.update("Search bbox populated in EPSG:4326. Select Search to query STAC.")
                 elif control == "stac-aoi-on-map":
                     projected = geo.reproject(geom, source.value, 4326)
@@ -1775,6 +1781,17 @@ class StacBrowser(Vertical):
                 docs.append({"id": collection_id})
         return identifiers, docs
 
+    def _set_search_overlay(self, shown: bool) -> None:
+        """Show filters without modifying canvas or inspector layout geometry."""
+        panel = self.query_one("#stac-search")
+        panel.display = bool(shown)
+        self._search_overlay_open = bool(shown)
+        if not shown:
+            self.query_one(StacDateCalendar).display = False
+        # Changes are confined to the overlay: no map zoom or redraw.
+        self.query_one("#chromium-stac-controls", ChromiumControlStrip).update_state(
+            search=bool(shown))
+
     def _open_acquisition_calendar(self):
         widget = self.query_one(StacDateCalendar)
         # Anchor below the date input when space allows. Clamp to the viewport
@@ -1782,7 +1799,8 @@ class StacBrowser(Vertical):
         date_field = self.query_one("#stac-datetime", Input).region
         parent = self.query_one("#stac-dialog").region
         preferred_y = max(0, date_field.y + date_field.height - parent.y)
-        widget.styles.offset = (0, max(0, min(preferred_y, parent.height - 33)))
+        # The floating calendar remains within the viewport, above the map.
+        widget.styles.offset = (0, max(0, min(preferred_y, max(0, parent.height - 35))))
         identifiers, collections = self._calendar_selected_collections()
         limits = calendar_date_bounds(collections)
         title = (", ".join(identifiers) if identifiers else
