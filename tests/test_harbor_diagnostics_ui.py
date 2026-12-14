@@ -46,10 +46,12 @@ def test_disconnected_registry_explorer_renders_connect_instead_of_crashing():
         async with app.run_test() as pilot:
             app.push_screen(RegistryExplorer(None))
             await pilot.pause()
-            assert "Not connected" in str(app.query_one("#registry-tree").root.label)
-            assert app.query_one("#advanced-query").disabled
-            assert not app.query_one("#explorer-connect").disabled
-            assert "not connected" in str(app.query_one("#explorer-status").render()).lower()
+            modal = app.screen
+            assert isinstance(modal, RegistryExplorer)
+            assert "Not connected" in str(modal.query_one("#registry-tree").root.label)
+            assert modal.query_one("#advanced-query").disabled
+            assert not modal.query_one("#explorer-connect").disabled
+            assert "not connected" in str(modal.query_one("#explorer-status").render()).lower()
 
     asyncio.run(scenario())
 
