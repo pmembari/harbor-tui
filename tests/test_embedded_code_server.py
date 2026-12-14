@@ -60,7 +60,7 @@ def test_kitty_docker_uses_rocky_linux_instead_of_python_slim():
     assert "FROM python:3.12-slim" not in docker
     assert "microdnf -y install" in docker
     assert "python3.12 -m venv /opt/venv" in docker
-    assert "python -m playwright install chromium" in docker
+    assert "python -m playwright install --only-shell chromium" in docker
     assert "ROCKY_IMAGE={{.ROCKY_IMAGE" in task
 
 
