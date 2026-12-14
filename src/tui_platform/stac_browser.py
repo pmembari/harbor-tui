@@ -1862,9 +1862,9 @@ class StacBrowser(Vertical):
         }
 
     def _graphic_refresh(self):
-        views = self.query(StacGraphicInspector)
-        if views and views.first().is_mounted and views.first().page is not None:
-            self.run_worker(views.first().refresh_data(),
+        view = next(iter(self.query(StacGraphicInspector)), None)
+        if view is not None and view.is_mounted and view.page is not None:
+            self.run_worker(view.refresh_data(),
                             group="stac-graphic-refresh", exclusive=True)
 
     async def _graphic_page(self, number):
@@ -1933,6 +1933,8 @@ class StacBrowser(Vertical):
                                  self.selected_index < len(self.rows) else None)
             return
         index = payload.get("index", self.selected_index)
+        if kind == "open" and index is None:
+            index = self.page_index * display_page_size(self.document)
         if index is None or not isinstance(index, int) or not (0 <= index < len(self.rows)):
             return
         row = self.rows[index]
