@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from textual.containers import Vertical, Horizontal
-from textual.widgets import Button, Input, Static, TextArea, RichLog, DirectoryTree
+from textual.widgets import Button, Input, Static, TextArea, RichLog, DirectoryTree, Select
 
 def snapshot(browser, selected=False):
     features = []
@@ -31,6 +31,24 @@ def snapshot(browser, selected=False):
                          "properties":{k:item.get("properties",{}).get(k) for k in ("datetime","eo:cloud_cover")},
                          "assets":assets,"links":[]})
     return {"type":"FeatureCollection","features":features}
+
+LANGUAGES = {".py":"Python", ".js":"JavaScript", ".yaml":"YAML", ".cwl":"CWL", ".rs":"Rust", ".cpp":"C++"}
+PACKAGES = {".js":"nodejs", ".rs":"rust", ".cpp":"gxx_linux-64"}
+def runtime_root(lang):
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share") / "tui-platform" / "runtimes" / lang.lstrip(".")
+
+def runtime(lang):
+    name = {".py":"python", ".js":"node", ".yaml":"python", ".cwl":"cwltool", ".rs":"rustc", ".cpp":"c++"}[lang]
+    root = runtime_root(lang)
+    for candidate in (root/"bin"/name, root/"bin"/"x86_64-conda-linux-gnu-c++" if lang==".cpp" else root/"bin"/name):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    if lang == ".yaml":
+        import importlib.util
+        return sys.executable if importlib.util.find_spec("yaml") else None
+    if lang == ".py":
+        return sys.executable
+    return shutil.which(name)
 
 class CodeEditor(TextArea):
     """Local prefix completion without language-server dependencies."""
@@ -79,6 +97,8 @@ class CodeWorkspace(Vertical):
         self.running = False
         self.suggestions = []
         self.choice = 0
+        self.selected_language = ".py"
+        self.installing = False
 
     def compose(self):
         yield Static("Code | Local files and STAC context")
@@ -106,6 +126,70 @@ class CodeWorkspace(Vertical):
                 yield CodeEditor("", id="code-editor", show_line_numbers=True)
                 yield Static("", id="code-completion", markup=False)
                 yield RichLog(id="code-output", markup=False)
+                with Horizontal():
+                    yield Select([(label, ext) for ext,label in LANGUAGES.items()], value=".py", allow_blank=False, id="code-language")
+                    yield Static("", id="code-runtime", markup=False)
+                    yield Button("Install backend", id="code-runtime-install")
+                    yield Button("Cancel install", id="code-runtime-cancel", disabled=True)
+
+    def on_mount(self):
+        self.refresh_runtime()
+
+    def on_select_changed(self, event):
+        if event.select.id != "code-language" or event.value not in LANGUAGES:
+            return
+        self.selected_language = event.value
+        self.highlight(Path("file"+event.value))
+        self.clear_completion()
+        self.refresh_runtime()
+
+    def refresh_runtime(self):
+        found = runtime(self.selected_language)
+        self.query_one("#code-runtime", Static).update("Ready: "+Path(found).name if found else "Backend missing")
+        self.query_one("#code-runtime-install", Button).disabled = bool(found) or self.installing
+
+    async def install_runtime(self, lang):
+        output = self.query_one("#code-output", RichLog)
+        root = runtime_root(lang)
+        self.installing = True
+        self.query_one("#code-runtime-cancel", Button).disabled = False
+        self.refresh_runtime()
+        proc = None
+        try:
+            root.parent.mkdir(parents=True, exist_ok=True)
+            if lang in (".yaml", ".cwl"):
+                proc = await asyncio.create_subprocess_exec(sys.executable,"-m","venv",str(root),stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
+                await proc.communicate()
+                if proc.returncode:
+                    raise ValueError("Could not create runtime environment")
+                args = [str(root/"bin/python"),"-m","pip","install","PyYAML" if lang==".yaml" else "cwltool"]
+            else:
+                manager = shutil.which("micromamba") or shutil.which("mamba") or shutil.which("conda")
+                if not manager:
+                    raise ValueError("Install Conda or Micromamba first to provision this backend without administrator privileges.")
+                args = [manager,"create","-y","-p",str(root),"-c","conda-forge","--override-channels",PACKAGES[lang]]
+            output.write("Installing "+LANGUAGES[lang]+" into "+str(root))
+            proc = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
+            while True:
+                chunk = await proc.stdout.read(4096)
+                if not chunk:
+                    break
+                output.write(chunk.decode(errors="replace"))
+            if await proc.wait() != 0:
+                raise ValueError("Installation failed; see output.")
+            self.status("Installation finished. Check runtime status.")
+        except asyncio.CancelledError:
+            if proc and proc.returncode is None:
+                proc.terminate()
+                await proc.wait()
+            self.status("Installation cancelled.")
+            raise
+        except (OSError, ValueError) as exc:
+            self.status(str(exc))
+        finally:
+            self.installing = False
+            self.query_one("#code-runtime-cancel", Button).disabled = True
+            self.refresh_runtime()
 
     def prefix(self):
         editor = self.query_one(TextArea)
@@ -133,7 +217,7 @@ class CodeWorkspace(Vertical):
             self.clear_completion()
             return
         words = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", editor.text[:200000]))
-        suffix = self.loaded_path.suffix if self.loaded_path else ""
+        suffix = self.selected_language
         vocab = {
             ".js": "const let var function return async await import export class new console",
             ".rs": "fn let mut pub impl struct enum match use crate return println",
@@ -171,6 +255,9 @@ class CodeWorkspace(Vertical):
         self.loaded_path, self.saved_text = p, editor.text
         self.query_one("#code-path", Input).value = str(p)
         self.query_one("#code-breadcrumb", Static).update(str(p))
+        ext = {".yml":".yaml",".cc":".cpp",".cxx":".cpp"}.get(p.suffix,p.suffix)
+        if ext in LANGUAGES:
+            self.query_one("#code-language", Select).value = ext
         self.highlight(p)
         editor.focus()
 
@@ -199,7 +286,11 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-folder":
+            if key == "code-runtime-install" and not self.installing:
+                self.install_worker = self.run_worker(self.install_runtime(self.selected_language), group="runtime-install", exclusive=True)
+            elif key == "code-runtime-cancel" and self.installing:
+                self.install_worker.cancel()
+            elif key == "code-folder":
                 root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
                 if not root.is_dir():
                     raise ValueError("Choose an existing directory.")
@@ -242,7 +333,13 @@ class CodeWorkspace(Vertical):
         output = self.query_one("#code-output", RichLog)
         try:
             commands = {".py":[sys.executable,str(p)],".js":["node",str(p)],".cwl":["cwltool","--validate",str(p)],".rs":["rustc","--emit=metadata","-o",os.devnull,str(p)],".cpp":["c++","-fsyntax-only",str(p)],".yaml":[sys.executable,"-c","import yaml,sys; yaml.safe_load(open(sys.argv[1]))",str(p)]}
-            args = commands.get(p.suffix)
+            lang = self.selected_language
+            args = commands.get(lang)
+            executable = runtime(lang)
+            if args and executable:
+                args[0] = executable
+            else:
+                args = None
             if not args or not shutil.which(args[0]):
                 self.status("Unsupported file or missing system runtime.")
                 return
