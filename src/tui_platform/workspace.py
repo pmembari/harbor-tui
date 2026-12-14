@@ -383,6 +383,7 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
+            yield Button("Actions ▾", id="context-actions")
             yield Button("Information", id="workspace-info")
             yield Button("Authentication ▾", id="auth-toggle")
         with VerticalScroll(id="auth-panel"):
@@ -688,6 +689,10 @@ class PlatformWorkspace(AwsBrowser):
             if not widget.tooltip:
                 widget.tooltip = descriptions.get(widget.id, str(widget.label))
 
+    def _open_context_actions(self):
+        from .context_actions import ContextActions
+        self.push_screen(ContextActions(self))
+
     def _open_information(self):
         from textual.screen import ModalScreen
         from textual.widgets import TextArea
@@ -737,6 +742,9 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "context-actions":
+            self._open_context_actions()
+            return
         if name == "workspace-info":
             self._open_information()
             return
