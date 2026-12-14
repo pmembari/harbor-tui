@@ -45,7 +45,7 @@ def test_visual_raster_and_render_extension_candidates():
     assert paths[0]["assets"][0][0] == "visual"
     assert any([asset[0] for asset in path["assets"]] == ["red", "green", "blue"]
                for path in paths)
-    assert any(path["render"]["name"] == "true_color" for path in paths)
+    assert any(path["render"].get("name") == "true_color" for path in paths)
 
 
 def test_thumbnail_links_and_automatic_fallback():
