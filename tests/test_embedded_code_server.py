@@ -15,10 +15,12 @@ def test_embedded_code_server_exposes_real_chromium_input_surface():
     source = (Path(__file__).parents[1] / "src/tui_platform/code_server_view.py").read_text()
     assert 'await self.page.goto(url' in source
     assert 'await self.page.screenshot' in source
-    assert 'await self.page.keyboard.press' in source
-    assert 'await self.page.mouse.wheel' in source
-    assert 'await self.page.mouse.down' in source
-    assert 'await self.page.mouse.up' in source
+    transport = (Path(__file__).parents[1] / "src/tui_platform/code_space_transport.py").read_text()
+    assert 'await self.page.keyboard.press' in transport
+    assert 'await self.page.keyboard.insert_text' in transport
+    assert 'await self.page.mouse.wheel' in transport
+    assert 'await self.page.mouse.down' in transport
+    assert 'await self.page.mouse.up' in transport
     assert '"--bind-addr", f"127.0.0.1:{self.port}"' in source
     assert '"--auth", "none"' in source
     assert "NativeDock(" not in source
@@ -216,7 +218,11 @@ def test_code_server_input_refreshes_without_waiting_for_idle_frame():
     assert "self.request_capture()" in source
     assert 'self.page.screenshot(type="jpeg", quality=76' in source
     assert 'event.key == "ctrl+q"' in source  # Escape reaches VS Code.
-    assert "self._capture_task.cancel()" in source
+    assert '"_capture_task", "_stream_task", "_pause_task"' in source
+    assert 'CDPFrameStream(self.page, self._queue_frame)' in source
+    assert 'self._latest_frame = encoded' in source
+    assert 'self._input_dispatcher.send("text", event.character)' in source
+    assert "self._frame_stream.stop()" in source
 
 
 def test_direct_host_browser_access_is_explicit_and_never_opens_window():
