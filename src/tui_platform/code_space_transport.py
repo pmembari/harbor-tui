@@ -74,7 +74,7 @@ class InputDispatcher:
                 # Hover-only motion does not require an expensive forced
                 # screenshot; paint-driven CDP frames still capture its UI.
                 if kind != "move" or self.pressed:
-                    self.on_dirty()
+                    self.on_dirty(kind)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
