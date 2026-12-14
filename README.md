@@ -7,7 +7,7 @@ TUI Platform combines **Harbor registry browsing**, **AWS/S3 storage**, and **Ge
 Install [Task](https://taskfile.dev/installation/) once using your system package manager, then run these commands from the repository root:
 
 ```bash
-task install          # Local TUI Platform + STAC graphics + Chromium
+task install          # Local TUI Platform + STAC graphics + Chromium + code-server
 task dock:install     # Optional host GNOME IDE docking
 task run              # Launch locally in the current terminal
 ```
@@ -15,12 +15,16 @@ task run              # Launch locally in the current terminal
 For the Docker image rendered through your host Kitty terminal:
 
 ```bash
-task docker:install                        # TUI + Chromium only (default)
-task docker:install INSTALL_VSCODE=true     # Also install latest official VS Code Stable .deb
+task docker:install                        # TUI + Chromium + embedded code-server (default)
+task docker:install INSTALL_CODE_SERVER=false # Disable embedded editor server if not needed\ntask docker:install INSTALL_VSCODE=true     # Also install external desktop VS Code (not used by Apps)
 task docker:run                            # Runs the image with an interactive TTY
 ```
 
 The optional `INSTALL_VSCODE=true` build argument uses Microsoft's signed Stable APT repository, so it installs the newest package available when the Docker layer is rebuilt. The full VS Code desktop application is **not officially supported in Linux containers**; the host GNOME/VS Code editor remains the recommended choice for docking. This option only adds the package to the container; it does not display or dock the GUI automatically. To refresh VS Code from the repository, run `task docker:rebuild INSTALL_VSCODE=true`.
+
+**Apps now opens a real embedded code-server editor** rendered into the Kitty viewport by headless Chromium. It does not launch a standalone VS Code window or use GNOME docking. The implementation forwards keyboard input, scrolling, clicks and drag interactions, and reuses the same editor session when switching between app tabs. The code-server web service binds only to an ephemeral `127.0.0.1` port inside the current process/container (no published Docker port). The browser view is a screenshot-backed terminal surface, so it may not offer full native browser behaviors such as system clipboard synchronization, accessibility, or seamless pointer drag on every terminal. Keep it on a trusted local machine.
+
+`task docker:run` mounts the current directory at `/workspace`, so code-server can edit the project files. Use this only with a trusted repository, as code-server has file editing and terminal execution privileges. The browser does not need external GNOME integration.
 
 Use `task docker:rebuild` for a clean Docker image rebuild, and `task --list` to see all available operations. Docker rendering needs a real interactive Kitty host terminal; GNOME docking remains host-side.
 
