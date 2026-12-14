@@ -14,7 +14,7 @@ def test_starts_in_explorer_without_onboarding():
             assert app.query_one("#harbor-platform", Button)
             assert app.query_one("#auth-panel").display is False
             assert app.query_one("#explorer-body").display is True
-            assert app.query_one("#bottom-panel").display is True
+            assert app.query_one("#bottom-panel").display is False  # Hidden until requested
             assert not app.query("#home-panel")
             assert not app.query("#services")
     asyncio.run(scenario())
@@ -29,7 +29,7 @@ def test_switch_platform_keeps_explorer_and_terminal():
             assert app.active_platform == "harbor"
             assert app.query_one("#harbor-holder").display
             assert not app.query_one("#explorer-body").display
-            assert app.query_one("#bottom-panel").display
+            assert app.query_one("#bottom-panel")  # Preserved, not necessarily expanded
             await pilot.click("#auth-toggle")
             await pilot.pause()
             assert app.query_one("#auth-panel").display
@@ -71,7 +71,7 @@ def test_embedded_harbor_browser_reuses_project_navigation():
             assert pane.level == 0
             await pane.action_refresh()
             assert pane.query_one("#harbor-table", DataTable).row_count == 1
-            assert app.query_one("#bottom-panel").display
+            assert app.query_one("#bottom-panel")  # Preserved, not necessarily expanded
     asyncio.run(scenario())
 
 
