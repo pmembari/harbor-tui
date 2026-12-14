@@ -204,3 +204,22 @@ def test_docker_uses_same_chromium_toolbar_as_native_kitty():
     assert 'self._toggle_native(True)' in controls  # Fallback on renderer errors.
     assert 'self._toggle_native(False)' in controls  # SVG artwork after first frame.
 
+
+
+def test_code_server_input_refreshes_without_waiting_for_idle_frame():
+    source = (Path(__file__).parents[1] / "src/tui_platform/code_server_view.py").read_text()
+    assert "self.set_interval(0.8, self.capture)" in source
+    assert "asyncio.create_task(self._capture_after_input())" in source
+    assert "self.request_capture()" in source
+    assert 'self.page.screenshot(type="jpeg", quality=82' in source
+    assert 'event.key == "ctrl+q"' in source  # Escape reaches VS Code.
+    assert "self._capture_task.cancel()" in source
+
+
+def test_direct_host_browser_access_is_explicit_and_never_opens_window():
+    source = (Path(__file__).parents[1] / "src/tui_platform/code_server_view.py").read_text()
+    assert 'id="code-server-direct-url"' in source
+    assert 'self.app.copy_to_clipboard(f"http://127.0.0.1:{self.port}/")' in source
+    assert 'Path("/.dockerenv").exists()' in source
+    assert "webbrowser.open" not in source
+    assert "subprocess.Popen" not in source
