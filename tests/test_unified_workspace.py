@@ -92,3 +92,24 @@ def test_packaged_or_recovered_icons_are_decodable():
         image = icon_platform(name)
         image.load()
         assert image.width > 0 and image.height > 0
+
+
+def test_apps_nav_returns_from_fullscreen_editor_without_unmounting():
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test() as pilot:
+            split = app.query_one("#apps-split")
+            app.switch_platform("code")
+            split.remove_class("catalog-only")
+            split.add_class("code-space-fullscreen")
+            holder = app.query_one("#code-editor-holder")
+            holder.display = True
+            app.switch_platform("code")
+            assert app.active_platform == "code"
+            assert split.has_class("catalog-only")
+            assert not split.has_class("code-space-fullscreen")
+            assert not holder.display
+            # Next Apps navigation must remain on the launcher.
+            app.switch_platform("code")
+            assert split.has_class("catalog-only")
+    asyncio.run(scenario())
