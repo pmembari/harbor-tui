@@ -786,13 +786,13 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: left; margin-top: 1; width: 13; height: auto; max-height: 100%; background: #202a34; }
+    #stac-navigation { layer: navigation; dock: left; margin-top: 1; width: 19; height: auto; max-height: 100%; background: #202a34; }
     #stac-pan-label { height: 1; text-align: center; }
     #stac-pan-step { height: 3; width: 100%; }
     #stac-navigation Horizontal { height: 3; }
     #stac-navigation .compass-north { height: 1; content-align: center middle; color: #5eead4; }
     #stac-navigation Input { height: 3; }
-    #stac-navigation Button { height: 3; min-width: 0; width: 1fr; padding: 0; }
+    #stac-navigation Button { height: 3; min-width: 5; width: 1fr; padding: 0; line-pad: 0; }
     #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
@@ -932,7 +932,7 @@ class StacBrowser(Vertical):
                                     yield Button("↑", id="stac-map-up")
                                 with Horizontal():
                                     yield Button("←", id="stac-map-left")
-                                    yield Button("◎", id="stac-map-fit")
+                                    yield Button("F", id="stac-map-fit")
                                     yield Button("→", id="stac-map-right")
                                 with Horizontal():
                                     yield Button("↓", id="stac-map-down")
