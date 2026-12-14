@@ -58,6 +58,8 @@ COPY src/ ./src/
 RUN python3.12 -m venv /opt/venv && \
     /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' 'setuptools>=84.1.0' && \
     /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' && \
+    # Only Transpiler-Mate is additional: CWL and rasterio are already in the app environment.
+    /opt/venv/bin/python -m pip install --no-cache-dir 'transpiler-mate' && \
     /opt/venv/bin/python -m playwright install --only-shell chromium && \
     /opt/venv/bin/python -c "from pathlib import Path; p=Path('/ms-playwright'); assert any(p.glob('chromium_headless_shell-*')), 'headless Chromium was not installed'" && \
     chmod -R a+rX /ms-playwright && \
