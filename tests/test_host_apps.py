@@ -231,3 +231,66 @@ def test_every_app_tile_uses_one_click_activation():
     assert 'classes="app-name app-click-target"' in source
     assert 'classes="app-image app-click-target"' in source
     assert 'event.stop()' in source
+
+
+def test_icon_normalization_upscales_tiny_artwork_and_preserves_aspect_ratio():
+    from PIL import Image, ImageDraw
+    from tui_platform.app_icons import ICON_SIZE, normalize_icon
+
+    # These three desktop icons have radically different source sizes and
+    # transparent padding, but their visible longest dimension must match.
+    examples = [
+        ((160, 160), (75, 75, 84, 84)),
+        ((128, 128), (2, 2, 125, 125)),
+        ((160, 160), (30, 65, 129, 94)),
+    ]
+    outputs = []
+    for size, bounds in examples:
+        icon = Image.new("RGBA", size, (0, 0, 0, 0))
+        ImageDraw.Draw(icon).rectangle(bounds, fill=(50, 180, 240, 255))
+        normalized = normalize_icon(icon)
+        assert normalized.size == (ICON_SIZE, ICON_SIZE)
+        assert normalized.getpixel((0, 0))[3] == 0
+        assert normalized.getpixel((ICON_SIZE - 1, ICON_SIZE - 1))[3] == 0
+        bbox = normalized.getchannel("A").getbbox()
+        assert bbox is not None
+        width, height = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        assert abs((bbox[0] + bbox[2]) / 2 - ICON_SIZE / 2) <= 1
+        assert abs((bbox[1] + bbox[3]) / 2 - ICON_SIZE / 2) <= 1
+        assert 120 <= max(width, height) <= 124
+        outputs.append((width, height))
+
+    # Wide icons must stay wide; neither the normalization nor display may
+    # force artwork into a square by independently stretching its axes.
+    assert outputs[2][0] > outputs[2][1] * 2.5
+
+
+def test_desktop_icon_image_exports_are_already_normalized(tmp_path):
+    import base64
+    import io
+    from PIL import Image, ImageDraw
+    from tui_platform.app_icons import ICON_SIZE, _read_icon, icon_thumbnail
+
+    root = tmp_path / "icons"
+    root.mkdir()
+    original = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    ImageDraw.Draw(original).rectangle((27, 24, 36, 39), fill="red")
+    filepath = root / "tiny.png"
+    original.save(filepath)
+    image = _read_icon(filepath)
+    assert image is not None and image.size == (ICON_SIZE, ICON_SIZE)
+    bounds = image.getchannel("A").getbbox()
+    assert bounds is not None
+    assert max(bounds[2] - bounds[0], bounds[3] - bounds[1]) >= 120
+    # PNG snapshot keeps alpha for both native Kitty and Docker.
+    encoded = icon_thumbnail(str(filepath))
+    with Image.open(io.BytesIO(base64.b64decode(encoded))) as snapshot:
+        assert snapshot.getchannel("A").getbbox() == bounds
+
+
+def test_icon_widget_uses_square_terminal_geometry():
+    root = Path(__file__).parents[1]
+    content = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    assert "align: center top;" in content
+    assert "height: 6; width: 12; min-width: 12; max-width: 12;" in content
+    assert "AppIconTile .app-image { height: 6; width: 100%;" not in content
