@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import time
 
 from PIL import Image
@@ -427,6 +428,17 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
 
     def _start_if_visible(self):
         from .aws.app import native_backend
+        # A Playwright screenshot proves only that Chromium rendered it, not
+        # that a host Kitty window received the terminal graphics payload.
+        # Docker PTYs can silently discard the image: if we hide the original
+        # Textual buttons then, the complete navigation bar disappears.
+        # Prefer the reliable, keyboard/mouse-accessible native controls for
+        # container launches; host Kitty retains the Chromium SVG toolbar.
+        if os.environ.get("TUI_PLATFORM_CONTAINER") == "1":
+            if self.display:
+                self.display = False
+            self._toggle_native(True)
+            return
         if self.started or native_backend() not in ("kitty", "sixel"):
             return
         if self.group == "auto" and not any(self._native_buttons()):
