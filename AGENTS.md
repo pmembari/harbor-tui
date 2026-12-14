@@ -19,3 +19,10 @@
 - All desktop applications use the same measured viewport and window tracking controller. VS Code differs only in runtime configuration.
 - Preserve window identity across app switches. Never intentionally leave an oversized docked window overlapping the workspace; hide it and explain the constraint if native resizing fails.
 - Do not silently launch an independent fallback window. Embedded rendering fallback requires explicit implementation and testing.
+
+## STAC previews and source independence
+- The externally shared render-me archive is only a conceptual reference. Never copy, port, vendor, or import any of its implementation.
+- Implement STAC thumbnails and map overlays independently from published STAC metadata conventions and existing project code.
+- Prefer bounded preview HTTP streams, lazily rendered visible rows, small HTTP-range COG reads and reusable local thumbnails. Never download complete satellite products to populate a list.
+- Do not place non-georeferenced JPEG thumbnails directly on the geographic map. Overlay only data with an authoritative source CRS and transform.
+- Preserve the original footprint selection state and the single-window Kitty interface.
