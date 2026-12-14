@@ -54,11 +54,8 @@ tasks:
 
   container:scan:
     desc: Strict Trivy scan of the headless Harbor image; fail on any vulnerability
-    preconditions:
-      - sh: command -v trivy >/dev/null 2>&1
-        msg: 'Install Trivy from https://trivy.dev/latest/getting-started/installation/ first.'
     cmds:
-      - trivy image --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 harbor-tui:local
+      - sh scripts/scan-image.sh harbor-tui:local
 
   docker:build:
     desc: Build Rocky Linux 10.2 Kitty TUI and embedded code-server (INSTALL_CODE_SERVER=true by default)
@@ -73,11 +70,8 @@ tasks:
 
   docker:scan:
     desc: Scan the complete Kitty image with Trivy (all severities; no hidden unfixed CVEs)
-    preconditions:
-      - sh: command -v trivy >/dev/null 2>&1
-        msg: 'Install Trivy from https://trivy.dev/latest/getting-started/installation/ first.'
     cmds:
-      - trivy image --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 {{.DOCKER_IMAGE}}
+      - sh scripts/scan-image.sh {{.DOCKER_IMAGE}}
 
   security:scan:
     desc: Scan both pre-built Docker images; fail on any reported vulnerability
