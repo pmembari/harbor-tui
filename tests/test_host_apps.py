@@ -167,3 +167,28 @@ def test_apps_use_nonblocking_high_dpi_chromium_icon_compositor():
     assert "await asyncio.to_thread(_install_user_code_server)" in installer
     assert "await ensure_code_server()" in editor
     assert "TUI_PLATFORM_HOST_APPS_SNAPSHOT" in installer
+
+
+def test_icon_normalization_equalizes_visible_bounds_without_opaque_tiles():
+    from PIL import Image, ImageDraw
+    from tui_platform.app_icons import ICON_SIZE, normalize_icon, placeholder
+
+    small = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+    ImageDraw.Draw(small).rectangle((72, 72, 87, 87), fill=(200, 80, 40, 255))
+    large = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+    ImageDraw.Draw(large).rectangle((10, 10, 149, 149), fill=(200, 80, 40, 255))
+    for image in (small, large, placeholder("Code Space", code_space=True)):
+        result = normalize_icon(image)
+        assert result.size == (ICON_SIZE, ICON_SIZE)
+        assert result.getpixel((0, 0))[3] == 0
+        bounds = result.getchannel("A").getbbox()
+        assert bounds is not None
+        assert 90 <= max(bounds[2] - bounds[0], bounds[3] - bounds[1]) <= 125
+
+
+def test_native_installer_falls_back_to_official_github_source():
+    from tui_platform.native_code_space import INSTALLER_URLS
+    assert INSTALLER_URLS[0] == "https://code-server.dev/install.sh"
+    assert INSTALLER_URLS[1] == "https://raw.githubusercontent.com/coder/code-server/main/install.sh"
+    task = (Path(__file__).parents[1] / "Taskfile.yml").read_text()
+    assert "_install_user_code_server" in task
