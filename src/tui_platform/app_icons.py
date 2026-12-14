@@ -8,7 +8,6 @@ import base64
 import io
 import os
 from pathlib import Path
-import subprocess
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -81,13 +80,32 @@ def icon_thumbnail(icon, home=None):
     return ""
 
 
+def normalize_icon(image, *, target=ICON_SIZE, content_fraction=0.76):
+    """Equalize visual icon size without introducing colored tile backgrounds.
+
+    Crop only transparent padding; preserve nontransparent silhouettes and
+    aspect ratios. The original source cannot gain details it never had.
+    """
+    image = image.convert("RGBA")
+    alpha = image.getchannel("A")
+    bounds = alpha.point(lambda value: 255 if value > 8 else 0).getbbox()
+    output = Image.new("RGBA", (target, target), (0, 0, 0, 0))
+    if not bounds:
+        return output
+    cropped = image.crop(bounds)
+    extent = max(1, round(target * content_fraction))
+    cropped.thumbnail((extent, extent), Image.Resampling.LANCZOS)
+    output.alpha_composite(
+        cropped, ((target - cropped.width) // 2, (target - cropped.height) // 2))
+    return output
+
+
 def placeholder(name, *, code_space=False):
-    # The user's desktop icons should float above the dark geospatial plate:
-    # never paint an opaque tile or a decorative rounded rectangle behind them.
-    image = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
+    # Draw the glyph on a logical 64px canvas, then normalize and upscale.
+    # Previous code drew a 64px icon on a 160px canvas, making it tiny.
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     if code_space:
-        # Distinct recognizable editor glyph, without a solid-color backing.
         draw.polygon([(34, 9), (57, 17), (57, 47), (34, 55),
                       (34, 43), (46, 37), (46, 27), (34, 21)],
                      fill="#28a8e8")
@@ -99,7 +117,7 @@ def placeholder(name, *, code_space=False):
         draw.text((32, 32), letters, anchor="mm", fill="#d8eff7",
                   stroke_width=1, stroke_fill="#317187",
                   font=ImageFont.load_default(size=26))
-    return image
+    return normalize_icon(image)
 
 
 def image_for_app(item):
@@ -110,7 +128,7 @@ def image_for_app(item):
             with Image.open(io.BytesIO(raw)) as im:
                 im.load()
                 if im.width <= 256 and im.height <= 256:
-                    return im.convert("RGBA").resize((ICON_SIZE, ICON_SIZE))
+                    return normalize_icon(im)
         except (ValueError, OSError, Image.DecompressionBombError):
             pass
     if item.get("id") == "__code_space__":
