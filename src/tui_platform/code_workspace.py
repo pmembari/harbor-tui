@@ -169,14 +169,14 @@ class CodeWorkspace(Vertical):
     def compose(self):
         yield Static("Code | Local files and STAC context")
         with Horizontal():
-            yield Button("Browser", id="code-browser")
+            yield Button("Web browser", id="code-browser")
             yield Button("Resources", id="code-resources")
             yield Button("Stream IDE", id="code-stream")
             yield Select([("VS Code","code"),("Antigravity","antigravity"),("VSCodium","codium")], value="code", allow_blank=False, id="code-stream-ide")
             yield Button("Neovim", id="code-neovim")
             yield Button("Code Desktop", id="code-desktop")
             yield Button("Install code-server", id="code-server-install")
-            yield Button("VS Code", id="code-server-open")
+            yield Button("Open VS Code IDE", id="code-server-open")
             yield Button("OpenCode", id="code-agent")
         with Horizontal():
             yield Input(placeholder="Local file path", id="code-path")
@@ -221,6 +221,7 @@ class CodeWorkspace(Vertical):
     def on_mount(self):
         self.refresh_runtime()
         self.set_interval(0.25, self.check_runtime_menu)
+        self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=True)
 
     def check_runtime_menu(self):
         import time
@@ -456,11 +457,11 @@ class CodeWorkspace(Vertical):
     async def ensure_code_server(self):
         if getattr(self, "server_installing", False):
             return
-        if self.code_server_binary():
-            self.launch_code_server()
-            return
         self.server_installing = True
         try:
+            if self.code_server_binary():
+                self.launch_code_server()
+                return
             import tempfile
             from urllib.request import urlretrieve
             self.status("Installing code-server locally...")
@@ -550,8 +551,13 @@ class CodeWorkspace(Vertical):
         self.status("Launched "+backend+" in a separate window. Refresh files after external edits.")
 
     def open_foreground(self, view):
-        for child in self.children:
-            child.display = False
+        from .browser_view import BrowserView
+        from .ide_stream import IDEStream
+        for child in list(self.children):
+            if isinstance(child, (BrowserView, IDEStream)):
+                child.remove()
+            else:
+                child.display = False
         self.mount(view)
 
     def on_button_pressed(self, event):
