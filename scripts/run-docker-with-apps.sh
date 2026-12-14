@@ -39,13 +39,13 @@ else
     echo "Warning: Python 3 is needed on the host for the native VS Code bridge." >&2
 fi
 # Named-volume contents must be writable by the non-root runtime user.
-# A one-shot init shell performs only ownership repair in the editor volume;
+# A one-shot init shell performs only ownership repair in the persistent Croft volume;
 # no host project files are modified by this step.
 docker volume create tui-platform-code-space >/dev/null
 docker run --rm --user 0:0 \
     --mount "type=volume,source=tui-platform-code-space,target=/editor-data" \
     --entrypoint /bin/sh "$image" -c \
-    'mkdir -p /editor-data/code-server; if [ "$(stat -c %u /editor-data)" != "$1" ] || [ "$(stat -c %g /editor-data)" != "$2" ]; then chown -R "$1:$2" /editor-data; fi' \
+    'mkdir -p /editor-data/croft-home; if [ "$(stat -c %u /editor-data)" != "$1" ] || [ "$(stat -c %g /editor-data)" != "$2" ]; then chown -R "$1:$2" /editor-data; fi' \
     _ "$(id -u)" "$(id -g)"
 if command -v python3 >/dev/null 2>&1; then
     python3 "$script_dir/export-host-apps.py" > "$snapshot_dir/apps.json" || printf '[]\n' > "$snapshot_dir/apps.json"
@@ -67,6 +67,7 @@ docker run --rm -it \
     --mount "type=volume,source=tui-platform-code-space,target=/home/tui/.local/share/tui-platform" \
     -e TUI_PLATFORM_HOST_APPS_SNAPSHOT=/run/tui-platform/host-apps.json \
     -e TUI_PLATFORM_WORKSPACE=/workspace \
+    -e TUI_PLATFORM_CROFT_HOME=/home/tui/.local/share/tui-platform/croft-home \
     -e TUI_PLATFORM_NATIVE_VSCODE_BRIDGE=/run/tui-platform/native-vscode/vscode.sock \
     -e TERM=xterm-kitty -e COLORTERM=truecolor \
     -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 \

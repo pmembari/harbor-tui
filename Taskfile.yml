@@ -23,9 +23,15 @@ tasks:
     cmds:
       - python -m pip install -e '.[stac-gui]'
       - python -m playwright install chromium
+      - task: croft:install
+
+  croft:install:
+    desc: Install the pinned Croft terminal IDE into the user bin directory
+    cmds:
+      - sh scripts/install-croft.sh
 
   code-server:install:
-    desc: Install native Code Space, extensions, shortcuts, and CWL/rasterio/Transpiler-Mate tools
+    desc: Legacy optional code-server setup (not used by Croft Code Space)
     cmds:
       - python -c "from tui_platform.native_code_space import find_code_server, _install_user_code_server; print(find_code_server() or _install_user_code_server())"
       - python -c "import asyncio; from tui_platform.native_code_space import find_code_server; from tui_platform.code_space_setup import setup_code_space; errors=asyncio.run(setup_code_space(find_code_server())); print('Code Space setup:', 'complete' if not errors else ', '.join(errors)); raise SystemExit(bool(errors))"
@@ -57,9 +63,9 @@ tasks:
       - sh scripts/scan-image.sh harbor-tui:local
 
   docker:build:
-    desc: Build Rocky Linux 10.2 Kitty TUI with embedded live Code Space (code-server default)
+    desc: Build Rocky Linux 10.2 Kitty TUI with static Croft Code Space
     cmds:
-      - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg CROFT_VERSION={{.CROFT_VERSION | default "0.2.258"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
     desc: Build and verify Kitty image, then install the one-command Docker launcher
@@ -93,4 +99,4 @@ tasks:
   docker:rebuild:
     desc: Rebuild the image without cached layers
     cmds:
-      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "false"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg CROFT_VERSION={{.CROFT_VERSION | default "0.2.258"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .

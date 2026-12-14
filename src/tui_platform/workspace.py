@@ -235,12 +235,6 @@ class PlatformWorkspace(AwsBrowser):
     #apps-sidebar { width: 100%; height: 1fr; min-width: 0;
                     padding: 1; background: #19232d; }
     #apps-split.catalog-only #apps-sidebar { width: 100%; }
-    #apps-split.catalog-only #code-editor-holder { display: none; }
-    #apps-split.code-space-fullscreen #apps-sidebar { display: none; }
-    #apps-split.code-space-fullscreen #code-editor-holder {
-        display: block; width: 100%; height: 1fr; min-height: 0;
-    }
-    #code-editor-holder { width: 1fr; height: 1fr; min-height: 0; display: none; }
     #apps-heading { height: 1; color: #5eead4; text-style: bold; }
     #apps-description { height: auto; margin-bottom: 1; color: #a4bdc7; }
     #harbor-holder { height: 1fr; display: none; }
@@ -293,7 +287,7 @@ class PlatformWorkspace(AwsBrowser):
         super().log_event(action, outcome, **fields)
         from . import runtime_logs
         source = {"aws": "s3", "harbor": "harbor", "stac": "stac",
-                  "code": "code-server"}.get(getattr(self, "active_platform", ""), "runtime")
+                  "code": "croft"}.get(getattr(self, "active_platform", ""), "runtime")
         # Never pass free-form paths, object keys, URLs or credential-bearing
         # fields into the copyable global log. The detailed S3 RichLog remains.
         runtime_logs.record(source, f"{outcome} {action}", level=outcome)
@@ -472,10 +466,8 @@ class PlatformWorkspace(AwsBrowser):
                 with Horizontal(id="apps-split", classes="catalog-only"):
                     with Vertical(id="apps-sidebar"):
                         yield Static("Apps | Applications", id="apps-heading")
-                        yield Static("Select Code Space to show an interactive live editor inside Kitty.", id="apps-description")
+                        yield Static("Code Space runs Croft directly in this Kitty window. Ctrl+Q returns to Apps.", id="apps-description")
                         yield HostAppsCatalog()
-                    with Vertical(id="code-editor-holder"):
-                        yield Static("Select Code Space to open the live editor.", id="apps-welcome")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -646,16 +638,8 @@ class PlatformWorkspace(AwsBrowser):
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac", "code"):
             return
-        if self.active_platform == "code" and target != "code":
-            from .code_server_view import EmbeddedCodeServer
-            for editor in self.query(EmbeddedCodeServer):
-                editor.pause_rendering()
-        if target == "code":
-            split = self.query("#apps-split")
-            if split and split.first().has_class("code-space-fullscreen"):
-                self.close_code_space()
-                if self.active_platform == "code":
-                    return
+        # Croft owns the terminal only while TUI Platform is suspended.
+        # Switching workspaces never detaches a running graphical stream.
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
         if target != self.active_platform:
@@ -673,33 +657,26 @@ class PlatformWorkspace(AwsBrowser):
         self.log_event("platform", "selected", resource=target)
 
     async def _load_code(self):
-        """Show the live code-server workbench inside Kitty, not an external window."""
-        from .code_server_view import EmbeddedCodeServer
+        """Hand the current Kitty PTY to Croft and restore Apps when it exits."""
+        from .croft_launcher import launch_croft
+        root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
         if self.active_platform != "code":
             self.switch_platform("code")
-        split = self.query_one("#apps-split")
-        split.remove_class("catalog-only")
-        split.add_class("code-space-fullscreen")
-        holder = self.query_one("#code-editor-holder")
-        holder.display = True
-        views = holder.query(EmbeddedCodeServer)
-        if views:
-            self.call_after_refresh(views.first().request_capture)
+        try:
+            # Textual releases the alternate screen and terminal input modes.
+            # Croft receives the original tty directly: no screenshots,
+            # browser RPCs, mouse translation or second graphical window.
+            exit_code = launch_croft(root, suspend=self.suspend)
+        except (RuntimeError, OSError, ValueError) as exc:
+            self.notify(str(exc), severity="error", timeout=12)
+            self.log_event("croft", "failed")
             return
-        await holder.remove_children()
-        await holder.mount(EmbeddedCodeServer(
-            Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()))
-
-    def close_code_space(self):
-        """Return to Apps without terminating the editor or losing open tabs."""
-        split = self.query_one("#apps-split")
-        split.remove_class("code-space-fullscreen")
-        split.add_class("catalog-only")
-        self.query_one("#code-editor-holder").display = False
-        from .code_server_view import EmbeddedCodeServer
-        for editor in self.query(EmbeddedCodeServer):
-            editor.pause_rendering()
-        self.notify("Code Space hidden. Editor session preserved.", timeout=4)
+        if exit_code == 0:
+            self.notify("Returned from Croft to Apps.", timeout=4)
+            self.log_event("croft", "closed")
+        else:
+            self.notify(f"Croft exited with status {exit_code}.", severity="warning", timeout=9)
+            self.log_event("croft", "failed")
 
     def action_code_platform(self):
         self.switch_platform("code")

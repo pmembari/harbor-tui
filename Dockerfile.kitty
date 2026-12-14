@@ -1,48 +1,30 @@
 # syntax=docker/dockerfile:1
-# Rocky Linux 10.2 minimal Kitty TUI with interactive in-terminal Code Space.
+# Rocky Linux 10.2 minimal Kitty TUI; Croft runs natively in the same PTY.
 ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
 
-# Keep npm and its transitive dependencies out of the runtime image.
-# Install a self-contained, tested set of patched Node packages in a builder.
-FROM ${ROCKY_IMAGE} AS patched-node
-RUN microdnf -y install nodejs npm ca-certificates && microdnf clean all
-RUN node -e "if(Number(process.versions.node.split('.')[0])<22)throw Error('Node.js >=22 required for patched tar')" && \
-    mkdir -p /opt/secure-node && \
-    npm install --prefix /opt/secure-node --omit=dev --ignore-scripts \
-      --no-audit --no-fund --save=false \
-      'katex@0.18.2' 'tar@8.1.8' 'undici@7.30.5' 'ws@8.23.2' && \
-    node -e "for(const [n,v] of Object.entries({katex:'0.18.2',tar:'8.1.8',undici:'7.30.5',ws:'8.23.2'})){const p=require('/opt/secure-node/node_modules/'+n+'/package.json');if(p.version!==v)throw Error(n+' '+p.version)}"
-
-# Stage the complete editor and patch it BEFORE it enters the runtime image.
-# This prevents obsolete files in the original standalone archive from appearing
-# in earlier runtime layers and being reported by whole-image scanners.
-FROM patched-node AS code-server-patched
-RUN microdnf -y install curl tar gzip && microdnf clean all
-ARG INSTALL_CODE_SERVER=true
+# Install a single pinned, statically linked upstream Croft release.
+# Verify the archive against the upstream published SHA256SUMS before extracting.
+# Rust, Node.js, npm and code-server are not needed in the runtime image.
+FROM ${ROCKY_IMAGE} AS croft-release
+ARG TARGETARCH
+ARG CROFT_VERSION=0.2.258
+RUN microdnf -y install curl ca-certificates tar gzip && microdnf clean all
 RUN set -eu; \
-    mkdir -p /usr/local/lib /usr/local/bin; \
-    case "$INSTALL_CODE_SERVER" in \
-      true) \
-        curl -fsSL https://code-server.dev/install.sh -o /tmp/install-code-server.sh; \
-        sh /tmp/install-code-server.sh --method=standalone --prefix=/usr/local; \
-        rm -f /tmp/install-code-server.sh; \
-        server_root="$(find /usr/local/lib -maxdepth 1 -type d -name 'code-server-*' -print -quit)"; \
-        test -n "$server_root"; \
-        for name in katex tar undici ws; do \
-          find "$server_root" -type f -path "*/node_modules/$name/package.json" -print > /tmp/affected-packages; \
-          test -s /tmp/affected-packages || { echo "Missing code-server dependency: $name" >&2; exit 1; }; \
-          while IFS= read -r manifest; do \
-            target_dir="${manifest%/package.json}"; \
-            rm -rf "$target_dir"; \
-            ln -s "/opt/secure-node/node_modules/$name" "$target_dir"; \
-          done < /tmp/affected-packages; \
-        done; \
-        rm -f /tmp/affected-packages; \
-        node -e "const fs=require('fs'),p=require('path');const root=fs.readdirSync('/usr/local/lib').find(x=>x.startsWith('code-server-'));if(!root)throw Error('Missing code-server');for(const [n,v] of Object.entries({katex:'0.18.2',tar:'8.1.8',undici:'7.30.5',ws:'8.23.2'})){const file=p.join('/usr/local/lib',root,'lib/vscode/node_modules',n,'package.json');const got=JSON.parse(fs.readFileSync(file,'utf8')).version;if(got!==v)throw Error(n+': expected '+v+' found '+got)}console.log('Patched code-server dependencies verified')" ; \
-        code-server --version ;; \
-      false) ;; \
-      *) echo "INSTALL_CODE_SERVER must be true or false" >&2; exit 2 ;; \
-    esac
+    case "$TARGETARCH" in \
+      amd64) arch=x86_64 ;; \
+      arm64) arch=aarch64 ;; \
+      *) echo "Unsupported Croft architecture: $TARGETARCH" >&2; exit 2 ;; \
+    esac; \
+    file="croft-${arch}-unknown-linux-musl.tar.gz"; \
+    base="https://github.com/vitali87/croft/releases/download/v${CROFT_VERSION}"; \
+    curl -fsSLo /tmp/croft.tar.gz "$base/$file"; \
+    curl -fsSLo /tmp/SHA256SUMS "$base/SHA256SUMS"; \
+    sum="$(awk -v name="$file" '$2 == name || $2 == "*"name {print $1; exit}' /tmp/SHA256SUMS)"; \
+    test -n "$sum"; \
+    printf '%s  %s\\n' "$sum" /tmp/croft.tar.gz | sha256sum -c -; \
+    tar -xzf /tmp/croft.tar.gz -C /tmp "croft-${arch}-unknown-linux-musl/croft"; \
+    install -m 755 "/tmp/croft-${arch}-unknown-linux-musl/croft" /usr/local/bin/croft; \
+    /usr/local/bin/croft --version
 
 # Build the Python environment outside the runtime image.  Rocky's system
 # python3-pip may bring older setuptools metadata into image layers; keeping
@@ -105,29 +87,9 @@ RUN /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_s
     /opt/venv/bin/python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); page=b.new_page(); page.set_content('<button>Beautiful TUI</button>'); assert page.locator('button').inner_text()=='Beautiful TUI'; assert page.screenshot(type='png').startswith(bytes.fromhex('89504e470d0a1a0a')); b.close(); p.stop()" && \
     tui-platform --help
 
-# The editor was fully patched in the separate build stage. Copy only its
-# assembled filesystem, not the original vulnerable standalone archive.
-COPY --from=code-server-patched /usr/local/lib/ /usr/local/lib/
-COPY --from=code-server-patched /usr/local/bin/ /usr/local/bin/
-COPY --from=code-server-patched /opt/secure-node/node_modules/ /opt/secure-node/node_modules/
-
-# Optional desktop VS Code RPM for experiments; Apps defaults to embedded code-server.
-ARG INSTALL_VSCODE=false
-RUN case "$INSTALL_VSCODE" in \
-      true) \
-        curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /tmp/microsoft.asc && \
-        rpm --import /tmp/microsoft.asc && \
-        printf '%s\n' '[code]' 'name=Visual Studio Code' \
-          'baseurl=https://packages.microsoft.com/yumrepos/vscode' \
-          'enabled=1' 'gpgcheck=1' \
-          'gpgkey=https://packages.microsoft.com/keys/microsoft.asc' \
-          > /etc/yum.repos.d/vscode.repo && \
-        microdnf -y install code && \
-        microdnf clean all && \
-        rm -f /tmp/microsoft.asc ;; \
-      false) ;; \
-      *) echo "INSTALL_VSCODE must be true or false" >&2; exit 2 ;; \
-    esac
+# Ship only Croft's static executable, not a Rust toolchain or browser editor.
+COPY --from=croft-release /usr/local/bin/croft /usr/local/bin/croft
+RUN croft --version
 
 RUN useradd --create-home --uid 1000 tui && \
     mkdir -p /workspace /home/tui/.local/share/tui-platform && \
