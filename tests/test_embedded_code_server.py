@@ -180,3 +180,12 @@ def test_runtime_python_environment_has_no_pip_sbom_vulnerability_source():
         assert "importlib.util.find_spec('pip') is None" in docker
         assert docker.index("pip check") < docker.index("pip uninstall --yes pip")
         assert "COPY --from=" in docker
+
+def test_kitty_runtime_smoke_check_does_not_invoke_uninstalled_pip():
+    docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
+    runtime = docker.rsplit("FROM ${ROCKY_IMAGE}", 1)[1]
+    assert "python -m pip check" not in runtime
+    assert "tui-platform --help" in runtime
+    builder = docker.split("FROM ${ROCKY_IMAGE} AS python-venv", 1)[1].split("FROM ${ROCKY_IMAGE}", 1)[0]
+    assert "python -m pip check" in builder
+    assert "pip uninstall --yes pip" in builder
