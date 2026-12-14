@@ -58,6 +58,7 @@ def ui_executable(environ=None) -> str | None:
     # Preserve the last successfully installed release when offline or while
     # the new Rust build is pending; never overwrite a user-supplied Croft.
     for previous in (
+        root / "croft-chromium-ui-v0.2.264-r1" / "croft",
         root / "croft-ui-v0.2.258-r2" / "croft",
         root / "croft",
     ):
