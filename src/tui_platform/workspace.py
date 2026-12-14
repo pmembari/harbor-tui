@@ -690,7 +690,7 @@ class PlatformWorkspace(AwsBrowser):
             self.call_after_refresh(views.first().request_capture)
             return
         await holder.remove_children()
-        await holder.mount(EmbeddedCodeServer(Path.cwd()))
+        await holder.mount(EmbeddedCodeServer(Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()))
 
     def close_code_space(self):
         """Return to the Apps grid, preserving the mounted editor session."""
