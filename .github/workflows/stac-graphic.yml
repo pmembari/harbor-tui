@@ -27,6 +27,10 @@ on:
       - 'Dockerfile.kitty'
       - 'Taskfile.yml'
       - 'scripts/run-in-kitty.sh'
+      - 'scripts/run-docker-with-apps.sh'
+      - 'scripts/docker-tui-platform.sh'
+      - 'scripts/install-docker-launcher.sh'
+      - 'tests/test_docker_workspace_mount.py'
       - 'gnome-extension/install.sh'
       - 'tests/test_desktop_docking.py'
       - 'src/tui_platform/stac_spatial_search.py'
@@ -80,9 +84,9 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Compile graphical inspector and STAC browser
         run: python -m compileall -q src/tui_platform/chromium_controls.py src/tui_platform/chromium_theme.py src/tui_platform/workspace.py src/tui_platform/context_actions.py src/tui_platform/toolbar_icons.py src/tui_platform/native_dock.py src/tui_platform/desktop_apps.py src/tui_platform/cli.py src/tui_platform/dock_cli.py src/tui_platform/runtime_logs.py src/tui_platform/information_panel.py src/tui_platform/code_server_view.py src/tui_platform/code_space_setup.py src/tui_platform/harbor/explorer.py src/tui_platform/harbor/app.py src/tui_platform/harbor/diagnostics.py src/tui_platform/stac_calendar_graphic.py src/tui_platform/stac_browser.py src/tui_platform/stac_spatial_search.py src/tui_platform/stac_graphic.py src/tui_platform/stac_thumbnails.py src/tui_platform/stac_preview_layer.py src/tui_platform/stac_nav_graphic.py src/tui_platform/stac_asset_access.py
-      - name: Validate Kitty launcher shell syntax
-        run: sh -n scripts/run-in-kitty.sh
+      - name: Validate Kitty and Docker launcher shell syntax
+        run: sh -n scripts/run-in-kitty.sh scripts/run-docker-with-apps.sh scripts/docker-tui-platform.sh scripts/install-docker-launcher.sh
       - name: Validate GNOME Shell dock script syntax
         run: node --check gnome-extension/extension.js
       - name: Run graphical STAC state smoke tests
-        run: python -m pytest -q tests/test_code_space_setup.py tests/test_embedded_code_server.py tests/test_runtime_logs.py tests/test_dock_cli.py tests/test_desktop_docking.py tests/test_stac_calendar_graphic.py tests/test_stac_unified_search.py tests/test_stac_spatial_search.py tests/test_stac_browser.py tests/test_stac_bulk_selection.py tests/test_automatic_chromium_actions.py tests/test_chromium_controls.py tests/test_chromium_theme.py tests/test_unified_workspace.py tests/test_host_apps.py tests/test_harbor_diagnostics_ui.py tests/test_stac_graphic.py tests/test_stac_thumbnails.py tests/test_stac_preview_layer.py tests/test_stac_asset_access.py
+        run: python -m pytest -q tests/test_docker_workspace_mount.py tests/test_code_space_setup.py tests/test_embedded_code_server.py tests/test_runtime_logs.py tests/test_dock_cli.py tests/test_desktop_docking.py tests/test_stac_calendar_graphic.py tests/test_stac_unified_search.py tests/test_stac_spatial_search.py tests/test_stac_browser.py tests/test_stac_bulk_selection.py tests/test_automatic_chromium_actions.py tests/test_chromium_controls.py tests/test_chromium_theme.py tests/test_unified_workspace.py tests/test_host_apps.py tests/test_harbor_diagnostics_ui.py tests/test_stac_graphic.py tests/test_stac_thumbnails.py tests/test_stac_preview_layer.py tests/test_stac_asset_access.py
