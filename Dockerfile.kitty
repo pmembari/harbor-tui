@@ -70,6 +70,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TERM=xterm-kitty \
     TUI_PLATFORM_TERMINAL_READY=1 \
+    TUI_PLATFORM_CONTAINER=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
