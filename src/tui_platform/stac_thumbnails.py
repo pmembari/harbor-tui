@@ -151,6 +151,9 @@ def candidates(item: dict, base: str) -> list[dict]:
             options.append({"kind": "image", "assets": [("link", link, url)], "render": {}})
 
     if "visual" in assets:
+        visual = _asset(item, "visual", base)
+        if visual and _is_image(visual[1], visual[2]):
+            add("image", ["visual"])
         add("raster", ["visual"])
     for spec in render_specs(item):
         add("raster", spec["assets"], spec)
