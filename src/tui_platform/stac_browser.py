@@ -1553,6 +1553,7 @@ class StacBrowser(Vertical):
                 panel = self.query_one(StacProfiles)
                 panel.display = not panel.display
                 if panel.display:
+                    self._set_search_overlay(False)
                     self.query_one(StacDateCalendar).display = False
                     anchor = self.query_one("#stac-auth", Button).region
                     viewport = self.query_one("#stac-dialog").content_region
@@ -1839,7 +1840,7 @@ class StacBrowser(Vertical):
     async def _position_calendar_from_graphic(self, strip):
         try:
             bounds = await strip.page.evaluate(
-                "() => { const el=document.querySelector('[data-control=\\\"stac-calendar\\\"]'); if(!el)return null; const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; }"
+                "() => { const el=document.querySelector('[data-control=stac-calendar]'); if(!el)return null; const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; }"
             )
             if not bounds or not self.is_mounted:
                 return
