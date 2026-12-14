@@ -135,8 +135,8 @@ class AppTile(Vertical, can_focus=True):
         async with self.parent.parent.icon_slots:
             icon=self.icon
             image=await asyncio.to_thread(app_icon,icon)
-        if self.is_mounted and self.icon==icon:
-            frames.first().image=image
+        if self.is_mounted and self.icon==icon and self.query(".app-icon"):
+            self.query(".app-icon").first().image=image
     async def on_click(self,event):
         event.stop()
         await self.parent.parent.choose(self.index)
@@ -172,12 +172,23 @@ class DesktopPicker(VerticalScroll):
         self.query_one("#desktop-search",Input).focus()
         self.query_one("#desktop-count",Static).update("Discovering applications…")
         self.run_worker(self.load_apps(),group="desktop-discovery",exclusive=True)
+    def on_unmount(self):
+        self.workers.cancel_group(self, "desktop-discovery")
+
+    def refresh_filter(self):
+        search = self.query("#desktop-search").first() if self.query("#desktop-search") else None
+        if search is not None:
+            self.filter(search.value)
+
     async def load_apps(self):
         apps=await asyncio.to_thread(discover_apps)
         if not self.is_mounted:
             return
         self.apps=apps
-        grid=self.query_one("#desktop-grid",Grid)
+        grids=self.query("#desktop-grid")
+        if not grids:
+            return
+        grid=grids.first()
         # Resolve the pinned tile from the installed desktop entry, just as GNOME does.
         vscode=next((a for a in apps if a[4].casefold() in
                      {"code","code_code","visual-studio-code","com.visualstudio.code"}
@@ -188,14 +199,16 @@ class DesktopPicker(VerticalScroll):
                 pinned.icon=vscode[3]
                 pinned.run_worker(pinned.load_icon(),group="app-icon",exclusive=True)
         for start in range(0,len(apps),12):
-            if not self.is_mounted:
+            if not self.is_mounted or not self.query("#desktop-grid"):
                 return
             await grid.mount(*(AppTile(app[0],app[3],i) for i,app in enumerate(apps[start:start+12],start)))
-            self.filter(self.query_one("#desktop-search",Input).value)
+            self.refresh_filter()
             await asyncio.sleep(0)
-        self.filter(self.query_one("#desktop-search",Input).value)
+        self.refresh_filter()
     def on_resize(self,event):
-        self.query_one("#desktop-grid",Grid).styles.grid_size_columns=max(2,min(9,event.size.width//18))
+        grids=self.query("#desktop-grid")
+        if grids:
+            grids.first().styles.grid_size_columns=max(2,min(9,event.size.width//18))
     def filter(self,value):
         terms=value.casefold().split()
         count=0
@@ -203,7 +216,9 @@ class DesktopPicker(VerticalScroll):
             app=self.apps[tile.index] if tile.index>=0 else ("Visual Studio Code",["code","vscode"],"","default")
             tile.display=all(t in " ".join([app[0],*app[1],app[2],app[3]]).casefold() for t in terms)
             count+=int(tile.display)
-        self.query_one("#desktop-count",Static).update(f"{count} applications")
+        counts=self.query("#desktop-count")
+        if counts:
+            counts.first().update(f"{count} applications")
     def on_input_changed(self,event):
         if event.input.id=="desktop-search":
             self.filter(event.value)
