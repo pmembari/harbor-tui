@@ -186,6 +186,7 @@ function updateMonth(delta){
 }
 $("prev").onclick=()=>updateMonth(-1);
 $("next").onclick=()=>updateMonth(1);
+window.calendarShiftMonth=updateMonth;
 function menu(which){
  const chosen=which==="year"?$("year-menu"):$("month-menu");
  const other=which==="year"?$("month-menu"):$("year-menu");
