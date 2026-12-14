@@ -19,7 +19,7 @@ def test_all_control_groups_are_local_svg_and_have_accessible_titles():
         assert 'role="toolbar"' in html
         assert "aria-label" in html
         assert "window.toolbarHit" in html
-        assert 'fill="none"' in html
+        assert "stroke-width" in html
         assert "<svg" in svg_icon(BUTTON_SETS[group][0][2])
         for identifier, label, name, _ in BUTTON_SETS[group]:
             assert identifier in html
