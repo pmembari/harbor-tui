@@ -1,10 +1,70 @@
 version: '3'
+
+vars:
+  DOCKER_IMAGE: 'tui-platform:kitty'
+
 tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
   test:
     cmds: [hatch run test:test]
+
   docs:
     cmds: [hatch run docs:build]
+
   build:
     cmds: [hatch build]
+
+  install:
+    desc: Install the TUI and STAC/Kitty graphics dependencies on this machine
+    cmds:
+      - python -m pip install -e '.[stac-gui]'
+      - python -m playwright install chromium
+    status:
+      - python -c "import tui_platform, playwright; from shutil import which; assert which('tui-platform')"
+
+  run:
+    desc: Start TUI Platform in the current terminal (prefer Kitty)
+    cmds:
+      - tui-platform
+
+  dock:install:
+    desc: Install or update the GNOME host-side IDE docking extension
+    cmds:
+      - tui-platform dock install
+
+  dock:status:
+    desc: Inspect the GNOME docking extension
+    cmds:
+      - tui-platform dock status
+
   container:
-    cmds: [docker build -t harbor-tui:local .]
+    desc: Build the legacy headless Harbor container
+    cmds:
+      - docker build -t harbor-tui:local .
+
+  docker:build:
+    desc: Build the Kitty/Chromium TUI Docker image
+    cmds:
+      - docker build -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+
+  docker:install:
+    desc: Install TUI Platform as the Kitty Docker image
+    deps: [docker:build]
+
+  docker:run:
+    desc: Run TUI Platform Docker image inside the current Kitty terminal
+    interactive: true
+    preconditions:
+      - sh: test -t 0 && test -t 1
+        msg: 'Use an interactive terminal (Kitty recommended).'
+    cmds:
+      - docker run --rm -it -e TERM=${TERM:-xterm-kitty} -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
+
+  docker:rebuild:
+    desc: Rebuild the image without cached layers
+    cmds:
+      - docker build --no-cache -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
