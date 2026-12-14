@@ -33,9 +33,9 @@ def toolbar_icon(name):
 def platform_button(name, active=False):
     from PIL import ImageFont
     labels = {"harbor":"Harbor","aws":"S3 Storage","stac":"STAC","code":"Apps"}
-    im = Image.new("RGB",(360,96),"#171d25")
+    im = Image.new("RGB",(360,96),"#151d25")
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((3,3,356,92),radius=12,fill="#10434a" if active else "#202e37",outline="#5eead4" if active else "#526e7c",width=5 if active else 3)
+    d.rounded_rectangle((3,6,356,90),radius=15,fill="#204b4d" if active else "#202b35",outline="#66d9c8" if active else "#405360",width=2 if active else 1)
     if name == "stac":
         icon = toolbar_icon("stac")
         im.paste(icon.resize((65,65)),(18,15))
