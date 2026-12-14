@@ -508,7 +508,7 @@ def stac_tooltip(widget_id: str) -> Text:
 
 class StacProfiles(Vertical):
     DEFAULT_CSS = """
-    StacProfiles { display: none; overlay: screen; layer: popovers;
+    StacProfiles { display: none; position: absolute; overlay: screen; layer: popovers;
                    dock: top; width: 58; max-width: 90%;
                    height: auto; max-height: 72%; margin: 0;
                    background: #192630; border: round #405360; }
@@ -566,7 +566,7 @@ class StacDateCalendar(Vertical):
 
     DEFAULT_CSS = """
     StacDateCalendar {
-        display: none; layer: popovers; overlay: screen;
+        display: none; position: absolute; layer: popovers; overlay: screen;
         width: 58; max-width: 92%; height: 34; max-height: 90%;
         offset: 0 0; margin: 0; padding: 0;
         overflow: hidden; background: #19242e;
