@@ -518,7 +518,6 @@ class StacProfiles(Vertical):
             yield Static("STAC authentication — named profiles")
             yield Input(value="default", id="stac-profile-name")
             with Horizontal(id="stac-profile-actions"):
-                yield ChromiumControlStrip(self, group="auto", id="stac-profile-native-icons", classes="chromium-auto-row")
                 yield Button("Load", id="stac-profile-load")
                 yield Button("Import env", id="stac-profile-env")
                 yield Button("Save & use", id="stac-profile-save")
