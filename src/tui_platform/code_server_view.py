@@ -67,7 +67,6 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                          disabled=bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT")
                                        or Path("/.dockerenv").exists()))
             yield Button("Restart", id="code-server-restart")
-            yield Button("Close Code Space", id="code-server-close", variant="error")
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
@@ -359,19 +358,13 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
 
     async def on_button_pressed(self, event: Button.Pressed):
         if event.button.id not in ("code-server-reload", "code-server-restart",
-                                   "code-server-close", "code-server-direct-url"):
+                                   "code-server-direct-url"):
             return
         event.stop()
         if event.button.id == "code-server-direct-url":
             if self.page is not None and not event.button.disabled:
                 self.app.copy_to_clipboard(f"http://127.0.0.1:{self.port}/")
                 self.app.notify("Local code-server URL copied. Open in a host browser for native IDE interaction.")
-            return
-        if event.button.id == "code-server-close":
-            # Closing the view must not quit Kitty or terminate the TUI.
-            # The editor stays mounted, preserving open files across tabs.
-            if hasattr(self.app, "close_code_space"):
-                self.app.close_code_space()
             return
         if event.button.id == "code-server-reload" and self.page:
             await self.page.reload(wait_until="domcontentloaded")
