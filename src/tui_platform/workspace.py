@@ -443,8 +443,9 @@ class PlatformWorkspace(AwsBrowser):
                 yield HarborPane()
             yield StacBrowser()
             with Vertical(id="code-holder"):
-                yield Static("code-server | VS Code editor directly in Kitty")
-                yield Button("Install Code", id="code-install")
+                yield Static("Apps | Select an application", id="apps-heading")
+                yield Button("VS Code | Embedded editor", id="apps-vscode")
+                yield Static("Launch the VS Code-style web editor inside Kitty. No external desktop window.", id="apps-description")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -552,7 +553,7 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
-        self.query_one("#title-platform", Static).update("Apps / Embedded code-server" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#title-platform", Static).update("Apps / VS Code" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Online" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Offline"
@@ -630,8 +631,7 @@ class PlatformWorkspace(AwsBrowser):
             profiles.first().display = False
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
-        if target == "code":
-            self.run_worker(self._load_code(), group="code-load", exclusive=True)
+        # Apps stays as a launcher until VS Code is explicitly selected.
 
     async def _load_code(self):
         """Show the real code-server UI inside Kitty, not an external GNOME app."""
@@ -642,20 +642,6 @@ class PlatformWorkspace(AwsBrowser):
             return  # Keep the same IDE and editor state when switching tabs.
         await holder.remove_children()
         await holder.mount(EmbeddedCodeServer(Path.cwd()))
-
-    async def _install_code(self):
-        button = self.query_one("#code-install", Button)
-        button.disabled = True
-        button.label = "Installing..."
-        try:
-            proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "pip", "install", "PyYAML>=6,<7", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            if await proc.wait() == 0:
-                await self._load_code()
-            else:
-                button.label = "Retry installation"
-        finally:
-            if button.is_mounted:
-                button.disabled = False
 
     def action_code_platform(self):
         self.switch_platform("code")
@@ -756,8 +742,9 @@ class PlatformWorkspace(AwsBrowser):
         if name == "shortcut-settings":
             self.push_screen(ShortcutSettings())
             return
-        if name == "code-install":
-            self.run_worker(self._install_code(), group="code-install", exclusive=True)
+        if name == "apps-vscode":
+            event.stop()
+            self.run_worker(self._load_code(), group="code-load", exclusive=True)
             return
         if name == "global-find":
             self.action_find_text()
