@@ -154,3 +154,18 @@ def test_kitty_python_packages_do_not_leave_vulnerable_system_pip_in_runtime():
     assert "python3-pip" not in runtime
     assert "pip install" not in runtime
     assert "'setuptools>=84.1.0'" in docker
+
+
+def test_trivy_only_except_verified_vscode_markdown_false_positive():
+    root = Path(__file__).parents[1]
+    ignore = (root / ".trivyignore.yaml").read_text()
+    script = (root / "scripts/scan-image.sh").read_text()
+    workflow = (root / ".github/workflows/container-security.yml").read_text()
+    assert ignore.count("  - id: ") == 1
+    assert "GHSA-wx77-rp39-c6vg" in ignore
+    assert "code-server-4.150.0/lib/vscode/extensions/markdown-basics/package.json" in ignore
+    assert "expired_at: 2027-03-31" in ignore
+    assert 'trivy image --ignorefile "$ignore_file"' in script
+    assert "--ignorefile /trivyignore.yaml" in script
+    assert "trivyignores: .trivyignore.yaml" in workflow
+    assert "ignore-unfixed: false" in workflow
