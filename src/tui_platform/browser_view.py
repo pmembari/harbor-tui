@@ -19,7 +19,7 @@ class BrowserView(Vertical):
     #browser-frame { width: 100%; height: 1fr; }
     """
     BINDINGS = [("ctrl+q","close_browser","Close browser")]
-    def __init__(self, url="about:blank", password=None):
+    def __init__(self, url="https://example.com", password=None):
         super().__init__()
         self.url, self.password = url, password
         self.driver = self.browser = self.page = None
@@ -67,9 +67,9 @@ class BrowserView(Vertical):
                     await field.first.fill(self.password)
                     await field.first.press("Enter")
                 self.password = None
-            self.status("Chromium | Ctrl+Q returns to app")
+            self.status("Chromium ready | HTTP page loaded | Ctrl+Q returns to app")
         except Exception as exc:
-            self.status("Browser unavailable: "+str(exc).splitlines()[0]+" | pip install playwright; python -m playwright install chromium")
+            self.status("Browser unavailable: "+type(exc).__name__+": "+str(exc).splitlines()[0]+" | pip install playwright; python -m playwright install chromium")
 
     async def capture(self):
         if not self.page or self.busy or not self.display:
@@ -90,8 +90,8 @@ class BrowserView(Vertical):
             if digest != self.last_frame:
                 self.query_one("#browser-frame").image = Image.open(io.BytesIO(data)).copy()
                 self.last_frame = digest
-        except Exception:
-            pass
+        except Exception as exc:
+            self.status("Capture failed: "+type(exc).__name__+": "+str(exc).splitlines()[0])
         finally:
             self.busy = False
 
@@ -156,7 +156,10 @@ class BrowserView(Vertical):
                 self.status("Enter an HTTP or HTTPS URL.")
                 return
             try:
-                await self.page.goto(url,wait_until="domcontentloaded")
+                self.status("Loading page...")
+                response = await self.page.goto(url,wait_until="domcontentloaded")
+                self.status("Page loaded | HTTP "+str(response.status) if response else "Page loaded")
+                self.last_activity = time.monotonic()
             except Exception as exc:
                 self.status(str(exc).splitlines()[0])
 
