@@ -92,6 +92,13 @@ BUTTON_SETS = {
         ("reconnect", "Reconnect", "refresh", "utility"),
         ("new-connection", "Connection", "shield", "utility"),
     ),
+    "stac_profiles": (
+        ("stac-profile-load", "Load", "folder", "utility"),
+        ("stac-profile-env", "Import env", "cloud", "utility"),
+        ("stac-profile-save", "Save & use", "check", "primary"),
+        ("stac-profile-anonymous", "Anonymous", "shield", "utility"),
+        ("stac-profile-cancel", "Cancel", "close", "utility"),
+    ),
     "context_aws": (
         ("s3-info", "Bucket info", "info", "utility"),
         ("s3-uri", "Copy S3 URI", "copy", "utility"),
