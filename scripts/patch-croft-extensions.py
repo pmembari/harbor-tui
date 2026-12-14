@@ -40,12 +40,12 @@ def patch(root):
             put_clipped(buf, area.x + 3, y + 1, right.saturating_sub(1),
                         &item.description, desc_style);
             put_clipped(buf, area.x + 3, y + 2, right.saturating_sub(1),
-                        &marketplace_caption(item),
+                        &marketplace_caption(item, marketplace_metadata.as_ref()),
                         Style::default().fg(cx.theme.ui(DESC_FG))
                         .bg(row_bg.unwrap_or(Color::Reset)));
             self.row_hits.push((y, vis_idx));''')
     text=one(text,'let pal = Palette::for_theme(cx.theme);\n\n        // Header caption.',
-             'let pal = Palette::for_theme(cx.theme);\n        self.refresh_marketplace_cache();\n\n        // Header caption.')
+             'let pal = Palette::for_theme(cx.theme);\n        self.refresh_marketplace_cache();\n        let marketplace_metadata = std::fs::read_to_string(marketplace_config_dir().join("extension_metadata.json")).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());\n\n        // Header caption.')
     text=one(text,'    caret_cell: Option<(u16, u16)>,\n}',
              '    caret_cell: Option<(u16, u16)>,\n    last_marketplace_query: String,\n}')
     text=one(text,'            caret_cell: None,\n        }\n    }',
@@ -57,14 +57,19 @@ def patch(root):
     text=one(text,'            self.clamp();\n        }\n    }\n\n    /// Clear the filter',
              '            self.request_marketplace_search();\n            self.clamp();\n        }\n    }\n\n    /// Clear the filter')
     text=one(text,'        self.filter.clear();\n        self.filter_caret = None;\n        self.clamp();',
-             '        self.filter.clear();\n        self.filter_caret = None;\n        self.last_marketplace_query.clear();\n        self.clamp();')
+             '        self.filter.clear();\n        self.filter_caret = None;\n        self.last_marketplace_query.clear();\n        MARKETPLACE_SEARCH_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);\n        self.clamp();')
     methods=r'''
     fn request_marketplace_search(&mut self) {
         let q = self.filter.trim().to_string();
         if q.chars().count() < 3 || q == self.last_marketplace_query { return; }
         self.last_marketplace_query = q.clone();
+        let generation = MARKETPLACE_SEARCH_GENERATION.fetch_add(1,
+            std::sync::atomic::Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(450));
+            if MARKETPLACE_SEARCH_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                return;
+            }
             let _ = std::process::Command::new("tui-platform-extensions")
                 .arg("--search").arg(&q)
                 .stdout(std::process::Stdio::null())
@@ -116,6 +121,9 @@ def patch(root):
     text=one(text,"    pub fn filter_caret(&self) -> usize {",
              methods+"    pub fn filter_caret(&self) -> usize {")
     helper=r'''
+static MARKETPLACE_SEARCH_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 fn marketplace_config_dir() -> std::path::PathBuf {
     if let Some(home) = std::env::var_os("XDG_CONFIG_HOME") {
         return std::path::PathBuf::from(home).join("croft");
@@ -124,12 +132,9 @@ fn marketplace_config_dir() -> std::path::PathBuf {
         .join(".config/croft")
 }
 
-fn marketplace_caption(item: &ExtensionItem) -> String {
-    let path = marketplace_config_dir().join("extension_metadata.json");
-    let metadata = std::fs::read_to_string(path).ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+fn marketplace_caption(item: &ExtensionItem, metadata: Option<&serde_json::Value>) -> String {
     let id = item.id.strip_prefix("marketplace:").unwrap_or(&item.id);
-    let meta = metadata.as_ref().and_then(|doc| doc.get(id));
+    let meta = metadata.and_then(|doc| doc.get(id));
     if let Some(publisher) = meta.and_then(|m| m.get("publisher"))
         .and_then(|v| v.as_str())
     {
