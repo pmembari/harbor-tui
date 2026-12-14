@@ -127,6 +127,32 @@ def test_real_chromium_clicks_and_incremental_updates():
                     ],
                 }
                 await page.evaluate("(payload) => window.stacSet(payload)", state)
+                # The inspector must expose a per-asset action, not silently
+                # select the first compatible image in the STAC item.
+                item["assets"]["red"] = {
+                    "href": "https://example.com/B04.tif", "type": "image/tiff"}
+                enriched = {**state, "selected": 0}
+                enriched["items"] = [
+                    {**state["items"][0], "details": item},
+                    state["items"][1],
+                ]
+                await page.evaluate("(payload) => window.stacSet(payload)", enriched)
+                red = page.locator(".asset-entry").filter(has_text="red").first
+                await red.locator("summary").click()
+                render_button = red.locator('button[data-stac-action="asset-layer"]')
+                rect = await render_button.bounding_box()
+                assert rect is not None
+                hit = await page.evaluate(
+                    "(xy) => window.stacHit(xy)",
+                    [rect["x"] + rect["width"]/2,
+                     rect["y"] + rect["height"]/2],
+                )
+                assert hit == {"type": "asset-layer", "index": 0,
+                               "asset": "red", "palette": "gray", "opacity": .8}
+                await render_button.click()
+                assert actions[-1] == hit
+                await page.evaluate(
+                    "(payload) => window.stacSet(payload)", state)
                 await page.wait_for_function(
                     "document.querySelector('.thumb img') && document.querySelector('.thumb img').complete")
                 assert thumbnail_calls and thumbnail_calls[0]["index"] in (0, 1)
