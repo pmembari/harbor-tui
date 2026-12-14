@@ -26,3 +26,9 @@
 - Prefer bounded preview HTTP streams, lazily rendered visible rows, small HTTP-range COG reads and reusable local thumbnails. Never download complete satellite products to populate a list.
 - Do not place non-georeferenced JPEG thumbnails directly on the geographic map. Overlay only data with an authoritative source CRS and transform.
 - Preserve the original footprint selection state and the single-window Kitty interface.
+
+## STAC asset previews and map navigation
+- Let users choose thumbnail, overview, STAC Render Extension, RGB composite or bounded COG overview. Do not invent imagery for an asset lacking valid georeferencing.
+- Inherited STAC credentials are allowed only for origins trusted by the STAC profile. Explicit Bearer/Basic credentials require an exact user-specified HTTPS asset origin; do not forward them to redirects or other providers.
+- Never send asset credentials or temporary AWS presigned URLs into Chromium page state, diagnostics, raw logs or persistent private thumbnail caches. Destroy temporary GDAL header files after every read. Do not perform full-product downloads to render a preview.
+- Keep the map navigation surface small, transparent outside individually drawn controls and interactive through the existing map state; do not use clipped single-row Textual buttons for the navigation pad.
