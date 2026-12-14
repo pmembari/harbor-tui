@@ -518,6 +518,7 @@ class StacProfiles(Vertical):
             yield Static("STAC authentication — named profiles")
             yield Input(value="default", id="stac-profile-name")
             with Horizontal(id="stac-profile-actions"):
+                yield ChromiumControlStrip(self, group="auto", id="stac-profile-native-icons", classes="chromium-auto-row")
                 yield Button("Load", id="stac-profile-load")
                 yield Button("Import env", id="stac-profile-env")
                 yield Button("Save & use", id="stac-profile-save")
@@ -1210,6 +1211,7 @@ class StacBrowser(Vertical):
                 with Vertical(id="stac-inspector"):
                     yield Static("Foreground 2 · STAC browser", id="stac-foreground-title")
                     with Horizontal(id="stac-inspector-tabs"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-inspector-tabs-icons", classes="chromium-auto-row")
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
                         yield Button("AOI / WKT", id="stac-aoi-tab")
@@ -1221,19 +1223,23 @@ class StacBrowser(Vertical):
                             yield StacEntryTable(id="stac-table", cursor_type="row")
                             yield Tree("Item details", id="stac-item-tree")
                         with Horizontal(id="stac-pages"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-pages-icons", classes="chromium-auto-row")
                             yield Button("‹ Previous", id="stac-page-prev")
                             yield Static("Page 1", id="stac-page-label")
                             yield Button("Next", id="stac-page-next")
                         with Horizontal(id="stac-list-navigation"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-navigation-icons", classes="chromium-auto-row")
                             yield Button("Back", id="stac-list-back")
                             yield Button("Open item", id="stac-open-selected")
                         with Horizontal(id="stac-selection-actions"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-selection-icons", classes="chromium-auto-row")
                             yield Button("Fit map", id="stac-zoom-footprint")
                             yield Button("Sort nearby", id="stac-sort-nearby")
                             yield Button("Clear", id="stac-clear-selection")
                         yield StacGraphicInspector(self, id="stac-graphic")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-info-icons", classes="chromium-auto-row")
                             yield Button("Back", id="stac-info-back")
                             yield Button("Copy URL", id="stac-copy")
                             yield Button("Copy JSON", id="stac-copy-json")
@@ -1268,7 +1274,8 @@ class StacBrowser(Vertical):
                         yield Input(placeholder="Basic username", id="stac-preview-user")
                         yield Input(placeholder="Basic password (session only)", password=True,
                                     id="stac-preview-password", classes="preview-secret")
-                        with Horizontal():
+                        with Horizontal(classes="chromium-auto-row"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-preview-actions-icons")
                             yield Button("Apply", id="stac-preview-apply", variant="primary")
                             yield Button("Test access", id="stac-preview-test")
                             yield Button("Map layer", id="stac-preview-map")
@@ -1277,6 +1284,7 @@ class StacBrowser(Vertical):
                         with VerticalScroll(id="stac-aoi-scroll"):
                             yield Static("GEO-WKT: extract, convert and reproject geometries locally.", id="stac-aoi-description")
                             with Horizontal(id="stac-aoi-import"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-aoi-import-icons", classes="chromium-auto-row")
                                 yield Button("From STAC", id="stac-aoi-from-stac")
                                 yield Button("From drawing", id="stac-aoi-from-drawing")
                             yield Static("WKT geometry (source coordinates)")
@@ -1285,9 +1293,11 @@ class StacBrowser(Vertical):
                                 yield Input(value="4326", placeholder="Source EPSG", id="stac-aoi-source-epsg")
                                 yield Input(value="3857", placeholder="Target EPSG", id="stac-aoi-target-epsg")
                             with Horizontal(id="stac-aoi-transform"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-aoi-transform-icons", classes="chromium-auto-row")
                                 yield Button("Reproject WKT", id="stac-aoi-reproject")
                                 yield Button("To GeoJSON", id="stac-aoi-to-geojson")
                             with Horizontal(id="stac-aoi-export"):
+                            yield ChromiumControlStrip(self, group="auto", id="stac-aoi-export-icons", classes="chromium-auto-row")
                                 yield Button("On map", id="stac-aoi-on-map")
                                 yield Button("Search bbox", id="stac-aoi-search-bbox")
                                 yield Button("Copy result", id="stac-aoi-copy-result")
