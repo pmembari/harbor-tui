@@ -2714,7 +2714,7 @@ class StacBrowser(Vertical):
             + "  |  " + url[:120]
         )
         self.page_index = 0
-        self._show_page()
+        self._show_page(fit_footprints=not item_search)
         self._inspect(document)
         self._inspector_tab(False)
         self.query_one("#stac-inspector").display = True
@@ -3120,7 +3120,7 @@ class StacBrowser(Vertical):
             self._activate_row(row)
         self._graphic_refresh()
 
-    def _show_page(self):
+    def _show_page(self, *, fit_footprints=True):
         self._table_generation = getattr(self, "_table_generation", 0) + 1
         self.selected_index = None
         self.selected_href = self.current_url
@@ -3154,7 +3154,17 @@ class StacBrowser(Vertical):
         self._select_page_items()
         self._update_selection_marks()
         if self.selected_items:
-            self._zoom_selection()
+            if fit_footprints:
+                self._zoom_selection()
+            else:
+                # Search results retain the user\'s chosen AOI camera while
+                # showing only the selected page, with original item metadata.
+                self.map_doc = {"type": "FeatureCollection", "features": [
+                    row.get("inline") or row["details"]
+                    for row in self.rows[start:start + page_size]
+                    if row["kind"] == "Item"
+                ]}
+                self._refresh_map_view()
         self._graphic_refresh()
 
     def _select_page_items(self):
