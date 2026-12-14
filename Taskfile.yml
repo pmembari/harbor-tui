@@ -32,9 +32,10 @@ tasks:
       - sh /tmp/tui-platform-code-server-install.sh --method=standalone
 
   run:
-    desc: Start TUI Platform in the current terminal (prefer Kitty)
+    desc: Start TUI Platform inside Kitty (opens a Kitty window when necessary)
+    interactive: true
     cmds:
-      - tui-platform
+      - sh scripts/run-in-kitty.sh tui-platform
 
   dock:install:
     desc: Install or update the GNOME host-side IDE docking extension
@@ -61,10 +62,10 @@ tasks:
     deps: [docker:build]
 
   docker:run:
-    desc: Run TUI Platform Docker image inside the current Kitty terminal
+    desc: Launch TUI Platform Docker image inside Kitty, opening Kitty automatically
     interactive: true
     cmds:
-      - docker run --rm -it -v "${PWD}:/workspace" -w /workspace -e TERM=${TERM:-xterm-kitty} -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
+      - sh scripts/run-in-kitty.sh docker run --rm -it -v "${PWD}:/workspace" -w /workspace -e TERM=xterm-kitty -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 {{.DOCKER_IMAGE}}
 
   docker:rebuild:
     desc: Rebuild the image without cached layers
