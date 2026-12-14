@@ -44,14 +44,14 @@ def footprints(doc):
     return {"type":"FeatureCollection","features":result}
 
 
-def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None):
+def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None, texture=None):
     # Keep the OSM context visible for polar items; Web Mercator ends at 85.05 degrees.
     points = coordinates(data)
     try:
         if mode == "2D":
             from .stac_tiles import render as render_tiles
             return render_tiles(data, zoom, bearing, center, size, fit, fraction, points)
-        args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi)
+        args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi, texture)
         return _cached_render(*args)
     except Exception as exc:
         image = local_footprint(data, size, zoom, fit, center, fraction)
@@ -59,10 +59,10 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
         return image
 
 
-def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi):
+def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi, texture=None):
     from PIL import Image
     root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache") / "tui-platform" / "stac-frames"
-    key = hashlib.sha256(json.dumps([3,data,mode,zoom,bearing,center,size,fit,pitch,exaggeration,aoi], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([4,data,mode,zoom,bearing,center,size,fit,pitch,exaggeration,aoi,texture], sort_keys=True).encode()).hexdigest()
     directory = root / key
     percent = max(1,min(100,round(fraction*100)))
     path = directory / f"{percent:03d}.png"
@@ -78,12 +78,12 @@ def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch
     except (OSError, ValueError):
         pass
     directory.mkdir(parents=True, exist_ok=True)
-    return maplibre_view._executor.submit(_render, data,mode,zoom,bearing,center,size,fit,percent/100,pitch,exaggeration,aoi,directory).result()
+    return maplibre_view._executor.submit(_render, data,mode,zoom,bearing,center,size,fit,percent/100,pitch,exaggeration,aoi,directory,texture).result()
 
 
 
 
-def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None, cache_dir=None):
+def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None, cache_dir=None, texture=None):
     # A separate page avoids modifying the S3 raster camera or layers.
     maplibre_view.ensure_runtime()
     from playwright.sync_api import sync_playwright
@@ -112,7 +112,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
             page.evaluate("""a => {
               window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,center:a.center,zoom:a.zoom,bearing:a.bearing,minZoom:-2,pitch:a.mode==='3D'?a.pitch:0,style:{version:8,sources:{dem:{type:'raster-dem',url:'https://tiles.mapterhorn.com/tilejson.json',encoding:'terrarium'},sat:{type:'raster',tiles:[a.mode==='2D'?'https://tile.openstreetmap.org/{z}/{x}/{y}.png':'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:a.mode==='2D'?19:14,attribution:a.mode==='2D'?'© OpenStreetMap contributors':'EOX Sentinel-2 cloudless'},foot:{type:'geojson',data:a.data}},layers:[{id:'sat',type:'raster',source:'sat'},{id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.25}},{id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},{id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
               map.on('load',()=>{
-                if(a.mode==='3D'){map.setProjection({type:'globe'});if(typeof map.setSky==='function')map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});}
+                if(a.mode==='3D'){map.setProjection({type:'mercator'});if(typeof map.setSky==='function')map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});}
                 if(a.fit && a.data.features.length){
                   const bounds=new maplibregl.LngLatBounds();
                   function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],Math.max(-85.05112878,Math.min(85.05112878,c[1]))]);else c.forEach(walk);}
@@ -121,7 +121,8 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 }
                 window.baseZoom=map.getZoom();
                 map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.fraction))});
-                if(a.mode==='3D' && map.getZoom()>=5)map.setTerrain({source:'dem',exaggeration:a.exaggeration});
+                if(a.mode==='3D')map.setTerrain({source:'dem',exaggeration:a.exaggeration});
+                if(a.texture){map.addSource('stac-raster',{type:'image',url:a.texture.url,coordinates:a.texture.coordinates});map.addLayer({id:'stac-raster',type:'raster',source:'stac-raster',paint:{'raster-opacity':0.9}},'fill');}
                 const pts=a.aoi||[];
                 const features=pts.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}}));
                 if(pts.length>=2)features.push({type:'Feature',properties:{},geometry:pts.length>=3?{type:'Polygon',coordinates:[[...pts,pts[0]]]}:{type:'LineString',coordinates:pts}});
@@ -131,7 +132,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                 map.addLayer({id:'aoi-point',type:'circle',source:'aoi',filter:['==','$type','Point'],paint:{'circle-color':'#ffb347','circle-radius':4}});
                 window.stacReady=true;
               });
-            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction,"pitch":pitch,"exaggeration":exaggeration,"aoi":aoi or []})
+            }""",{"data":data,"mode":mode,"zoom":zoom,"bearing":bearing,"center":center,"fit":fit,"fraction":fraction,"pitch":pitch,"exaggeration":exaggeration,"aoi":aoi or [],"texture":texture})
             page.wait_for_function("window.stacReady",timeout=15000)
             from PIL import Image
             from io import BytesIO
@@ -153,10 +154,12 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pi
                     continue
                 page.evaluate("""a => {
                     map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.percent/100))});
-                    if(a.mode==='3D')map.setTerrain(map.getZoom()>=5?{source:'dem',exaggeration:a.height}:null);
+                    if(a.mode==='3D')map.setTerrain({source:'dem',exaggeration:a.height});
                 }""", {"percent":percent,"mode":mode,"height":exaggeration})
                 page.wait_for_function("map.loaded() && map.areTilesLoaded()",timeout=12000)
                 page.wait_for_timeout(150)
+                if mode == "3D" and not page.evaluate("Boolean(map.getTerrain() && map.isSourceLoaded('dem') && Number.isFinite(map.queryTerrainElevation(map.getCenter())))"):
+                    raise RuntimeError("DEM elevation unavailable at map center")
                 image = capture()
                 if "aoi_grid" in image.info:
                     path.with_suffix(".json").write_text(json.dumps(image.info["aoi_grid"]))
