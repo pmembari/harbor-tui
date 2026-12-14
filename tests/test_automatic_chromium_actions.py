@@ -66,7 +66,7 @@ def test_live_textual_buttons_are_preserved_for_keyboard_fallback():
                 groups = {
                     "stac-inspector-tabs-icons": 5,
                     "stac-pages-icons": 2,
-                    "stac-selection-icons": 3,
+                    "stac-selection-icons": 5,
                     "stac-info-icons": 4,
                     "stac-aoi-import-icons": 2,
                     "stac-aoi-transform-icons": 2,
