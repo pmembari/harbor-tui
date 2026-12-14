@@ -27,7 +27,12 @@ class NativeDock(Vertical):
         yield Static("Connecting to GNOME docking extension...",id="dock-status")
     async def call(self,method,*args):
         proc=await asyncio.create_subprocess_exec("gdbus","call","--session","--dest","org.gnome.Shell","--object-path","/org/tuiplatform/Dock","--method","org.tuiplatform.Dock."+method,*map(str,args),stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
-        out,err=await proc.communicate()
+        try:
+            out,err=await asyncio.wait_for(proc.communicate(),timeout=3)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise OSError("GNOME docking service timed out")
         if proc.returncode:
             raise OSError(err.decode(errors="replace").strip())
         return out.decode(errors="replace").strip()
@@ -103,7 +108,7 @@ class NativeDock(Vertical):
                     width=min(width,menu.x-r.x)
             rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(max(1,width)*1000/size.width),round(max(1,r.height-3)*1000/size.height))
             state=(visible,rect)
-            if state!=self.last or visible:
+            if state!=self.last:
                 if visible:
                     await self.call("Attach",self.host,self.token,*rect)
                 else:
@@ -118,6 +123,22 @@ class NativeDock(Vertical):
         finally:
             self.syncing=False
     async def select_app(self, app):
+        if getattr(self,"launching",False):
+            return
+        self.launching=True
+        self.query_one("#dock-status",Static).update("Launching "+(app[0] if app else "Visual Studio Code")+"...")
+        self.run_worker(self._select_app(app),group="desktop-launch",exclusive=True)
+
+    async def _select_app(self,app):
+        try:
+            await self._launch_app(app)
+        except Exception as exc:
+            self.ready=False
+            self.query_one("#dock-status",Static).update("Application launch failed: "+type(exc).__name__+" | Check docking service and executable")
+        finally:
+            self.launching=False
+
+    async def _launch_app(self, app):
         picker=self.query("DesktopPicker")
         if picker:
             await picker.first().remove()
@@ -157,11 +178,12 @@ class NativeDock(Vertical):
         elif app is not None:
             from .resource_budget import scoped_command
             name,args,wmclass,icon=app
-            self.token="app:"+(wmclass or Path(args[0]).name)
+            self.token="app:"+(wmclass or ("org.gnome.Calculator" if "gnome-calculator" in " ".join(args) else Path(args[0]).name))
             self.process=await asyncio.create_subprocess_exec(*scoped_command(args,"ide",self.root),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             self.sessions[key]=self.token
         self.last=None
         self.ready=True
+        self.query_one("#dock-status",Static).update("Application launched; waiting for its window...")
         await self.sync()
 
     async def on_button_pressed(self,event):
