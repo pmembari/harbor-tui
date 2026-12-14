@@ -12,7 +12,9 @@ task dock:install     # Optional host GNOME IDE docking
 task run              # Launch locally in the current terminal
 ```
 
-The Kitty Docker image uses **Rocky Linux 9 minimal**, Python 3.12 and RPM-native Chromium dependencies. Override the base image with `task docker:install ROCKY_IMAGE=rockylinux:9-minimal` when needed. The image does not use Debian or Python slim.\n\nFor the Docker image rendered through your host Kitty terminal:
+The Kitty Docker image uses **Rocky Linux 9 minimal**, Python 3.12 and RPM-native Chromium dependencies. Override the base image with `task docker:install ROCKY_IMAGE=rockylinux:9-minimal` when needed. The image does not use Debian or Python slim.
+
+For the Docker image rendered through your host Kitty terminal:
 
 ```bash
 task docker:install                        # TUI + Chromium + embedded code-server (default)
