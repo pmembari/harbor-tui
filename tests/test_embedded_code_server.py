@@ -190,13 +190,15 @@ def test_kitty_runtime_smoke_check_does_not_invoke_uninstalled_pip():
     assert "python -m pip check" in builder
     assert "pip uninstall --yes pip" in builder
 
-def test_docker_keeps_native_navigation_when_chromium_image_is_invisible():
+def test_docker_uses_same_chromium_toolbar_as_native_kitty():
     root = Path(__file__).parents[1]
-    docker = (root / 'Dockerfile.kitty').read_text()
-    controls = (root / 'src/tui_platform/chromium_controls.py').read_text()
-    assert 'TUI_PLATFORM_CONTAINER=1' in docker
-    assert 'if os.environ.get("TUI_PLATFORM_CONTAINER") == "1":' in controls
-    assert 'self._toggle_native(True)' in controls
-    assert 'self._container_controls_ready = True' in controls
-    assert 'self._toggle_native(False)' in controls  # Preserved for the native host.
+    docker = (root / "Dockerfile.kitty").read_text()
+    controls = (root / "src/tui_platform/chromium_controls.py").read_text()
+    assert "TUI_PLATFORM_CONTAINER=1" not in docker
+    assert 'if os.environ.get("TUI_PLATFORM_CONTAINER") == "1":' not in controls
+    assert "playwright install --only-shell chromium" in docker
+    assert "p.chromium.launch(headless=True)" in docker
+    assert "page.screenshot(type='png')" in docker
+    assert 'self._toggle_native(True)' in controls  # Fallback on renderer errors.
+    assert 'self._toggle_native(False)' in controls  # SVG artwork after first frame.
 
