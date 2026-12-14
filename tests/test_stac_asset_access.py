@@ -101,3 +101,57 @@ def test_exact_asset_key_rejects_missing_band_without_network():
         prepare_layer(ITEM, BASE, asset_key="red", palette="unexpected")
     with pytest.raises(ValueError):
         prepare_layer(ITEM, BASE, asset_key="red", opacity=1.5)
+
+
+def test_render_specific_red_cog_band_with_local_fake(monkeypatch):
+    """The selected red band must not fall through to the first image asset."""
+    import io
+    import numpy as np
+    import rasterio
+    from affine import Affine
+    from PIL import Image
+    from tui_platform.stac_preview_layer import prepare_layer
+
+    class Raster:
+        crs = "EPSG:32629"
+        count = 1
+        width = 32
+        height = 32
+        is_tiled = True
+        transform = Affine.translation(480000, 4210000) * Affine.scale(10, -10)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def overviews(self, band):
+            return [2, 4]
+
+        def read(self, indexes, out_shape, masked, resampling):
+            assert indexes == [1]
+            assert masked
+            height, width = out_shape[1:]
+            values = np.arange(height * width, dtype=np.float32).reshape(
+                (1, height, width))
+            return np.ma.array(values, mask=False)
+
+    visited = []
+    def open_raster(url):
+        visited.append(url)
+        return Raster()
+
+    monkeypatch.setattr(rasterio, "open", open_raster)
+    layer = prepare_layer(ITEM, BASE, max_side=16, asset_key="red",
+                          palette="red", opacity=.65)
+    assert layer["source_name"] == "red"
+    assert layer["opacity"] == .65
+    assert layer["palette"] == "red"
+    assert len(visited) == 1 and visited[0].endswith("/r.tif")
+    assert layer["crs"] == "EPSG:32629"
+    with Image.open(io.BytesIO(layer["png"])) as preview:
+        assert preview.size == (16, 16)
+        red, green, blue, alpha = preview.getpixel((10, 10))
+        assert red > green and red > blue
+        assert alpha == 255
