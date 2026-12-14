@@ -105,5 +105,5 @@ def test_native_code_space_removes_embedded_editor_from_apps():
     assert "asyncio.to_thread(open_code_space, root)" in workspace
     assert "from .code_server_view import EmbeddedCodeServer" not in workspace
     assert '"code-editor-holder"' not in workspace
-    assert 'self.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in widgets
+    assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in widgets
     assert '"description": "Open native VS Code in a separate desktop window"' in widgets
