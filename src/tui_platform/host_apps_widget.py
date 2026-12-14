@@ -142,6 +142,7 @@ class HostAppsCatalog(Vertical):
             yield Button("Previous", id="apps-page-prev")
             yield Button("Next", id="apps-page-next")
             yield Button("Refresh", id="apps-refresh")
+            yield Button("Croft Themes", id="apps-themes")
         yield Static("Discovering installed applications...", id="apps-catalog-status", markup=False)
         yield Static("", id="apps-croft-install-status", markup=False)
         yield ProgressBar(total=100, show_eta=False, show_percentage=True, id="apps-croft-progress")
@@ -265,6 +266,10 @@ class HostAppsCatalog(Vertical):
             event.stop()
             self.selected_id = "__code_space__"
             self.launch_selected()
+        elif event.button.id == "apps-themes":
+            event.stop()
+            from .croft_theme_marketplace import ThemeMarketplaceScreen
+            self.app.push_screen(ThemeMarketplaceScreen())
         elif event.button.id == "apps-refresh":
             event.stop()
             self.refresh_catalog()
