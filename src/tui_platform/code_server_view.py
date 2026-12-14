@@ -52,7 +52,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self.last_frame = 0.0
         self._pressed = None
         self._error = None
-        self._stderr_task = None
+        self._output_tasks = []
         self._last_mouse = 0.0
 
     def compose(self):
@@ -107,9 +107,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                     "--user-data-dir", str(Path.home() / ".local/share/tui-platform/code-server"),
                     str(self.root)]
             self.process = await asyncio.create_subprocess_exec(
-                *args, env=env, stdout=asyncio.subprocess.DEVNULL,
+                *args, env=env, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE)
-            self._stderr_task = asyncio.create_task(self._read_stderr(self.process))
+            self._output_tasks = [
+                asyncio.create_task(self._read_output(self.process.stdout, "stdout:code-server")),
+                asyncio.create_task(self._read_output(self.process.stderr, "stderr:code-server")),
+            ]
             from playwright.async_api import async_playwright
             self.driver = await async_playwright().start()
             self.browser = await self.driver.chromium.launch(headless=True)
@@ -142,15 +145,15 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             await self.stop()
             self.started = False
 
-    async def _read_stderr(self, process):
-        """Drain server stderr to avoid pipe backpressure; show errors in Logs."""
+    async def _read_output(self, stream, source):
+        """Drain both server pipes and expose their messages in Information > Logs."""
         from .runtime_logs import record
         try:
-            while process.stderr:
-                line = await process.stderr.readline()
+            while stream:
+                line = await stream.readline()
                 if not line:
                     break
-                record("stderr:code-server", line.decode(errors="replace").strip())
+                record(source, line.decode(errors="replace").strip())
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -292,8 +295,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
 
     async def stop(self):
         page, browser, driver, process = self.page, self.browser, self.driver, self.process
-        stderr_task = self._stderr_task
-        self._stderr_task = None
+        output_tasks = self._output_tasks
+        self._output_tasks = []
         self.page = self.browser = self.driver = self.process = None
         if page:
             try:
@@ -317,10 +320,10 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             except asyncio.TimeoutError:
                 process.kill()
                 await process.wait()
-        if stderr_task is not None:
-            stderr_task.cancel()
+        for task in output_tasks:
+            task.cancel()
             try:
-                await stderr_task
+                await task
             except asyncio.CancelledError:
                 pass
 
