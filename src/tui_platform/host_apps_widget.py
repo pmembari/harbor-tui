@@ -162,7 +162,7 @@ class HostAppsCatalog(Vertical):
         # Bound Kitty graphics allocations so the STAC/S3 tabs stay responsive.
         # Let the event loop process navigation between small batches.
         for start in range(0, len(subset), 3):
-            if not self.is_mounted or not self.app.is_running:
+            if not self.is_mounted:
                 return
             await grid.mount_all([AppIconTile(self, item) for item in subset[start:start + 3]])
             await asyncio.sleep(0)
