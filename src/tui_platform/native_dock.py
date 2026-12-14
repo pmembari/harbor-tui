@@ -78,7 +78,7 @@ class NativeDock(Vertical):
         self.syncing=True
         try:
             from textual.screen import ModalScreen
-            visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen)
+            visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen) and not self.app.screen.query("ContextActions")
             r=self.region
             size=self.app.size
             if not size.width or not size.height:
