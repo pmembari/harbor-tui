@@ -88,7 +88,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 </style></head><body>
 <div class="shell">
 <div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div><span class="count" id="selectedCount"></span><button class="clear" id="clear" title="Clear selected footprints">Clear</button></div></div>
-<div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"><button id="filterButton">⚲ Filter</button></div><div class="filters" id="filterRow"><span>Max cloud %</span><input id="cloud" type="number" min="0" max="100" placeholder="Any"><button id="sort">Sort nearby</button></div>
+<div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"><button id="filterButton">Filter</button></div><div class="filters" id="filterRow"><span>Max cloud %</span><input id="cloud" type="number" min="0" max="100" placeholder="Any"><button id="sort">Sort nearby</button></div>
 <div class="content">
 <section class="panel"><div class="heading"><span>IMAGERY / ITEMS</span><span id="rowCount">0</span></div><div class="list" id="items"></div></section>
 <section class="panel"><div class="heading">ITEM INSPECTOR</div><div class="details" id="inspector"></div></section>
@@ -96,7 +96,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 <div class="footer"><div class="page-line"><span id="range"></span><span id="more"></span></div>
 <div class="pager" id="pager"></div>
 <div class="jump"><span>Go to page</span><input type="number" min="1" id="jump" value="1"><button id="go">Go</button><span class="small" id="notice"></span></div>
-<div class="actions"><button id="back">← Back</button><button id="fit">▣ Fit map</button><button id="layer">◈ Map layer</button><button id="open" class="primary">▢ Open item</button></div>
+<div class="actions"><button id="back">Back</button><button id="fit">Fit map</button><button id="layer">Map layer</button><button id="open" class="primary">Open item</button></div>
 </div></div>
 <script>
 "use strict";
