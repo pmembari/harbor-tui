@@ -315,8 +315,9 @@ window.stacSet=(payload)=>{
  const changed=key!==currentBatchKey || payload.previewVersion!==data.previewVersion;
  const focused=payload.selected!==lastSelected;
  const pagerChanged=changed||payload.more!==data.more||payload.pages!==data.pages;
+ const previewChanged=payload.previewVersion!==data.previewVersion;
  data=payload;updateLabels();
- if(payload.previewVersion!==data.previewVersion)previewCache.clear();
+ if(previewChanged)previewCache.clear();
  if(changed){renderItems();currentBatchKey=key;}else{updateRows();}
  if(changed||focused){renderInspector();lastSelected=data.selected;}
  if(pagerChanged)renderPager();
