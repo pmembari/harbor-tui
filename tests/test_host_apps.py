@@ -76,7 +76,7 @@ def test_apps_use_searchable_icon_tiles_and_code_space_name():
     workspace = (root / "src/tui_platform/workspace.py").read_text()
     assert "class AppIconTile(" in widget
     assert "yield Grid(id=\"apps-grid\")" in widget
-    assert "image_for_app(self.item)" in widget
+    assert "self.owner.icon_for(self.item)" in widget
     assert 'placeholder="Search apps' in widget
     assert '"name": "Code Space"' in widget
     assert 'yield Button("Code Space", id="apps-vscode")' in workspace
