@@ -1,0 +1,29 @@
+name: STAC graphical inspector smoke
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'src/tui_platform/stac_browser.py'
+      - 'src/tui_platform/stac_graphic.py'
+      - 'tests/test_stac_graphic.py'
+      - '.github/workflows/stac-graphic.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stac-graphic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install package and tests
+        run: python -m pip install -e . 'pytest>=8,<10'
+      - name: Compile graphical inspector and STAC browser
+        run: python -m compileall -q src/tui_platform/stac_browser.py src/tui_platform/stac_graphic.py
+      - name: Run graphical STAC state smoke tests
+        run: python -m pytest -q tests/test_stac_graphic.py
