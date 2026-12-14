@@ -123,12 +123,24 @@ def test_search_calendar_and_auth_are_overlay_only_and_preserve_map_viewport():
                 await pilot.pause()
                 popup = browser.query_one(StacDateCalendar)
                 assert popup.display
+                viewport = browser.query_one("#stac-dialog").content_region
+                trigger = browser.query_one("#stac-calendar").region
+                expected_x, expected_y = browser._calendar_popover_position(trigger, viewport)
+                assert abs(popup.region.x - expected_x) <= 2
+                assert abs(popup.region.y - expected_y) <= 2
                 assert (body.region, canvas.region, inspector.region) == before
                 # A nested popup must render on the topmost declared layer.
                 assert "popovers" in browser.query_one("#stac-dialog").styles.layers
                 assert popup.styles.layer == "popovers"
                 popup.display = False
                 browser._set_search_overlay(False)
+                await pilot.pause()
+                assert (body.region, canvas.region, inspector.region) == before
+                browser.query_one("#stac-auth").press()
+                await pilot.pause()
+                assert not browser.query_one("#stac-search").display
+                assert (body.region, canvas.region, inspector.region) == before
+                browser.query_one("#stac-auth").press()
                 await pilot.pause()
                 assert (body.region, canvas.region, inspector.region) == before
                 assert (tuple(browser.map_center), browser.map_zoom, browser.map_percent) == center_zoom
