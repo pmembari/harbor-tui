@@ -101,3 +101,14 @@ def test_async_thumbnail_uri(monkeypatch):
     assert result.startswith("data:image/png;base64,")
     decoded = base64.b64decode(result.split(",", 1)[1])
     assert decoded == out.getvalue()
+
+
+def test_render_expression_evaluates_only_arithmetic():
+    np = pytest.importorskip("numpy")
+    values = {"b1": np.ma.array(np.array([[8.0]], dtype="float32")),
+              "b2": np.ma.array(np.array([[4.0]], dtype="float32"))}
+    ratio = preview._safe_arithmetic("(b1-b2)/(b1+b2)", values)
+    assert ratio is not None and abs(float(ratio[0, 0]) - 1 / 3) < 1e-4
+    for expression in ("__import__('os').system('echo hello')",
+                       "b1.__class__", "open('/tmp/a')", "b1[0]", "b1 ** 99999"):
+        assert preview._safe_arithmetic(expression, values) is None
