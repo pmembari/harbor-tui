@@ -9,6 +9,7 @@ export default class Dock extends Extension {
     enable() {
         this.visible = false;
         this.windowIds = new Map();
+        this.preferredSizes = new Map();
         this.resizeAttempts = 0;
         this.bus = Gio.DBusExportedObject.wrapJSObject(IFACE,this);
         this.bus.export(Gio.DBus.session,'/org/tuiplatform/Dock');
@@ -69,7 +70,17 @@ export default class Dock extends Extension {
         const top=Math.max(frame.y,r.y+Math.round(r.height*y/1000));
         const right=Math.min(frame.x+frame.width,r.x+Math.round(r.width*(x+w)/1000));
         const bottom=Math.min(frame.y+frame.height,r.y+Math.round(r.height*(y+h)/1000));
-        const target=[left,top,Math.max(1,right-left),Math.max(1,bottom-top)];
+        const availableWidth=Math.max(1,right-left);
+        const availableHeight=Math.max(1,bottom-top);
+        // Remember the initial natural size, not the size after a constrained resize.
+        const initial=ide.get_frame_rect();
+        if(!this.preferredSizes.has(this.ideId) && initial.width>0 && initial.height>0)
+            this.preferredSizes.set(this.ideId,[initial.width,initial.height]);
+        const preferred=this.preferredSizes.get(this.ideId) || [availableWidth,availableHeight];
+        const fill=!this.ideToken.startsWith('app:') || preferred[0]>=availableWidth*0.8 && preferred[1]>=availableHeight*0.8;
+        const width=fill?availableWidth:Math.min(preferred[0],availableWidth);
+        const height=fill?availableHeight:Math.min(preferred[1],availableHeight);
+        const target=[left+Math.floor((availableWidth-width)/2),top+Math.floor((availableHeight-height)/2),width,height];
         if(String(target)!==String(this.lastTarget)) { this.resizeAttempts=0; this.lastTarget=target; }
         if(this.resizeAttempts>=10) { if(!ide.minimized) ide.minimize(); this.status='Dock blocked: application cannot fit viewport; enlarge Kitty'; return; }
         if(ide.minimized) ide.unminimize();
@@ -81,7 +92,7 @@ export default class Dock extends Extension {
         if(a.width>target[2]+2 || a.height>target[3]+2) this.status='Dock resizing: application may enforce minimum dimensions';
         const final=ide.get_frame_rect();
         if(final.x<left-2 || final.y<top-2 || final.x+final.width>right+2 || final.y+final.height>bottom+2) this.resizeAttempts++; else this.resizeAttempts=0;
-        this.status='Dock tracking v2: host '+this.hostId+' app '+this.ideId+' target '+target.join(',')+' actual '+[final.x,final.y,final.width,final.height].join(',');
+        this.status='Dock tracking v2: centered host '+this.hostId+' app '+this.ideId+' target '+target.join(',')+' actual '+[final.x,final.y,final.width,final.height].join(',');
     }
     disable() {
         if(this.timer) GLib.source_remove(this.timer);
