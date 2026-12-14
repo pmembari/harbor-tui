@@ -650,6 +650,10 @@ class PlatformWorkspace(AwsBrowser):
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac", "code"):
             return
+        if target != "code" and self.active_platform == "code":
+            from .code_server_view import EmbeddedCodeServer
+            for editor in self.query(EmbeddedCodeServer):
+                editor.pause_rendering()
         # The same Apps navigation button is the universal return control.
         # Hide any embedded editor without killing code-server or discarding
         # its open tabs; returning to Apps always starts at the launcher.
@@ -698,6 +702,9 @@ class PlatformWorkspace(AwsBrowser):
         split.remove_class("code-space-fullscreen")
         split.add_class("catalog-only")
         self.query_one("#code-editor-holder").display = False
+        from .code_server_view import EmbeddedCodeServer
+        for editor in self.query(EmbeddedCodeServer):
+            editor.pause_rendering()
         self.notify("Code Space closed. Returned to Apps.", severity="information")
 
     def action_code_platform(self):
