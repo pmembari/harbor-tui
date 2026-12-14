@@ -222,6 +222,8 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self.last_activity = 0.0
         self.last_capture = 0.0
         self.started = False
+        self._pending_payload = None
+        self._pressed_point = None
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
@@ -279,19 +281,24 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self.owner.run_worker(self.owner.graphic_action(payload),
                               group="stac-graphic-event", exclusive=False)
 
+    def queue_payload(self, payload):
+        """Coalesce rapid changes; only one browser update per capture."""
+        self._pending_payload = payload
+
     async def refresh_data(self):
         if self.page and self.is_mounted:
             try:
-                await self.page.evaluate("(data)=>window.stacSet(data)",self.owner.graphic_payload())
+                await self.page.evaluate("(data)=>window.stacSet(data)",
+                                         self.owner.graphic_payload())
                 self.last_activity = time.monotonic()
             except Exception:
-                pass
+                self._pending_payload = self.owner.graphic_payload()
 
     async def capture(self):
         if self.busy or not self.page or not self.display or not self.parent.display:
             return
         now=time.monotonic()
-        if now-self.last_capture < .18:
+        if now-self.last_capture < .35:
             return
         self.busy=True
         try:
@@ -299,16 +306,20 @@ class StacGraphicInspector(Vertical, can_focus=True):
             region=widget.content_region
             if region.width<4 or region.height<3:
                 return
-            size=(max(240,region.width*9),max(180,region.height*18))
-            if size!=self.viewport:
+            size=(max(240,min(1100,region.width*7)),max(180,min(1050,region.height*14)))
+            resized=size!=self.viewport
+            if resized:
                 await self.page.set_viewport_size({"width":size[0],"height":size[1]})
                 self.viewport=size
-                self.last_activity=now
+            if self._pending_payload is not None:
+                payload=self._pending_payload
+                self._pending_payload=None
+                await self.page.evaluate("(data)=>window.stacSet(data)",payload)
             dirty=await self.page.evaluate("window.__stacDirty")
-            if not dirty and now-self.last_activity>1:
+            if not dirty and not resized:
                 return
             await self.page.evaluate("window.__stacDirty=false")
-            raw=await self.page.screenshot(type="jpeg",quality=88,timeout=4000)
+            raw=await self.page.screenshot(type="jpeg",quality=78,timeout=4000)
             digest=hashlib.blake2b(raw,digest_size=16).digest()
             if digest!=self.last_digest:
                 widget.image=Image.open(io.BytesIO(raw)).copy()
@@ -328,28 +339,49 @@ class StacGraphicInspector(Vertical, can_focus=True):
         y=(event.screen_y-region.y)*self.viewport[1]/region.height
         return x,y
 
-    async def on_mouse_down(self,event:events.MouseDown):
+    def on_mouse_down(self,event:events.MouseDown):
         pos=self.point(event)
-        if pos and self.page:
+        if pos and self.page and event.button == 1:
             event.stop()
             self.focus()
-            self.last_activity=time.monotonic()
-            await self.page.mouse.move(*pos)
-            await self.page.mouse.down(button={1:"left",2:"middle",3:"right"}.get(event.button,"left"))
+            self._pressed_point=pos
 
     async def on_mouse_up(self,event:events.MouseUp):
         pos=self.point(event)
-        if pos and self.page:
-            event.stop()
-            self.last_activity=time.monotonic()
-            await self.page.mouse.move(*pos)
-            await self.page.mouse.up(button={1:"left",2:"middle",3:"right"}.get(event.button,"left"))
+        pressed=self._pressed_point
+        self._pressed_point=None
+        if not (pos and pressed and self.page and event.button==1):
+            return
+        event.stop()
+        if abs(pos[0]-pressed[0])+abs(pos[1]-pressed[1])>48:
+            # Do not interpret a scrollbar drag as a click.
+            return
+        self.last_activity=time.monotonic()
+        try:
+            # Native Textual input -> one browser hit-test -> Python action.
+            # Do not wait for a Chromium click -> exposed binding round trip.
+            action=await self.page.evaluate("""coords => {
+                const target=document.elementFromPoint(coords[0],coords[1]);
+                const node=target && target.closest('[data-stac-action]');
+                if(!node || node.disabled)return null;
+                const action={type:node.dataset.stacAction};
+                if(node.dataset.stacIndex!==undefined)action.index=Number(node.dataset.stacIndex);
+                if(node.dataset.stacPage!==undefined)action.page=Number(node.dataset.stacPage);
+                return action;
+            }""",list(pos))
+            if action and action.get("type")!="jump":
+                self.owner.run_worker(self.owner.graphic_action(action),
+                                      group="stac-graphic-event",exclusive=False)
+            else:
+                # Native HTML accordion, search field and page-number input.
+                await self.page.mouse.click(*pos)
+        except Exception as exc:
+            self.owner.query_one("#stac-status",Static).update(
+                "STAC graphical click failed: "+type(exc).__name__)
 
-    async def on_mouse_move(self,event:events.MouseMove):
-        pos=self.point(event)
-        if pos and self.page:
-            self.last_activity=time.monotonic()
-            await self.page.mouse.move(*pos)
+    def on_mouse_move(self,event:events.MouseMove):
+        # Hover should not schedule high-resolution screenshots or round trips.
+        return
 
     async def on_mouse_scroll_down(self,event:events.MouseScrollDown):
         if self.page and self.point(event):
