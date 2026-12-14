@@ -16,7 +16,7 @@ code-python = ["PyYAML>=6,<7", "jedi>=0.19,<1"]
 code-cwl = ["PyYAML>=6,<7", "cwltool"]
 raster = ["rasterio>=1.4,<2"]
 graphics = ["rasterio>=1.4,<2", "textual-image>=0.8,<1"]
-stac-gui = ["playwright>=1.50,<2", "rasterio>=1.4,<2"]
+stac-gui = ["playwright>=1.50,<2", "rasterio>=1.4,<2", "CairoSVG>=2.7,<3"]
 
 [project.scripts]
 harbor-tui = "tui_platform.harbor.cli:main"
