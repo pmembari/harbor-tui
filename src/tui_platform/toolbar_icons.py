@@ -32,13 +32,17 @@ def toolbar_icon(name):
 
 def platform_button(name, active=False):
     from PIL import ImageFont
-    labels = {"harbor":"Harbor","aws":"S3 Storage","stac":"STAC"}
+    labels = {"harbor":"Harbor","aws":"S3 Storage","stac":"STAC","code":"Code"}
     im = Image.new("RGB",(360,96),"#171d25")
     d = ImageDraw.Draw(im)
     d.rounded_rectangle((3,3,356,92),radius=12,fill="#10434a" if active else "#202e37",outline="#5eead4" if active else "#526e7c",width=5 if active else 3)
     if name == "stac":
         icon = toolbar_icon("stac")
         im.paste(icon.resize((65,65)),(18,15))
+    elif name == "code":
+        d.line([(37,29),(19,48),(37,67)],fill="#a5f3fc",width=6,joint="curve")
+        d.line([(66,29),(84,48),(66,67)],fill="#a5f3fc",width=6,joint="curve")
+        d.line((58,21,45,75),fill="#38bdf8",width=6)
     elif name == "harbor":
         d.ellipse((42,16,56,30),outline="#a5f3fc",width=4)
         d.line((49,30,49,72),fill="#a5f3fc",width=5)
