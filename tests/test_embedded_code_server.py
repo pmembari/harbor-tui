@@ -49,3 +49,16 @@ def test_vscode_selector_does_not_use_legacy_microsoft_devcontainer_as_gui():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
     assert "ARG INSTALL_CODE_SERVER=true" in docker
     assert "microsoft/vscode-devcontainers" not in docker
+
+
+def test_kitty_docker_uses_rocky_linux_instead_of_python_slim():
+    root = Path(__file__).parents[1]
+    docker = (root / "Dockerfile.kitty").read_text()
+    task = (root / "Taskfile.yml").read_text()
+    assert "ARG ROCKY_IMAGE=rockylinux:9-minimal" in docker
+    assert "FROM ${ROCKY_IMAGE}" in docker
+    assert "FROM python:3.12-slim" not in docker
+    assert "microdnf -y install" in docker
+    assert "python3.12 -m venv /opt/venv" in docker
+    assert "python -m playwright install chromium" in docker
+    assert "ROCKY_IMAGE={{.ROCKY_IMAGE" in task
