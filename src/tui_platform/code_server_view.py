@@ -298,8 +298,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._latest_frame = encoded
         self._frame_ready.set()
 
-    def _on_dispatched_input(self):
-        self._last_input_sent = time.monotonic()
+    def _on_dispatched_input(self, kind):
+        # Only expect a paint for editing, scrolling or starting a selection.
+        # Clipboard shortcuts and releasing an unchanged selection may repaint
+        # nothing; those must not disable an otherwise healthy CDP stream.
+        if kind in ("text", "wheel", "down", "move"):
+            self._last_input_sent = time.monotonic()
         self.request_capture()
 
     async def _watch_frame_stream(self):
