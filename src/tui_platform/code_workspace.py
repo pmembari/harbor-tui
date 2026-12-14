@@ -169,13 +169,14 @@ class CodeWorkspace(Vertical):
     def compose(self):
         yield Static("Code | Local files and STAC context")
         with Horizontal():
+            yield Button("Browser", id="code-browser")
             yield Button("Resources", id="code-resources")
             yield Button("Stream IDE", id="code-stream")
             yield Select([("VS Code","code"),("Antigravity","antigravity"),("VSCodium","codium")], value="code", allow_blank=False, id="code-stream-ide")
             yield Button("Neovim", id="code-neovim")
             yield Button("Code Desktop", id="code-desktop")
             yield Button("Install code-server", id="code-server-install")
-            yield Button("Open code-server", id="code-server-open")
+            yield Button("VS Code", id="code-server-open")
             yield Button("OpenCode", id="code-agent")
         with Horizontal():
             yield Input(placeholder="Local file path", id="code-path")
@@ -482,7 +483,7 @@ class CodeWorkspace(Vertical):
             self.server_installing = False
 
     def launch_code_server(self):
-        import webbrowser
+        from .browser_view import BrowserView
         import socket
         import secrets
         root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
@@ -493,18 +494,18 @@ class CodeWorkspace(Vertical):
             self.status("Install code-server first using the installation button.")
             return
         if getattr(self, "server_process", None) and self.server_process.poll() is None:
-            webbrowser.open(self.server_url)
+            self.app.push_screen(BrowserView(self.server_url, self.server_password))
             return
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         env = os.environ.copy()
         env["PASSWORD"] = secrets.token_urlsafe(24)
+        self.server_password = env["PASSWORD"]
         self.server_url = f"http://127.0.0.1:{port}/"
         self.server_process = subprocess.Popen([executable, "--bind-addr", f"127.0.0.1:{port}", "--auth", "password", str(root)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.query_one("#code-output", RichLog).write("code-server login password: "+env["PASSWORD"])
-        self.set_timer(2, lambda: webbrowser.open(self.server_url))
-        self.status("Starting local code-server in browser; password in Code output.")
+        self.app.push_screen(BrowserView(self.server_url, self.server_password))
+        self.status("Local code-server started.")
 
     def on_unmount(self):
         proc = getattr(self, "server_process", None)
@@ -555,7 +556,10 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-resources":
+            if key == "code-browser":
+                from .browser_view import BrowserView
+                self.app.push_screen(BrowserView())
+            elif key == "code-resources":
                 from .resource_budget import ResourceBudget
                 self.app.push_screen(ResourceBudget())
             elif key == "code-stream":
