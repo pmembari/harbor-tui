@@ -38,6 +38,7 @@ RUN set -eu; \
           done < /tmp/affected-packages; \
         done; \
         rm -f /tmp/affected-packages; \
+        node -e "const fs=require('fs'),p=require('path');const root=fs.readdirSync('/usr/local/lib').find(x=>x.startsWith('code-server-'));if(!root)throw Error('Missing code-server');for(const [n,v] of Object.entries({katex:'0.18.2',tar:'8.1.8',undici:'7.30.5',ws:'8.23.2'})){const file=p.join('/usr/local/lib',root,'lib/vscode/node_modules',n,'package.json');const got=JSON.parse(fs.readFileSync(file,'utf8')).version;if(got!==v)throw Error(n+': expected '+v+' found '+got)}console.log('Patched code-server dependencies verified')" ; \
         code-server --version ;; \
       false) ;; \
       *) echo "INSTALL_CODE_SERVER must be true or false" >&2; exit 2 ;; \
