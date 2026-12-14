@@ -35,11 +35,51 @@ from textual.containers import Grid, Vertical
 from textual import events
 from PIL import Image, ImageDraw
 
+def vscode_fallback_icon():
+    """Locally drawn recognisable VS Code ribbon when the theme icon is absent."""
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    # Original vector-style paths at 64px; no downloaded brand assets.
+    draw.polygon([(43, 6), (57, 12), (57, 52), (43, 58), (43, 6)],
+                 fill="#0876c9")
+    draw.polygon([(43, 6), (57, 12), (57, 52), (43, 58), (31, 48),
+                  (9, 60), (3, 53), (25, 32), (3, 11), (9, 4), (31, 16)],
+                 fill="#23a5f2")
+    draw.polygon([(43, 6), (31, 16), (43, 26), (43, 38), (31, 48),
+                  (43, 58), (57, 52), (57, 12)], fill="#087bcb")
+    draw.polygon([(9, 4), (31, 16), (25, 22), (3, 11)], fill="#42b9ff")
+    draw.polygon([(9, 60), (31, 48), (25, 42), (3, 53)], fill="#42b9ff")
+    draw.polygon([(43, 6), (57, 12), (57, 52), (43, 58)],
+                 fill="#0b83d7")
+    return image
+
+
+def is_vscode_icon(name):
+    value = str(name or "").casefold().replace("_", "-")
+    return value in {
+        "visual-studio-code", "code", "code-oss",
+        "com.visualstudio.code", "com.visualstudio.code-insiders",
+        "vscode", "vscodium"
+    }
+
+
 @lru_cache(maxsize=256)
 def app_icon(name):
     import subprocess
     import io
-    path = Path(name)
+    path = Path(name or "")
+    if not path.is_file() and is_vscode_icon(name):
+        # Prefer the official locally installed program artwork. These paths
+        # also work if the current GTK icon theme cannot resolve "code".
+        candidates = [
+            Path("/usr/share/code/resources/app/resources/linux/code.png"),
+            Path("/usr/share/pixmaps/com.visualstudio.code.png"),
+            Path("/usr/share/pixmaps/code.png"),
+            Path("/usr/share/code-oss/resources/app/resources/linux/code.png"),
+            Path("/var/lib/snapd/desktop/icons/code.png"),
+            Path.home()/".local/share/icons/code.png",
+        ]
+        path = next((candidate for candidate in candidates if candidate.is_file()), path)
     if not path.is_file():
         try:
             # Use the system Python's GTK icon theme, even in a virtualenv.
@@ -66,6 +106,8 @@ def app_icon(name):
         image.thumbnail((64,64))
         return image
     except Exception:
+        if is_vscode_icon(name):
+            return vscode_fallback_icon()
         image=Image.new("RGBA",(64,64))
         d=ImageDraw.Draw(image)
         d.rounded_rectangle((5,5,59,59),radius=10,fill="#334155",outline="#94a3b8",width=2)
