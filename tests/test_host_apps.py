@@ -44,8 +44,8 @@ def test_native_and_docker_apps_panel_share_catalog():
     launch = (root / "scripts/run-docker-with-apps.sh").read_text()
     assert "yield HostAppsCatalog()" in workspace
     assert 'id="apps-sidebar"' in workspace
-    assert 'id="code-editor-holder"' in workspace
-    assert 'self.query_one("#code-editor-holder")' in workspace
+    assert 'id="code-editor-holder"' not in workspace
+    assert "asyncio.to_thread(open_code_space, root)" in workspace
     assert "sh scripts/run-docker-with-apps.sh" in task
     assert ":/run/tui-platform/host-apps.json:ro" in launch
     assert "TUI_PLATFORM_HOST_APPS_SNAPSHOT" in launch
@@ -79,9 +79,9 @@ def test_apps_use_searchable_icon_tiles_and_code_space_name():
     assert "self.owner.icon_for(self.item)" in widget
     assert 'placeholder="Search apps' in widget
     assert '"name": "Code Space"' in widget
-    assert 'yield Button("Code Space", id="apps-vscode")' in workspace
+    assert "Select Code Space to open native VS Code" in workspace
     assert 'classes="catalog-only"' in workspace
-    assert 'remove_class("catalog-only")' in workspace
+    assert "code-space-fullscreen" not in workspace
 
 
 def test_desktop_icon_data_is_safe_for_read_only_container(tmp_path):
