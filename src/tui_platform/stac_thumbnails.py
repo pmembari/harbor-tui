@@ -248,7 +248,7 @@ def _raster_sample(url: str):
 
 def _stretch(array, bounds=None):
     import numpy as np
-    filled = np.asarray(array.filled(np.nan), dtype=np.float32)
+    filled = np.asarray(array.astype(np.float32).filled(np.nan), dtype=np.float32)
     finite = filled[np.isfinite(filled)]
     if not finite.size:
         return np.zeros(filled.shape, dtype=np.uint8)
