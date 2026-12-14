@@ -7,9 +7,10 @@ from textual.widgets import Static, Button
 
 class NativeDock(Vertical):
     DEFAULT_CSS = "NativeDock { height: 1fr; } NativeDock Horizontal { height: 3; }"
-    def __init__(self, root, executable="code"):
+    def __init__(self, root, executable="code", picker_only=False):
         super().__init__()
         self.root=root
+        self.picker_only=picker_only
         self.executable=executable
         self.token="TUI-IDE-"+uuid.uuid4().hex[:12]
         self.host="TUI-Host-"+uuid.uuid4().hex[:12]
@@ -30,7 +31,11 @@ class NativeDock(Vertical):
             raise OSError(err.decode(errors="replace").strip())
         return out.decode(errors="replace").strip()
     def on_mount(self):
-        self.run_worker(self.start())
+        if self.picker_only:
+            from .desktop_apps import DesktopPicker
+            self.mount(DesktopPicker(self))
+        else:
+            self.run_worker(self.start())
         self.set_interval(0.15,self.sync)
     async def start(self):
         try:
@@ -115,8 +120,22 @@ class NativeDock(Vertical):
         if picker:
             await picker.first().remove()
         self.ready=False
+        if self.picker_only:
+            self.picker_only=False
+            if app is None:
+                await self.start()
+                return
+            import os
+            self.host=os.environ.get("KITTY_PID") or self.host
+            import sys
+            sys.__stdout__.write("\033]2;"+self.host+"\007")
+            sys.__stdout__.flush()
         await self.call("Visible","false")
         key="default" if app is None else app[0]
+        if app is None and key not in self.sessions:
+            self.token="TUI-IDE-"+uuid.uuid4().hex[:12]
+            await self.start()
+            return
         if key in self.sessions:
             self.token=self.sessions[key]
         elif app is not None:
