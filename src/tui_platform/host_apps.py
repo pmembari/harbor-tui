@@ -125,6 +125,22 @@ def launch_host_application(item):
     gio = "/usr/bin/gio"
     if not Path(gio).is_file():
         raise RuntimeError("gio is not installed; install GLib desktop utilities.")
-    subprocess.Popen([gio, "launch", current["desktop_file"]],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        # Gio reports missing desktop support, invalid Exec commands, and
+        # unavailable Snap applications through its exit code. Using Popen
+        # alone used to report false success even when nothing launched.
+        completed = subprocess.run(
+            [gio, "launch", current["desktop_file"]],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=15, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Desktop launcher timed out. Check your Ubuntu desktop session.") from exc
+    if completed.returncode:
+        # Do not echo arbitrary .desktop-file output or environment secrets.
+        raise RuntimeError(
+            f"Ubuntu desktop launcher exited with code {completed.returncode}. "
+            "Try opening the app from Ubuntu's app menu or check the desktop entry."
+        )
