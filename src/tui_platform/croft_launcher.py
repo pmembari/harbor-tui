@@ -228,6 +228,25 @@ def configure_croft_theme(executable: str, environ=None) -> None:
         if not isinstance(prefs, dict):
             raise RuntimeError("Croft settings must be a JSON object.")
 
+    # The customized fork bundles its own STAC/S3-aligned native theme.
+    # Select it only for a new profile and never overwrite a user choice.
+    # This avoids downloading the VS Code theme during first Code Space launch.
+    if not prefs.get("theme") and "croft-chromium-ui-v0.2.264-r1" in Path(executable).parts:
+        prefs["theme"] = "tui-platform-chromium"
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=config_file.parent,
+            prefix=".croft-config-", delete=False,
+        ) as staged:
+            staged_path = Path(staged.name)
+            json.dump(prefs, staged, indent=2)
+            staged.write("\n")
+        try:
+            os.replace(staged_path, config_file)
+        finally:
+            staged_path.unlink(missing_ok=True)
+        return
+
     first_install = not manifest_file.is_file()
     if first_install and prefs.get("theme"):
         # Respect an existing explicit theme choice; do not download another.
