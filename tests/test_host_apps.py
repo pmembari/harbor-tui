@@ -148,7 +148,7 @@ def test_catalog_loading_yields_to_stac_and_storage_navigation():
     assert inspect.iscoroutinefunction(HostAppsCatalog._load_catalog)
     assert "await asyncio.to_thread(list_applications)" in source
     assert "await asyncio.sleep(0)" in source
-    assert PAGE_SIZE <= 12
+    assert PAGE_SIZE <= 24
     assert "self.run_worker(self._load_catalog()" in source
     assert "async def _render(self)" not in source
 
@@ -292,8 +292,8 @@ def test_icon_widget_uses_square_terminal_geometry():
     root = Path(__file__).parents[1]
     content = (root / "src/tui_platform/host_apps_widget.py").read_text()
     assert "align: center top;" in content
-    assert "height: 6; width: 12; min-width: 12; max-width: 12;" in content
-    assert "AppIconTile .app-image { height: 6; width: 100%;" not in content
+    assert "height: 5; width: 10; min-width: 10; max-width: 10;" in content
+    assert "height: 6; width: 12;" not in content
 
 
 def test_icon_lookup_prefers_vector_and_high_resolution_assets():
@@ -304,3 +304,38 @@ def test_icon_lookup_prefers_vector_and_high_resolution_assets():
     tiny = next(i for i, path in enumerate(paths)
                 if "/32x32/apps/calculator.png" in str(path))
     assert scalable < tiny
+
+
+def test_emerald_launcher_tiles_preserve_app_art_and_transparent_shadows():
+    from PIL import Image, ImageDraw
+    from tui_platform.app_icons import ICON_SIZE, make_launcher_tile, launcher_image_for_app
+    source = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
+    ImageDraw.Draw(source).rectangle((60, 30, 100, 110), fill=(240, 40, 100, 255))
+    tile = make_launcher_tile(source)
+    assert tile.size == (ICON_SIZE, ICON_SIZE)
+    assert tile.getpixel((0, 0))[3] == 0
+    assert tile.getpixel((ICON_SIZE-1, ICON_SIZE-1))[3] == 0
+    assert tile.getpixel((ICON_SIZE//2, ICON_SIZE//2))[:3] == (240, 40, 100)
+    assert tile.getpixel((ICON_SIZE//2, ICON_SIZE//2))[3] == 255
+    assert tile.getpixel((ICON_SIZE//2, ICON_SIZE//4))[3] > 0
+    fallback = launcher_image_for_app({"id": "__code_space__", "name": "Code Space"})
+    assert fallback.size == (ICON_SIZE, ICON_SIZE)
+    assert fallback.getchannel("A").getbbox() is not None
+
+
+def test_approved_planet_hero_does_not_replace_interactive_grid():
+    from tui_platform.geo_apps_plate import _bundled_emerald_planet
+    from tui_platform.host_apps_widget import PAGE_SIZE
+    planet = _bundled_emerald_planet()
+    assert planet is not None
+    assert planet.width > 100 and planet.height > 50
+    assert PAGE_SIZE == 24
+    root = Path(__file__).parents[1]
+    widget = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    assert 'yield GeoAppsHero(id="apps-hero")' in widget
+    assert 'yield Grid(id="apps-grid")' in widget
+    assert widget.index('yield GeoAppsHero(id="apps-hero")') < widget.index('yield Grid(id="apps-grid")')
+    assert "launcher_image_for_app(self.item)" in widget
+    chromium = (root / "src/tui_platform/chromium_app_icons.py").read_text()
+    assert "launcher_image_for_app(item)" in chromium
+    assert "self.owner.launch_selected()" in widget
