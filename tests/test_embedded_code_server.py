@@ -78,3 +78,17 @@ def test_both_images_use_rocky_10_2_and_strict_trivy_gate():
     assert "--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1" in task
     assert "--ignore-unfixed" not in task
     assert "rockylinux/rockylinux:10.2-minimal" in task
+
+
+def test_trivy_scanner_falls_back_to_container_without_host_installation():
+    root = Path(__file__).parents[1]
+    script = (root / "scripts/scan-image.sh").read_text()
+    task = (root / "Taskfile.yml").read_text()
+    assert "command -v trivy" in script
+    assert "docker save -o" in script
+    assert "aquasec/trivy:0.77.0" in script
+    assert "image --input /scan/image.tar" in script
+    assert "--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1" in script
+    assert "/var/run/docker.sock" not in script
+    assert "sh scripts/scan-image.sh" in task
+    assert "command -v trivy >/dev/null" not in task
