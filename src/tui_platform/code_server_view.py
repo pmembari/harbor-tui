@@ -86,12 +86,21 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         if native_backend() not in ("kitty", "sixel"):
             self._status("Embedded code-server needs a Kitty/Sixel terminal")
             return
-        executable = shutil.which("code-server") or str(Path.home() / ".local/bin/code-server")
-        if not Path(executable).is_file() and not shutil.which("code-server"):
-            executable = None
+        from .native_code_space import find_code_server, ensure_code_server
+        executable = find_code_server()
         if not executable:
-            self._status("code-server not installed. Use task docker:install (or task code-server:install).")
-            return
+            if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
+                self._status("Code Space is missing from this Docker image. Rebuild with INSTALL_CODE_SERVER=true.")
+                return
+            self._status("Installing Code Space locally (official code-server standalone)...")
+            try:
+                executable = await ensure_code_server()
+            except Exception as exc:
+                self._status("Code Space installation failed: " + str(exc)[:155])
+                return
+            if not self.is_mounted:
+                return
+            self._status("Code Space installed. Starting embedded editor...")
         if not self.root.is_dir():
             self._status("Project directory is unavailable: " + str(self.root))
             return
