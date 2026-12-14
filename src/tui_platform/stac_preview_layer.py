@@ -119,3 +119,36 @@ def composite_2d(base: Image.Image, layer: dict, center, zoom: float,
     rgb = result.convert("RGB")
     rgb.info.update(base.info)
     return rgb
+
+
+def terrain_texture(layer):
+    """Warp the local overview to a north-up Web Mercator image source."""
+    import base64
+    import numpy as np
+    from affine import Affine
+    from rasterio.transform import array_bounds
+    from rasterio.warp import calculate_default_transform, reproject, transform
+    from rasterio.enums import Resampling
+    with Image.open(io.BytesIO(layer["png"])) as im:
+        source = np.asarray(im.convert("RGBA"))
+    h, w = source.shape[:2]
+    affine = Affine(*layer["transform"])
+    bounds = array_bounds(h, w, affine)
+    target, width, height = calculate_default_transform(
+        layer["crs"], "EPSG:3857", w, h, *bounds)
+    scale = max(1, width / 768, height / 768)
+    target = target * Affine.scale(scale)
+    width, height = max(1, math.ceil(width / scale)), max(1, math.ceil(height / scale))
+    output = np.zeros((height, width, 4), dtype=np.uint8)
+    for channel in range(4):
+        reproject(source[:,:,channel], output[:,:,channel],
+                  src_transform=affine, src_crs=layer["crs"],
+                  dst_transform=target, dst_crs="EPSG:3857",
+                  resampling=Resampling.nearest if channel == 3 else Resampling.bilinear)
+    corners = [target * p for p in [(0,0),(width,0),(width,height),(0,height)]]
+    lon, lat = transform("EPSG:3857", "EPSG:4326",
+                         [p[0] for p in corners], [p[1] for p in corners])
+    buf = io.BytesIO()
+    Image.fromarray(output).save(buf, format="PNG")
+    return {"url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(),
+            "coordinates": list(map(list, zip(lon, lat)))}
