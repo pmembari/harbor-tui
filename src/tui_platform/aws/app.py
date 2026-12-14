@@ -756,6 +756,10 @@ class AwsBrowser(App):
                 yield CopyableInput(value=getattr(self.cloud, "initial_bucket", ""), placeholder="Bucket or s3://bucket/prefix", id="open-bucket-name")
                 yield Button("Open", id="open-bucket", variant="primary")
             with Horizontal(classes="command-row"):
+                # One SVG Chromium button surface; the original Textual action
+                # widgets remain mounted for reliable event dispatch and fallback.
+                from ..chromium_controls import ChromiumControlStrip
+                yield ChromiumControlStrip(self, group="s3", id="chromium-s3-controls")
                 yield Button("Back", id="back")
                 yield Button("Refresh", id="refresh")
                 yield Button("Preview", id="preview-file", variant="primary")
