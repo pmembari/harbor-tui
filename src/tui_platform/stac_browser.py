@@ -2614,6 +2614,8 @@ class StacBrowser(Vertical):
                             params["datetime"] = interval
                             query = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
                             result = await fetch_stac(query, auth=self.auth, client=client)
+                        if item_search:
+                            search_result_summary(result)
                         if document is None:
                             document = dict(result)
                         for item in result.get("features", []):
@@ -2631,7 +2633,7 @@ class StacBrowser(Vertical):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if item_search:
+            if item_search and generation == self._search_generation:
                 self._search_progress("Search failed: " + str(exc)[:155], error=True)
             else:
                 status.update("Cannot open catalog: " + type(exc).__name__)
