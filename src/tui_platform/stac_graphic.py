@@ -16,6 +16,8 @@ from textual import events
 from textual.containers import Vertical
 from textual.widgets import Static
 
+from .chromium_theme import CHROMIUM_CSS
+
 
 PAGE_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -343,6 +345,9 @@ for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","
  const button=byId(id);if(button)button.dataset.stacAction=type;
 }
 </script></body></html>"""
+# Keep Chromium-rendered controls aligned with the terminal design tokens.
+PAGE_HTML = PAGE_HTML.replace("</style></head>", CHROMIUM_CSS + "</style></head>")
+
 
 
 class StacGraphicInspector(Vertical, can_focus=True):
