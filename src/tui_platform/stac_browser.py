@@ -30,7 +30,8 @@ from .stac_spatial_search import (bbox_feature, bbox_string, date_filter,
                                   geocode_place, grid_bbox, validate_bbox, zoom_for_bbox)
 from .chromium_controls import ChromiumControlStrip
 from .stac_calendar_graphic import ChromiumCalendarSurface
-from .stac_spatial_search import calendar_date_bounds, parse_calendar_dates
+from .stac_spatial_search import (calendar_date_bounds, parse_calendar_dates,
+                                  normalize_search_datetime, search_result_summary)
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
 MAX_BYTES = 32 * 1024 * 1024
@@ -977,6 +978,8 @@ class StacBrowser(Vertical):
     #stac-search Input { width: 1fr; min-width: 0; }
     #stac-search Button { width: auto; min-width: 8; padding: 0 1; }
     #stac-limit { width: 7; }
+    #stac-search-progress { height: 1; color: #5eead4; }
+    #stac-search-cancel { width: 18; height: 3; }
     #stac-search-url { width: 2fr; }
     #stac-advanced { height: auto; display: none; }
     #stac-map { display: none; }
@@ -1109,6 +1112,10 @@ class StacBrowser(Vertical):
         self._calendar_collection_cache = {}
         self._calendar_generation = 0
         self._search_overlay_open = False
+        self._search_generation = 0
+        self._search_state = "idle"
+        self._last_resolved_location = None
+        self._active_search_url = None
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
@@ -1166,8 +1173,11 @@ class StacBrowser(Vertical):
                     yield Button("Map extent", id="stac-search-use-extent")
                     yield Button("Clear area", id="stac-search-clear-area")
                     yield Input(placeholder="WGS84 bbox: west,south,east,north", id="stac-bbox")
-                yield Static("Location searches use OpenStreetMap Nominatim on request; drawing uses your map.",
+                yield Static("Place search uses OpenStreetMap Nominatim. Drawn AOIs use the map.",
                              id="stac-area-status", markup=False)
+                yield Static("Ready to search available satellite items.",
+                             id="stac-search-progress", markup=False)
+                yield Button("Cancel search", id="stac-search-cancel", disabled=True)
                 with Horizontal():
                     yield Input(placeholder="Date, interval or comma-separated ISO dates", id="stac-datetime")
                     yield Select([("Single date", "single"), ("Date range", "range"),
@@ -1175,7 +1185,7 @@ class StacBrowser(Vertical):
                                  allow_blank=False, id="stac-date-mode")
                     yield Button("Calendar", id="stac-calendar")
                     yield Input(value="50", id="stac-limit")
-                    yield Button("Search STAC", id="stac-search-run", variant="primary")
+                    yield Button("Find available items", id="stac-search-run", variant="primary")
                     yield Button("Advanced", id="stac-advanced-toggle")
                 with Vertical(id="stac-advanced"):
                     with Horizontal():
@@ -1606,13 +1616,9 @@ class StacBrowser(Vertical):
             else:
                 self._open_acquisition_calendar()
         elif control == "stac-search-run":
-            try:
-                target, body = self._search_request()
-                self._set_search_overlay(False)
-                self.run_worker(self._navigate(target, search_body=body),
-                                group="stac-preload", exclusive=True)
-            except ValueError as exc:
-                self.query_one("#stac-status", Static).update(str(exc))
+            self._launch_item_search()
+        elif control == "stac-search-cancel":
+            self._cancel_item_search()
         elif control == "stac-geokit":
             if getattr(self.app, "stac_raster_open", False):
                 self.app.close_raster()
@@ -2017,6 +2023,82 @@ class StacBrowser(Vertical):
         except ValueError as exc:
             status.update(str(exc)[:150])
 
+    def _search_progress(self, text, *, active=False, error=False):
+        self._search_state = "running" if active else "error" if error else "ready"
+        self.query_one("#stac-search-progress", Static).update(text[:190])
+        self.query_one("#stac-area-status", Static).update(text[:190])
+        self.query_one("#stac-preload-status", Static).update(text[:190])
+        self.query_one("#stac-search-cancel", Button).disabled = not active
+        self.query_one("#stac-search-run", Button).disabled = active
+        self.query_one("#stac-status", Static).update(text[:190])
+
+    def _cancel_item_search(self):
+        self._search_generation += 1
+        self.workers.cancel_group(self, "stac-item-search")
+        self.preload_running = False
+        self._search_progress("Search cancelled. Existing results preserved.")
+
+    def _launch_item_search(self):
+        if self._search_state == "running":
+            return
+        self._search_generation += 1
+        generation = self._search_generation
+        self._search_progress("Preparing location, AOI, dates and collection filters...", active=True)
+        self.run_worker(self._execute_item_search(generation),
+                        group="stac-item-search", exclusive=True)
+
+    async def _resolve_item_search_location(self):
+        field = self.query_one("#stac-location", Input)
+        query = field.value.strip()
+        if not query:
+            return
+        key = query.casefold()
+        current = self._last_resolved_location
+        if current == key and self.query_one("#stac-bbox", Input).value.strip():
+            return
+        # A manually supplied bbox takes precedence. An edited city name
+        # invalidates the previously resolved bbox, which must not be reused.
+        self._search_progress("Resolving location...", active=True)
+        cached = self._place_cache.get(key)
+        if cached is None:
+            clock = asyncio.get_running_loop()
+            delay = 1.1 - (clock.time() - self._place_last_at)
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._place_last_at = clock.time()
+            cached = await geocode_place(query)
+            if len(self._place_cache) >= 30:
+                self._place_cache.pop(next(iter(self._place_cache)))
+            self._place_cache[key] = cached
+        if field.value.strip() != query:
+            raise ValueError("Location changed while searching. Run search again.")
+        self._use_search_bbox(cached["bbox"], "Location: " + cached["label"])
+        self._last_resolved_location = key
+
+    async def _execute_item_search(self, generation):
+        self.preload_running = True
+        try:
+            if self.aoi_drawing:
+                raise ValueError("Finish the AOI polygon before searching")
+            await self._resolve_item_search_location()
+            if generation != self._search_generation:
+                return
+            self._search_progress("Validating STAC search filters...", active=True)
+            target, body = self._search_request()
+            self._search_progress("Finding matching satellite items...", active=True)
+            await self._navigate(target, search_body=body, item_search=True,
+                                 generation=generation)
+        except asyncio.CancelledError:
+            raise
+        except (ValueError, httpx.HTTPError, json.JSONDecodeError) as exc:
+            if generation == self._search_generation and self.is_mounted:
+                self._search_progress("Search failed: " + str(exc), error=True)
+        finally:
+            if generation == self._search_generation:
+                self.preload_running = False
+                self.query_one("#stac-search-cancel", Button).disabled = True
+                self.query_one("#stac-search-run", Button).disabled = False
+
     def _search_request(self):
         """Prefer exact polygon POST where advertised; otherwise use bbox GET."""
         target = self._search_target()
@@ -2068,9 +2150,11 @@ class StacBrowser(Vertical):
         for key in ("collections", "bbox", "datetime"):
             if value(key):
                 params[key] = value(key)
-                if key == "datetime" and len(value(key)) == 10:
-                    day = date.fromisoformat(value(key)).isoformat()
-                    params[key] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
+                if key == "datetime":
+                    params[key] = normalize_search_datetime(value(key))
+                    if len(params[key]) == 10:
+                        day = params[key]
+                        params[key] = day+"T00:00:00Z/"+day+"T23:59:59.999Z"
         try:
             limit = int(value("limit"))
             if not 1 <= limit <= 1000:
