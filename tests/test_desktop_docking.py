@@ -25,6 +25,10 @@ def test_gnome_extension_uses_new_window_identity_and_exact_viewport():
     assert "this.spawnBaseline.has(w.get_stable_sequence())" in code
     assert 'const target=[left,top,availableWidth,availableHeight]' in code
     assert 'Dock attached v3:' in code
+    assert 'ide.get_maximized()' not in code
+    assert 'ide.get_maximized_horizontally' in code
+    assert 'ide.get_maximized_vertically' in code
+    assert "if(!host) { this.status='Kitty host not found'; return; }" in code
     assert 'this.preferredSizes' not in code
 
 
