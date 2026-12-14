@@ -29,42 +29,110 @@ def discover_apps():
                 continue
     return sorted(apps.values(),key=lambda a:a[0].casefold())
 
-class DesktopPicker(VerticalScroll):
-    DEFAULT_CSS = "DesktopPicker { height: 1fr; border: round #549eaa; padding: 1; } DesktopPicker Button { width: 100%; }"
-    def __init__(self, dock):
-        super().__init__()
-        self.dock = dock
-        self.apps = discover_apps()
+from functools import lru_cache
+from textual.containers import Grid, Vertical
+from textual import events
+from PIL import Image, ImageDraw
+
+@lru_cache(maxsize=256)
+def app_icon(name):
+    import subprocess
+    import io
+    path = Path(name)
+    if not path.is_file():
+        try:
+            # Use the system Python's GTK icon theme, even in a virtualenv.
+            script = "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk; t=Gtk.IconTheme.get_default(); i=t.lookup_icon(__import__('sys').argv[1],64,0) if t else None; print(i.get_filename() if i else '')"
+            result = subprocess.run(["/usr/bin/python3","-c",script,name],capture_output=True,text=True,timeout=2)
+            path = Path(result.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if not path.is_file():
+        roots = [Path.home()/".local/share/icons",Path("/usr/share/icons"),Path("/usr/share/pixmaps"),Path("/var/lib/snapd/desktop/icons")]
+        for root in roots:
+            if not name or "/" in name:
+                break
+            matches = [p for ext in (".png",".svg",".xpm") for p in root.rglob(name+ext)]
+            if matches:
+                path=matches[0]
+                break
+    try:
+        if path.suffix.lower()==".svg":
+            result=subprocess.run(["rsvg-convert","-w","64","-h","64",str(path)],capture_output=True,timeout=3,check=True)
+            image=Image.open(io.BytesIO(result.stdout)).convert("RGBA")
+        else:
+            image=Image.open(path).convert("RGBA")
+        image.thumbnail((64,64))
+        return image
+    except Exception:
+        image=Image.new("RGBA",(64,64))
+        d=ImageDraw.Draw(image)
+        d.rounded_rectangle((5,5,59,59),radius=10,fill="#334155",outline="#94a3b8",width=2)
+        d.rectangle((15,18,49,43),outline="#a5f3fc",width=3)
+        return image
+
+class AppTile(Vertical, can_focus=True):
+    def __init__(self,label,icon,index,default=False):
+        super().__init__(classes="app-tile default-app" if default else "app-tile")
+        self.label,self.icon,self.index=label,icon,index
+        self.tooltip=label
     def compose(self):
-        yield Static("Installed applications | Select to dock")
-        yield Input(placeholder="Search name, executable or application ID",id="desktop-search")
-        yield Static(f"{len(self.apps)} installed applications", id="desktop-count")
-        yield Button("Visual Studio Code (default)",id="desktop-default")
-        for i, app in enumerate(self.apps):
-            yield Button(app[0],id=f"desktop-app-{i}")
-        yield Button("Cancel",id="desktop-cancel")
+        from .aws.app import TGPImage,SixelImage,native_backend
+        backend=native_backend()
+        kind=TGPImage if backend=="kitty" else SixelImage if backend=="sixel" else None
+        if kind:
+            yield kind(app_icon(self.icon),classes="app-icon")
+        yield Static(self.label,markup=False,classes="app-label")
+    async def on_click(self,event):
+        event.stop()
+        await self.parent.parent.choose(self.index)
+    async def on_key(self,event):
+        if event.key in ("enter","space"):
+            event.stop()
+            await self.parent.parent.choose(self.index)
+
+class DesktopPicker(VerticalScroll):
+    DEFAULT_CSS = """
+    DesktopPicker { height: 1fr; background: $surface; padding: 1 2; }
+    DesktopPicker Grid { grid-size: 6; grid-gutter: 1 2; grid-rows: 7; height: auto; }
+    DesktopPicker .app-tile { height: 7; align: center middle; border: round transparent; }
+    DesktopPicker .app-tile:hover, DesktopPicker .app-tile:focus { background: $boost; border: round #549eaa; }
+    DesktopPicker .default-app { background: #30434a; border: round #647982; }
+    DesktopPicker .app-icon { width: 8; height: 4; }
+    DesktopPicker .app-label { width: 100%; height: 1; text-align: center; text-overflow: ellipsis; }
+    """
+    def __init__(self,dock):
+        super().__init__()
+        self.dock=dock
+        self.apps=discover_apps()
+    def compose(self):
+        yield Static("Applications")
+        yield Input(placeholder="Search installed applications",id="desktop-search")
+        yield Static("",id="desktop-count")
+        with Grid(id="desktop-grid"):
+            yield AppTile("Visual Studio Code","visual-studio-code",-1,True)
+            for i,app in enumerate(self.apps):
+                yield AppTile(app[0],app[3],i)
+        yield Button("Back",id="desktop-cancel")
     def on_mount(self):
         self.query_one("#desktop-search",Input).focus()
+        self.filter("")
+    def on_resize(self,event):
+        self.query_one("#desktop-grid",Grid).styles.grid_size_columns=max(2,min(9,event.size.width//18))
+    def filter(self,value):
+        terms=value.casefold().split()
+        count=0
+        for tile in self.query(AppTile):
+            app=self.apps[tile.index] if tile.index>=0 else ("Visual Studio Code",["code","vscode"],"","default")
+            tile.display=all(t in " ".join([app[0],*app[1],app[2],app[3]]).casefold() for t in terms)
+            count+=int(tile.display)
+        self.query_one("#desktop-count",Static).update(f"{count} applications")
     def on_input_changed(self,event):
-        if event.input.id == "desktop-search":
-            terms=event.value.casefold().split()
-            count=0
-            for i,app in enumerate(self.apps):
-                haystack=" ".join([app[0],*app[1],app[2],app[3]]).casefold()
-                match=all(term in haystack for term in terms)
-                self.query_one(f"#desktop-app-{i}").display=match
-                count+=int(match)
-            self.query_one("#desktop-count",Static).update(f"{count} matching applications")
-            self.query_one("#desktop-default").display=all(t in "visual studio code vscode default" for t in terms)
+        if event.input.id=="desktop-search":
+            self.filter(event.value)
+    async def choose(self,index):
+        await self.dock.select_app(None if index<0 else self.apps[index])
     async def on_button_pressed(self,event):
-        key=event.button.id or ""
-        if not key.startswith("desktop-"):
-            return
-        event.stop()
-        if key=="desktop-cancel":
+        if event.button.id=="desktop-cancel":
+            event.stop()
             await self.remove()
-            return
-        if key=="desktop-default":
-            await self.dock.select_app(None)
-        elif key.startswith("desktop-app-"):
-            await self.dock.select_app(self.apps[int(key.rsplit("-",1)[1])])
