@@ -156,7 +156,9 @@ def test_theme_app_can_open_without_network():
     async def scenario():
         app = ThemeMarketplaceApp()
         async with app.run_test() as pilot:
-            assert app.query_one("#theme-query")
-            assert app.query_one("#theme-results")
+            # push_screen is scheduled from App.on_mount; wait for its mount.
+            await pilot.pause()
+            assert app.screen.query_one("#theme-query")
+            assert app.screen.query_one("#theme-results")
             await pilot.click("#theme-close")
     asyncio.run(scenario())
