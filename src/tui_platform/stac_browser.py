@@ -622,7 +622,10 @@ class StacHoverMenu(Vertical):
         name = {"◈": "view", "⬠": "aoi", "▤": "items", "⚒": "tools"}.get(self.menu_label)
         if image_type is not None and name:
             yield image_type(toolbar_icon(name), classes="stac-menu-art")
-        yield Button(self.menu_label + " ▾", classes="stac-menu-trigger")
+        trigger = Button(self.menu_label + " ▾", classes="stac-menu-trigger")
+        if image_type is not None and name:
+            trigger.display = False
+        yield trigger
 
     def on_mount(self):
         trigger = self.query_one(".stac-menu-trigger")
@@ -814,8 +817,8 @@ class StacBrowser(Vertical):
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
     #stac-map-controls { layer: menus; dock: right; width: 16; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
-    StacHoverMenu { width: 1fr; height: auto; background: #263238; border: round #46565e; }
-    StacHoverMenu .stac-menu-art { width: 100%; height: 3; }
+    StacHoverMenu { width: 1fr; height: auto; align: center top; background: #263238; border: round #46565e; }
+    StacHoverMenu .stac-menu-art { width: 8; height: 4; }
     StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
     StacHoverMenu Button:hover { background: #40515a; }
     StacHoverMenu.menu-open { background: #263238; }
