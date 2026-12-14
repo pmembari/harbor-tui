@@ -24,6 +24,8 @@ tui-platform = "tui_platform.cli:main"
 ptui = "tui_platform.cli:main"
 tui-platform-themes = "tui_platform.croft_theme_marketplace:main"
 tui-platform-extensions = "tui_platform.croft_extension_marketplace:main"
+tui-platform-vsix = "tui_platform.croft_vscode_compat:main"
+tui-platform-code-health = "tui_platform.croft_code_intelligence:main"
 
 [project.urls]
 Documentation = "https://pmembari.github.io/tui-platform/"
