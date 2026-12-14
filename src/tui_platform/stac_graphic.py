@@ -454,17 +454,25 @@ class StacGraphicInspector(Vertical, can_focus=True):
         # Hover should not schedule high-resolution screenshots or round trips.
         return
 
+    async def _scroll_at(self,event,delta):
+        pos=self.point(event)
+        if not self.page or pos is None:
+            return
+        event.stop()
+        event.prevent_default()
+        self.last_activity=time.monotonic()
+        # The screenshot has no native browser pointer. Resolve the actual
+        # scrollable panel under the terminal mouse for every wheel event.
+        await self.page.evaluate("""([x,y,delta])=>{
+            const panel=document.elementFromPoint(x,y)?.closest('.list,.details');
+            if(panel){panel.scrollTop+=delta;window.__stacDirty=true;}
+        }""",[*pos,delta])
+
     async def on_mouse_scroll_down(self,event:events.MouseScrollDown):
-        if self.page and self.point(event):
-            self.last_activity=time.monotonic()
-            await self.page.mouse.wheel(0,125)
-            event.stop()
+        await self._scroll_at(event,125)
 
     async def on_mouse_scroll_up(self,event:events.MouseScrollUp):
-        if self.page and self.point(event):
-            self.last_activity=time.monotonic()
-            await self.page.mouse.wheel(0,-125)
-            event.stop()
+        await self._scroll_at(event,-125)
 
     async def on_key(self,event:events.Key):
         if not self.page or event.key in ("escape","ctrl+q","left_control","right_control","left_shift","right_shift","left_alt","right_alt"):
