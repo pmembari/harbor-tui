@@ -656,21 +656,40 @@ class PlatformWorkspace(AwsBrowser):
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
 
+    def _croft_install_status(self, message: str, percent: int | None = None,
+                              *, state: str = "installing"):
+        """Update the Apps installer in place without moving the map or layout."""
+        for catalog in self.query(HostAppsCatalog):
+            catalog.set_croft_status(message, percent, state=state)
+
+    def _croft_download_progress(self, message: str, percent: int):
+        """Safe update from the installer thread; never block Textual's event loop."""
+        self.call_from_thread(self._croft_install_status, message, percent)
+
     async def _load_code(self):
-        """Hand the current Kitty PTY to Croft and restore Apps when it exits."""
-        from .croft_launcher import launch_croft
+        """Install Croft on first click, then hand over the same Kitty terminal."""
+        from .croft_launcher import croft_executable, install_croft, launch_croft
         root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
+        self._croft_busy = True
         if self.active_platform != "code":
             self.switch_platform("code")
         try:
-            # Textual releases the alternate screen and terminal input modes.
-            # Croft receives the original tty directly: no screenshots,
-            # browser RPCs, mouse translation or second graphical window.
+            if croft_executable() is None:
+                self._croft_install_status("Preparing Croft installation…", 0)
+                # Network, hashing and disk writes run off the UI thread.
+                await asyncio.to_thread(install_croft, self._croft_download_progress)
+                self._croft_install_status("Croft ready. Opening editor…", 100)
+            self._croft_install_status("", state="idle")
+            # Textual releases the alternate screen/input modes while Croft
+            # receives the original tty, not a second GUI or screenshot stream.
             exit_code = launch_croft(root, suspend=self.suspend)
-        except (RuntimeError, OSError, ValueError) as exc:
-            self.notify(str(exc), severity="error", timeout=12)
+        except Exception as exc:
+            message = str(exc) or type(exc).__name__
+            self._croft_install_status(f"Croft setup failed: {message}", state="error")
             self.log_event("croft", "failed")
             return
+        finally:
+            self._croft_busy = False
         if exit_code == 0:
             self.notify("Returned from Croft to Apps.", timeout=4)
             self.log_event("croft", "closed")

@@ -12,7 +12,7 @@ import os
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, Static, ProgressBar
 
 from .app_icons import launcher_image_for_app
 from .geo_apps_plate import GeoAppsHero, GeoAppsScroll
@@ -104,6 +104,9 @@ class HostAppsCatalog(Vertical):
     HostAppsCatalog #apps-actions Button { width: auto; min-width: 10; margin-right: 1; }
     HostAppsCatalog #apps-catalog-status { height: auto; min-height: 1;
                                            color: #a4bdc7; }
+    HostAppsCatalog #apps-croft-install-status { height: auto; color: #a5e8d5; }
+    HostAppsCatalog #apps-croft-progress { height: 1; margin: 0 1; }
+    HostAppsCatalog #apps-croft-retry { width: auto; margin: 0 1; }
     """
 
     def __init__(self, **kwargs):
@@ -140,11 +143,32 @@ class HostAppsCatalog(Vertical):
             yield Button("Next", id="apps-page-next")
             yield Button("Refresh", id="apps-refresh")
         yield Static("Discovering installed applications...", id="apps-catalog-status", markup=False)
+        yield Static("", id="apps-croft-install-status", markup=False)
+        yield ProgressBar(total=100, show_eta=False, show_percentage=True, id="apps-croft-progress")
+        yield Button("Retry Croft installation", id="apps-croft-retry", variant="primary")
 
     def on_mount(self):
+        self.query_one("#apps-croft-install-status").display = False
+        self.query_one("#apps-croft-progress").display = False
+        self.query_one("#apps-croft-retry").display = False
         # Never scan ~100 desktop files and rasterize SVG icons on Textual's UI
         # thread: otherwise the first Apps visit blocks all other tab clicks.
         self.refresh_catalog()
+
+    def set_croft_status(self, message: str, percent: int | None = None,
+                         *, state: str = "installing"):
+        """Inline installation status, with a retry action after a failure."""
+        if not self.is_mounted:
+            return
+        status = self.query_one("#apps-croft-install-status", Static)
+        bar = self.query_one("#apps-croft-progress", ProgressBar)
+        retry = self.query_one("#apps-croft-retry", Button)
+        status.display = state != "idle"
+        status.update(message)
+        bar.display = state == "installing"
+        retry.display = state == "error"
+        if percent is not None and state == "installing":
+            bar.update(progress=min(100, max(0, percent)))
 
     def refresh_catalog(self):
         self.items = [self.code_space()]
@@ -237,7 +261,11 @@ class HostAppsCatalog(Vertical):
                             else " · Select Open or press Enter to launch"))
 
     def on_button_pressed(self, event: Button.Pressed):
-        if event.button.id == "apps-refresh":
+        if event.button.id == "apps-croft-retry":
+            event.stop()
+            self.selected_id = "__code_space__"
+            self.launch_selected()
+        elif event.button.id == "apps-refresh":
             event.stop()
             self.refresh_catalog()
         elif event.button.id == "apps-launch":
@@ -250,7 +278,12 @@ class HostAppsCatalog(Vertical):
 
     def launch_selected(self):
         if self.selected_id == "__code_space__":
-            self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)
+            if getattr(self.app, "_croft_busy", False):
+                return
+            # Set synchronously so repeated icon clicks cannot cancel an
+            # in-flight download or run multiple installers concurrently.
+            self.app._croft_busy = True
+            self.app.run_worker(self.app._load_code(), group="code-load", exclusive=False)
             return
         if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
             self.app.notify("Host apps are view-only inside Docker. Open native Kitty to launch them.",
