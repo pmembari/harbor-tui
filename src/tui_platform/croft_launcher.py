@@ -231,7 +231,7 @@ def configure_croft_theme(executable: str, environ=None) -> None:
     # The customized fork bundles its own STAC/S3-aligned native theme.
     # Select it only for a new profile and never overwrite a user choice.
     # This avoids downloading the VS Code theme during first Code Space launch.
-    if not prefs.get("theme") and "croft-chromium-ui-v0.2.264-r1" in Path(executable).parts:
+    if not prefs.get("theme") and "croft-chromium-ui-v0.2.264-r2" in Path(executable).parts:
         prefs["theme"] = "tui-platform-chromium"
         config_file.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
