@@ -109,6 +109,31 @@ terminal-specific graphics still require validation in your environment.
 
 Click **STAC** in the top toolbar to browse static STAC catalogs and public STAC APIs. View collections, items and asset links without downloading imagery or installing an additional frontend. See the [lightweight STAC guide](docs/tutorials/stac-browser.md).
 
+## Graphical STAC inspector in Kitty
+
+When Playwright/Chromium is available, **Foreground 2 → Collections / Items** uses a
+pixel-rendered, dark-themed STAC item explorer inside the existing Kitty TUI
+(no browser tab or desktop window). The 50-item list has real catalog thumbnails
+when the STAC item exposes HTTP(S) preview assets, an expandable metadata
+inspector, search and cloud filter, and numbered/cursor-aware pagination.
+All item selections still use the original STAC map and selection state.
+The existing Textual controls remain available if the graphical runtime is
+missing or cannot initialize.
+
+For a new installation, install the optional browser runtime:
+
+```bash
+python -m pip install -e '.[stac-gui]'
+python -m playwright install chromium
+```
+
+STAC APIs commonly expose opaque continuation tokens rather than random-access
+page offsets. The page field follows the advertised `next` links to fetch any
+intermediate pages, capped at 20 new pages per jump to prevent unexpected large
+requests. Only public HTTP(S) thumbnails are rendered; a placeholder is shown
+when a preview cannot be accessed. A thumbnail is **not** automatically treated
+as a georeferenced raster layer.
+
 ## GeoKit mapping
 
 Install `python -m pip install -e '.[raster]'` and double-click a GeoTIFF in S3 Storage. See the [GeoKit guide](docs/tutorials/geokit.md) for 2D/3D navigation, layer ordering, opacity, COG caching and geographic vectors. See [release history](CHANGELOG.md).
