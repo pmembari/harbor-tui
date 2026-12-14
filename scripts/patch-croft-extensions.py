@@ -176,6 +176,19 @@ fn marketplace_caption(item: &ExtensionItem, metadata: Option<&serde_json::Value
     text=one(text,"impl Default for ExtensionsPanel {",
              helper+"impl Default for ExtensionsPanel {")
     path.write_text(text)
+    # The stock 32-cell sidebar from upstream clips names and metadata.
+    # Widen only when users first visit Extensions at the unmodified default;
+    # explicitly resized sidebars remain untouched.
+    workbench = root / "src/app/workbench.rs"
+    layout = workbench.read_text()
+    layout = one(layout,
+        "            SidebarView::Extensions => {\n                self.refresh_extensions();",
+        "            SidebarView::Extensions => {\n"
+        "                if self.sidebar_width == SIDEBAR_WIDTH_DEFAULT {\n"
+        "                    self.sidebar_width = 46;\n"
+        "                }\n"
+        "                self.refresh_extensions();")
+    workbench.write_text(layout)
     print("Applied native VS Code-like Extensions patch to pinned Croft")
 
 if __name__=="__main__":
