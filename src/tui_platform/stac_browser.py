@@ -830,9 +830,14 @@ class StacHoverMenu(Vertical):
         self.set_class(opened, "menu-open")
         if self.parent is not None:
             self.parent.styles.width = 16 if any(isinstance(child, StacHoverMenu) and child.has_class("menu-open") for child in self.parent.children) else 6
+        graphic = next((child for child in self.children
+                        if isinstance(child, ChromiumControlStrip)
+                        and child.has_class("chromium-auto-menu")), None)
+        graphical = bool(graphic and graphic.page and graphic.display)
         for child in self.children:
             if not child.has_class("stac-menu-trigger") and not child.has_class("stac-menu-art"):
-                child.display = opened
+                child.display = opened and not (
+                    graphical and isinstance(child, Button))
         self.query_one(".stac-menu-trigger", Button).label = self.menu_label + (" ▴" if opened else " ▾")
 
     def on_enter(self, event):
