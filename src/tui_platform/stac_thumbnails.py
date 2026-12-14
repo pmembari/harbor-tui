@@ -423,7 +423,8 @@ def _raster_png(entries, spec, auth_headers=None):
 
     arrays = []
     for name, asset, url in entries:
-        image = _raster_sample(url, (auth_headers or {}).get(url))
+        scoped = (auth_headers or {}).get(url)
+        image = _raster_sample(url, scoped) if scoped else _raster_sample(url)
         if image is None:
             return None
         if len(entries) == 1 and image.shape[0] >= 3:
@@ -519,5 +520,9 @@ def _cached_or_render(item: dict, item_url: str, source="auto", auth_headers=Non
 async def thumbnail_data_uri(item: dict, item_url: str, source="auto", auth_headers=None, private=False) -> str | None:
     """At most two concurrent blocking raster jobs for the whole application."""
     loop = asyncio.get_running_loop()
-    content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url, source, auth_headers, private)
+    if source == "auto" and auth_headers is None and not private:
+        content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url)
+    else:
+        content = await loop.run_in_executor(_POOL, _cached_or_render, item, item_url,
+                                             source, auth_headers, private)
     return "data:image/png;base64," + base64.b64encode(content).decode("ascii") if content else None
