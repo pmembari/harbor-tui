@@ -2179,9 +2179,81 @@ class StacBrowser(Vertical):
             self._inspect(self.rows[i]["details"])
         self._graphic_refresh()
 
+    async def _specific_asset_layer(self, row, asset_name, palette, opacity):
+        """Read only one declared item asset; credentials never reach Chromium."""
+        from .stac_preview_layer import prepare_layer
+        from .stac_thumbnails import _asset, _is_cog
+
+        document = await self.preview_asset_item(row.get("details") or {})
+        entry = _asset(document, asset_name, row["href"])
+        if entry is None or not _is_cog(entry[1], entry[2]):
+            return None
+        headers = await self.preview_asset_headers(entry[2])
+        scoped = {entry[2]: headers} if headers else {}
+        return await asyncio.to_thread(
+            prepare_layer, document, row["href"], 384, "cog", scoped,
+            asset_name, palette, opacity)
+
+    async def _graphic_asset_action(self, payload):
+        """Preview or map-render the exact selected GeoTIFF asset."""
+        import base64
+
+        kind = payload.get("type")
+        index = payload.get("index")
+        asset = payload.get("asset")
+        palette = payload.get("palette", "gray")
+        opacity = payload.get("opacity", .8)
+        if (type(index) is not int or index < 0 or index >= len(self.rows)
+                or self.rows[index]["kind"] != "Item"
+                or not isinstance(asset, str)
+                or asset not in (self.rows[index].get("details") or {}).get("assets", {})
+                or palette not in ("gray", "red", "viridis", "terrain")
+                or type(opacity) not in (int, float)
+                or not 0 <= opacity <= 1):
+            return
+        if self._preview_layer_loading:
+            return
+
+        row = self.rows[index]
+        source = self.document
+        self._preview_layer_loading = True
+        self._graphic_refresh()
+        layer = None
+        try:
+            layer = await self._specific_asset_layer(row, asset, palette, opacity)
+            if source is not self.document or not self.is_mounted:
+                return
+            if layer is None:
+                self.query_one("#stac-status", Static).update(
+                    "Selected asset is not an accessible, georeferenced GeoTIFF overview.")
+            elif kind == "asset-layer":
+                self._preview_layer = layer
+                self.selected_index = index
+                self._zoom_selection(include_preview=True, preview_row=row)
+                self.query_one("#stac-status", Static).update(
+                    "Map layer: " + asset + " · " + palette + " · " +
+                    str(round(opacity * 100)) + "% opacity")
+            else:
+                view = next(iter(self.query(StacGraphicInspector)), None)
+                if view and view.page is not None:
+                    preview = ("data:image/png;base64," +
+                               base64.b64encode(layer["png"]).decode("ascii"))
+                    await view.page.evaluate(
+                        "([name,png])=>window.stacShowAssetPreview(name,png,null)",
+                        [asset, preview])
+        except Exception:
+            self.query_one("#stac-status", Static).update(
+                "Asset preview failed. Verify the selected COG and asset authentication.")
+        finally:
+            self._preview_layer_loading = False
+            self._graphic_refresh()
+
     async def graphic_action(self, payload):
         """Dispatch graphical mouse actions to the original STAC state machine."""
         kind = payload.get("type")
+        if kind in ("asset-preview", "asset-layer"):
+            await self._graphic_asset_action(payload)
+            return
         if kind == "page":
             try:
                 page = int(payload.get("page"))
