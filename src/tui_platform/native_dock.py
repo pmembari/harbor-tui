@@ -46,7 +46,10 @@ class NativeDock(Vertical):
             await proc.wait()
             raise OSError("GNOME docking service timed out")
         if proc.returncode:
-            raise OSError(err.decode(errors="replace").strip())
+            message = err.decode(errors="replace").strip()
+            from .runtime_logs import record
+            record("stderr:gnome-dock", message)
+            raise OSError(message)
         return out.decode(errors="replace").strip()
     def on_mount(self):
         if self.picker_only:
