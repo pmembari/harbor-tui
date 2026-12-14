@@ -16,9 +16,28 @@ if ! command -v docker >/dev/null 2>&1; then
     exit 1
 fi
 
+# A private socket permits one fixed action: open the host's VS Code.
+# The container never receives a host executable, display socket or Docker API.
 snapshot_dir=$(mktemp -d)
-trap 'rm -rf "$snapshot_dir"' EXIT
+bridge_dir=$(mktemp -d)
+native_vscode_host_pid=""
+trap 'if [ -n "$native_vscode_host_pid" ]; then kill "$native_vscode_host_pid" 2>/dev/null || :; wait "$native_vscode_host_pid" 2>/dev/null || :; fi; rm -rf "$snapshot_dir" "$bridge_dir"' EXIT
 chmod 711 "$snapshot_dir"
+chmod 700 "$bridge_dir"
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$script_dir/native-vscode-host.py" "$bridge_dir/vscode.sock" "$workspace_dir" &
+    native_vscode_host_pid=$!
+    attempts=0
+    while [ "$attempts" -lt 40 ] && [ ! -S "$bridge_dir/vscode.sock" ]; do
+        attempts=$((attempts + 1))
+        sleep 0.05
+    done
+    if [ ! -S "$bridge_dir/vscode.sock" ]; then
+        echo "Warning: native VS Code host bridge did not start." >&2
+    fi
+else
+    echo "Warning: Python 3 is needed on the host for the native VS Code bridge." >&2
+fi
 # Named-volume contents must be writable by the non-root runtime user.
 # A one-shot init shell performs only ownership repair in the editor volume;
 # no host project files are modified by this step.
@@ -43,10 +62,12 @@ docker run --rm -it \
     --group-add "$(id -g)" \
     --mount "type=bind,source=$workspace_dir,target=/workspace" \
     --workdir /workspace \
+    --mount "type=bind,source=$bridge_dir,target=/run/tui-platform/native-vscode" \
     -v "$snapshot_dir/apps.json:/run/tui-platform/host-apps.json:ro" \
     --mount "type=volume,source=tui-platform-code-space,target=/home/tui/.local/share/tui-platform" \
     -e TUI_PLATFORM_HOST_APPS_SNAPSHOT=/run/tui-platform/host-apps.json \
     -e TUI_PLATFORM_WORKSPACE=/workspace \
+    -e TUI_PLATFORM_NATIVE_VSCODE_BRIDGE=/run/tui-platform/native-vscode/vscode.sock \
     -e TERM=xterm-kitty -e COLORTERM=truecolor \
     -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 \
     "$image"
