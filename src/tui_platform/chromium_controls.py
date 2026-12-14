@@ -399,6 +399,14 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self.set_interval(.24, self.capture)
         self._start_if_visible()
 
+    def _ancestors_visible(self):
+        node = self.parent
+        while node is not None and node is not self.app:
+            if not getattr(node, "display", True) or not getattr(node, "visible", True):
+                return False
+            node = node.parent
+        return True
+
     def _start_if_visible(self):
         from .aws.app import native_backend
         if self.started or native_backend() not in ("kitty", "sixel"):
@@ -407,8 +415,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             return
         if self.has_class("chromium-auto-menu") and not self.display:
             return
-        if not (self.is_mounted and self.parent and self.parent.display
-                and self.parent.visible and self.owner.visible):
+        if not (self.is_mounted and self.parent and self._ancestors_visible()):
             return
         self.started = True
         self.run_worker(self.start(), group="chromium-controls-start", exclusive=True)
@@ -497,7 +504,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
     async def capture(self):
         if self.busy or not self.page or not self.display:
             return
-        if not self.parent or not self.parent.display:
+        if not self.parent or not self._ancestors_visible():
             return
         now = time.monotonic()
         if now - self.last_capture < .24:
