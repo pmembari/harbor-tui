@@ -152,6 +152,7 @@ class StacNavGraphic(Vertical, can_focus=True):
         self._pressed = target
         if target == "slider":
             self._initial = self.owner.map_percent
+            self.owner._remember()
             self.capture_mouse()
             self._set_slider(point)
 
@@ -170,7 +171,6 @@ class StacNavGraphic(Vertical, can_focus=True):
             self.release_mouse()
             self._set_slider(self._point(event))
             if self.owner.map_percent != self._initial:
-                self.owner._remember()
                 self.owner._refresh_map_view()
         elif self._target(self._point(event)) == target:
             self.owner._remember()
