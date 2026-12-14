@@ -30,17 +30,19 @@ class RegistryExplorer(ModalScreen):
             yield Static("◇ Registry path explorer", classes="panel-title")
             yield SupportBar()
             yield Input(placeholder="Filter loaded paths or metadata (Enter)", id="tree-query")
-            yield Static("Expand a node to load its children.", id="explorer-status", markup=False)
+            yield Static("Expand a node to load its children." if self.harbor is not None else "Harbor is not connected. Open Authentication to connect before browsing.", id="explorer-status", markup=False)
             with Horizontal(id="explorer-body"):
-                yield Tree(self.harbor.url, data={"kind": "root"}, id="registry-tree")
+                yield Tree(self.harbor.url if self.harbor is not None else "Harbor / Not connected", data={"kind": "root"}, id="registry-tree")
                 with VerticalScroll(id="inspection"):
                     yield Static("Select a resource", id="inspection-data", markup=False)
             with Horizontal(classes="dialog-actions"):
-                yield Button("Advanced query", id="advanced-query")
+                yield Button("Advanced query", id="advanced-query", disabled=self.harbor is None)
+                yield Button("Connect Harbor", id="explorer-connect", disabled=self.harbor is not None)
                 yield Button("Close", id="close-explorer")
 
     def on_mount(self):
-        self.query_one(Tree).root.expand()
+        if self.harbor is not None:
+            self.query_one(Tree).root.expand()
 
     def action_close(self):
         self.dismiss()
@@ -49,7 +51,16 @@ class RegistryExplorer(ModalScreen):
         if event.button.id == "close-explorer":
             self.action_close()
         elif event.button.id == "advanced-query":
+            if self.harbor is None:
+                self.query_one("#explorer-status", Static).update("Connect to Harbor before running a query.")
+                return
             self.app.push_screen(QueryScreen(self.harbor))
+        elif event.button.id == "explorer-connect":
+            self.dismiss()
+            if hasattr(self.app, "action_toggle_auth"):
+                self.app.action_toggle_auth()
+            else:
+                self.app.notify("Open Authentication and connect to a Harbor registry.", severity="warning")
 
     def on_tree_node_expanded(self, event):
         node = event.node
@@ -60,6 +71,9 @@ class RegistryExplorer(ModalScreen):
     async def populate(self, node):
         status = self.query_one("#explorer-status", Static)
         data = node.data
+        if self.harbor is None:
+            status.update("Harbor is not connected. Open Authentication to connect.")
+            return
         try:
             status.update("Loading registry resources…")
             kind = data["kind"]
@@ -164,6 +178,9 @@ class QueryScreen(ModalScreen):
             patterns=[self.query_one("#"+k,Input).value for k in ("project-pattern","path-pattern")]
             self.run_worker(self.execute(values,patterns),exclusive=True,exit_on_error=False)
     async def execute(self,values,patterns):
+        if self.harbor is None:
+            self.query_one("#query-output", Static).update("Harbor is not connected. Open Authentication to connect.")
+            return
         from .cli import HarborAPI
         from .query import query, path_tree
         output=self.query_one("#query-output",Static)
