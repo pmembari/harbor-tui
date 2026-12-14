@@ -39,12 +39,12 @@ def test_container_installs_code_server_and_uses_unprivileged_user():
     assert '/workspace' in launcher
 
 
-def test_apps_chooses_vscode_before_launching_embedded_editor():
+def test_apps_launches_native_vscode_instead_of_embedded_editor():
     source = (Path(__file__).parents[1] / "src/tui_platform/workspace.py").read_text()
-    assert 'id="apps-vscode"' in source
-    assert 'if name == "apps-vscode":' in source
-    assert 'self.run_worker(self._load_code(), group="code-load", exclusive=True)' in source
-    assert 'if target == "code":\n            self.run_worker(self._load_code()' not in source
+    assert "asyncio.to_thread(open_code_space, root)" in source
+    assert 'from .native_vscode import open_code_space' in source
+    assert 'from .code_server_view import EmbeddedCodeServer' not in source
+    assert 'id="code-editor-holder"' not in source
     assert 'id="code-install"' not in source
 
 
