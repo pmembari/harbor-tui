@@ -501,6 +501,7 @@ class StacProfiles(Vertical):
     """
     def compose(self):
         with VerticalScroll(id="stac-profile-panel"):
+            yield ChromiumControlStrip(self, group="stac_profiles", id="chromium-stac-profile-actions")
             yield Static("STAC authentication — named profiles")
             yield Input(value="default", id="stac-profile-name")
             with Horizontal(id="stac-profile-actions"):
