@@ -384,6 +384,7 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
+            yield Button("Apps ▾", id="desktop-manager")
             yield Button("Actions ▾", id="context-actions")
             yield Button("Information", id="workspace-info")
             yield Button("Authentication ▾", id="auth-toggle")
@@ -747,6 +748,25 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "desktop-manager":
+            event.stop()
+            self.switch_platform("code")
+            await self._load_code()
+            from .native_dock import NativeDock
+            from .desktop_apps import DesktopPicker
+            from pathlib import Path
+            holder=self.query_one("#code-holder")
+            docks=holder.query(NativeDock)
+            if docks:
+                dock=docks.first()
+                if not dock.query(DesktopPicker):
+                    await dock.call("Visible","false")
+                    await dock.mount(DesktopPicker(dock))
+            else:
+                workspaces=holder.query("CodeWorkspace")
+                if workspaces:
+                    workspaces.first().open_foreground(NativeDock(Path.cwd(),picker_only=True))
+            return
         if name == "context-actions":
             self._open_context_actions()
             return
