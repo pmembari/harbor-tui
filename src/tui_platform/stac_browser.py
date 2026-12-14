@@ -1085,6 +1085,8 @@ class StacBrowser(Vertical):
         self._search_area_bbox = None
         self._place_cache = {}
         self._place_last_at = 0.0
+        self._calendar_collection_cache = {}
+        self._calendar_generation = 0
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
@@ -1402,6 +1404,10 @@ class StacBrowser(Vertical):
         self.query_one("#stac-status", Static).update("Previous workspace state restored.")
 
     def action_cancel_workspace(self):
+        calendar_popup = self.query_one(StacDateCalendar)
+        if calendar_popup.display:
+            calendar_popup.display = False
+            return
         if getattr(self, "_map_drag", None) is not None:
             self._map_drag = None
             self.release_mouse()
@@ -1554,8 +1560,7 @@ class StacBrowser(Vertical):
             if widget.display:
                 widget.display = False
             else:
-                widget.open(str(self.query_one("#stac-date-mode", Select).value),
-                            self.query_one("#stac-datetime", Input).value)
+                self._open_acquisition_calendar()
         elif control == "stac-search-run":
             try:
                 target, body = self._search_request()
@@ -1722,6 +1727,96 @@ class StacBrowser(Vertical):
                 view.append("\n"+key.replace("_"," ").title()+"\n", style="bold cyan")
                 view.append(json.dumps(value, indent=2, ensure_ascii=False)+"\n")
         self.query_one("#stac-details", Static).update(view)
+
+    def _calendar_selected_collections(self):
+        """Use collection metadata already loaded rather than guessing dates."""
+        values = self.query_one("#stac-collections", Input).value
+        identifiers = list(dict.fromkeys(v.strip() for v in values.split(",") if v.strip()))[:4]
+        docs = []
+        current = self.document
+        if isinstance(current, dict):
+            if current.get("type") == "Collection":
+                if not identifiers or str(current.get("id")) in identifiers:
+                    docs.append(current)
+            for record in current.get("collections", []) or []:
+                if isinstance(record, dict) and (not identifiers or str(record.get("id")) in identifiers):
+                    docs.append(record)
+            if not identifiers and current.get("collection"):
+                identifiers = [str(current["collection"])]
+        known = {str(d.get("id")) for d in docs}
+        for collection_id in identifiers:
+            if collection_id not in known:
+                docs.append({"id": collection_id})
+        return identifiers, docs
+
+    def _open_acquisition_calendar(self):
+        widget = self.query_one(StacDateCalendar)
+        identifiers, collections = self._calendar_selected_collections()
+        limits = calendar_date_bounds(collections)
+        title = (", ".join(identifiers) if identifiers else
+                 ", ".join(str(c.get("title") or c.get("id") or "Collection") for c in collections[:3]))
+        widget.set_bounds(limits["min"], limits["max"],
+                          title or "Select a collection to constrain dates", limits["source"])
+        widget.open(str(self.query_one("#stac-date-mode", Select).value),
+                    self.query_one("#stac-datetime", Input).value)
+        # Metadata is fetched lazily on calendar open. Never enumerate every
+        # collection or issue unbounded STAC requests.
+        self._calendar_generation += 1
+        self.run_worker(self._load_calendar_collection_extents(
+            self._calendar_generation, identifiers, collections),
+            group="stac-calendar-coverage", exclusive=True)
+
+    async def _load_calendar_collection_extents(self, generation, identifiers, initial):
+        if not identifiers:
+            return
+        from urllib.parse import quote
+        discovered = list(initial)
+        base = self.search_url or self.search_post_url or self.current_url
+        if not base:
+            base = self.query_one("#stac-url", Input).value.strip()
+        try:
+            origin = resolve_href("", base)
+        except ValueError:
+            return
+        parsed = urlsplit(origin)
+        base_path = parsed.path.rstrip("/")
+        if base_path.endswith("/search"):
+            base_path = base_path[:-7]
+        elif "/collections/" in base_path:
+            base_path = base_path.split("/collections/", 1)[0]
+        elif base_path.endswith("/collections"):
+            base_path = base_path[:-12]
+        root = urlunsplit((parsed.scheme, parsed.netloc, base_path, "", ""))
+        present = {str(doc.get("id")): doc for doc in discovered if isinstance(doc, dict)}
+        for identifier in identifiers[:4]:
+            existing = present.get(identifier)
+            if existing and (existing.get("extent") or {}).get("temporal"):
+                continue
+            url = root.rstrip("/") + "/collections/" + quote(identifier, safe="")
+            if urlsplit(url).hostname != parsed.hostname:
+                continue
+            try:
+                doc = self._calendar_collection_cache.get(url)
+                if doc is None:
+                    doc = await fetch_stac(url, auth=self.auth, max_bytes=1024*1024)
+                    if len(self._calendar_collection_cache) >= 30:
+                        self._calendar_collection_cache.pop(next(iter(self._calendar_collection_cache)))
+                    if doc.get("type") == "Collection":
+                        self._calendar_collection_cache[url] = doc
+                if isinstance(doc, dict) and doc.get("type") == "Collection":
+                    present[identifier] = doc
+            except (ValueError, httpx.HTTPError):
+                continue
+            if generation != self._calendar_generation or not self.is_mounted:
+                return
+        if generation != self._calendar_generation or not self.is_mounted:
+            return
+        widget = self.query_one(StacDateCalendar)
+        if not widget.display:
+            return
+        limits = calendar_date_bounds(list(present.values()))
+        widget.set_bounds(limits["min"], limits["max"],
+                          ", ".join(identifiers)[:100], limits["source"])
 
     def _apply_calendar_dates(self, mode, days):
         self._remember()
@@ -1988,6 +2083,11 @@ class StacBrowser(Vertical):
     def on_mouse_down(self, event):
         if event.button != 1:
             return
+        popup = self.query_one(StacDateCalendar)
+        if popup.display and not popup.region.contains(event.screen_x, event.screen_y):
+            popup.display = False
+            event.stop()
+            return
         hit = self._nav_hit(event)
         if hit:
             event.stop()
@@ -2114,6 +2214,9 @@ class StacBrowser(Vertical):
         return (event.screen_y - widget.region.y + .5)*image.height/widget.region.height
 
     def on_click(self, event):
+        popup = self.query_one(StacDateCalendar)
+        if popup.display:
+            return
         if not self.aoi_drawing:
             return
         widget = self.query_one("#stac-map-image")
