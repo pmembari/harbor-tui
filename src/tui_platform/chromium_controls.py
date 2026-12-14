@@ -60,6 +60,7 @@ ICON_PATHS = {
 # Match every native action to a meaningful offline SVG, rather than a
 # duplicated font glyph. The mapping is shared by automatic button rows.
 ACTION_ICON_KEYWORDS = (
+    ("osm", "map"), ("railway", "map"), ("geographic", "map"),
     ("calendar", "calendar"), ("date", "calendar"), ("preview", "eye"),
     ("fit", "maximize"), ("zoom", "maximize"), ("fullscreen", "maximize"),
     ("map", "map"), ("aoi", "map"), ("draw", "map"), ("polygon", "map"),
