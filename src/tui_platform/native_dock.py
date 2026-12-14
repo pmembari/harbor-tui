@@ -22,6 +22,7 @@ class NativeDock(Vertical):
         with Horizontal():
             yield Button("Back to Apps",id="dock-close")
             yield Button("Apps ▾",id="dock-apps")
+            yield Button("VS Code runtimes",id="dock-runtimes")
             yield Static("Native IDE | GNOME Wayland")
         yield Static("Connecting to GNOME docking extension...",id="dock-status")
     async def call(self,method,*args):
@@ -73,7 +74,8 @@ class NativeDock(Vertical):
             settings.write_text(json.dumps(data,indent=2))
             from .resource_budget import scoped_command
             args=scoped_command([self.executable,"--new-window","--user-data-dir",str(profile),str(self.root)],"ide",self.root)
-            self.process=await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+            from .runtime_settings import runtime_env
+            self.process=await asyncio.create_subprocess_exec(*args,env=runtime_env(),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             self.sessions["default"]=self.token
             self.ready=True
             await self.sync()
@@ -87,14 +89,14 @@ class NativeDock(Vertical):
         try:
             from textual.screen import ModalScreen
             visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen)
-            if self.query("DesktopPicker"):
+            if self.query("DesktopPicker") or self.query("RuntimeSettings"):
                 visible=False
             r=self.region
             size=self.app.size
             if not size.width or not size.height:
                 return
             width=r.width
-            menus=self.app.screen.query("ContextActions")
+            menus=self.app.screen.query("ContextActions, InformationPanel")
             if menus:
                 menu=menus.first().region
                 if menu.width and menu.x>r.x:
@@ -163,6 +165,15 @@ class NativeDock(Vertical):
         await self.sync()
 
     async def on_button_pressed(self,event):
+        if event.button.id=="dock-runtimes":
+            event.stop()
+            from .runtime_settings import RuntimeSettings
+            existing=self.query(RuntimeSettings)
+            if existing:
+                await existing.first().remove()
+            else:
+                await self.mount(RuntimeSettings())
+            return
         if event.button.id=="dock-apps":
             event.stop()
             from .desktop_apps import DesktopPicker
