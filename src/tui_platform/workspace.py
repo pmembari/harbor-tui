@@ -207,7 +207,7 @@ class PlatformWorkspace(AwsBrowser):
     CSS = AwsBrowser.CSS + """
     #bar-platform { height: 4; background: #171d25; padding: 0 1; }
     #bar-platform Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
-    #icon-harbor-platform, #icon-aws-platform, #icon-stac-platform { width: 5; height: 3; margin-right: 1; }
+    #icon-harbor-platform, #icon-aws-platform, #icon-stac-platform { width: 20; height: 3; margin-right: 1; }
     #bar-platform Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
     #title-platform { width: 1fr; color: #94a3b8; content-align: left middle; }
     #auth-toggle { min-width: 21; }
@@ -366,18 +366,16 @@ class PlatformWorkspace(AwsBrowser):
         from .aws.app import TGPImage, SixelImage, native_backend
         yield Header()
         with Horizontal(id="bar-platform"):
-            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage")):
-                backend = native_backend()
-                image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+            from .toolbar_icons import platform_button
+            backend = native_backend()
+            image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage"), ("stac", "STAC")):
                 if image_type is not None:
-                    yield image_type(icon_platform(name), id="icon-" + name + "-platform")
-                yield Button(("⚓ " if name == "harbor" else "▣ ") + title, id=name + "-platform")
-            from .toolbar_icons import toolbar_icon
-            if image_type is not None:
-                yield image_type(toolbar_icon("stac"), id="icon-stac-platform")
-            stac_button = Button("STAC", id="stac-open")
-            stac_button.tooltip = "Browse STAC catalogs and APIs without installing a web application."
-            yield stac_button
+                    yield image_type(platform_button(name, name == self.active_platform), id="icon-" + name + "-platform")
+                button = Button(title, id="stac-open" if name == "stac" else name + "-platform")
+                if image_type is not None:
+                    button.display = False
+                yield button
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
@@ -537,6 +535,11 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
+        from .toolbar_icons import platform_button
+        for name in ("harbor", "aws", "stac"):
+            icons = self.query("#icon-" + name + "-platform")
+            if icons:
+                icons.first().image = platform_button(name, name == self.active_platform)
         self.query_one("#title-platform", Static).update("STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
