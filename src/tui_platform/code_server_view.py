@@ -105,19 +105,16 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self._status("Project directory is unavailable: " + str(self.root))
             return
         self.started = True
-        self._status("Starting local code-server...")
+        self._status("Preparing Code Space extensions, shortcuts and EO tools...")
         try:
-            # Use a dark default only when the user has not selected a theme.
-            # Existing preferences are never replaced or reset.
-            settings = Path.home() / ".local/share/tui-platform/code-server/User/settings.json"
-            try:
-                settings.parent.mkdir(parents=True, exist_ok=True)
-                preferences = json.loads(settings.read_text()) if settings.exists() else {}
-                if isinstance(preferences, dict) and "workbench.colorTheme" not in preferences:
-                    preferences["workbench.colorTheme"] = "Default Dark Modern"
-                    settings.write_text(json.dumps(preferences, indent=2) + "\n", encoding="utf-8")
-            except (OSError, ValueError):
-                pass  # An existing user configuration remains authoritative.
+            from .code_space_setup import setup_code_space, configure_code_space, extensions_dir
+            # Run once per user environment; network downloads never block the UI.
+            setup_errors = await setup_code_space(executable)
+            if setup_errors:
+                from .runtime_logs import record
+                for error in setup_errors:
+                    record("stderr:code-server-setup", error)
+                self._status(f"Code Space setup: {len(setup_errors)} optional install failures (see Information > Logs)")
             self.port = local_port()
             env = dict(os.environ)
             # Never pick up external code-server config that could bind publicly.
@@ -125,7 +122,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             # application; do not expose this port via Docker -p.
             args = [executable, "--bind-addr", f"127.0.0.1:{self.port}",
                     "--auth", "none", "--disable-telemetry", "--disable-update-check",
-                    "--user-data-dir", str(Path.home() / ".local/share/tui-platform/code-server"),
+                    "--user-data-dir", str(configure_code_space()),
+                    "--extensions-dir", str(extensions_dir()),
                     str(self.root)]
             self.process = await asyncio.create_subprocess_exec(
                 *args, env=env, stdout=asyncio.subprocess.PIPE,
