@@ -1,3 +1,4 @@
+import asyncio
 import configparser
 import os
 import shlex
@@ -81,8 +82,18 @@ class AppTile(Vertical, can_focus=True):
         backend=native_backend()
         kind=TGPImage if backend=="kitty" else SixelImage if backend=="sixel" else None
         if kind:
-            yield kind(app_icon(self.icon),classes="app-icon")
+            yield kind(Image.new("RGBA",(64,64)),classes="app-icon")
         yield Static(self.label,markup=False,classes="app-label")
+    def on_mount(self):
+        self.run_worker(self.load_icon(), group="app-icon")
+    async def load_icon(self):
+        frames=self.query(".app-icon")
+        if not frames:
+            return
+        async with self.parent.parent.icon_slots:
+            image=await asyncio.to_thread(app_icon,self.icon)
+        if self.is_mounted:
+            frames.first().image=image
     async def on_click(self,event):
         event.stop()
         await self.parent.parent.choose(self.index)
@@ -104,19 +115,33 @@ class DesktopPicker(VerticalScroll):
     def __init__(self,dock):
         super().__init__()
         self.dock=dock
-        self.apps=discover_apps()
+        self.apps=[]
+        self.icon_slots=asyncio.Semaphore(4)
     def compose(self):
         yield Static("Applications")
         yield Input(placeholder="Search installed applications",id="desktop-search")
         yield Static("",id="desktop-count")
         with Grid(id="desktop-grid"):
             yield AppTile("Visual Studio Code","visual-studio-code",-1,True)
-            for i,app in enumerate(self.apps):
-                yield AppTile(app[0],app[3],i)
+
         yield Button("Back",id="desktop-cancel")
     def on_mount(self):
         self.query_one("#desktop-search",Input).focus()
-        self.filter("")
+        self.query_one("#desktop-count",Static).update("Discovering applications…")
+        self.run_worker(self.load_apps(),group="desktop-discovery",exclusive=True)
+    async def load_apps(self):
+        apps=await asyncio.to_thread(discover_apps)
+        if not self.is_mounted:
+            return
+        self.apps=apps
+        grid=self.query_one("#desktop-grid",Grid)
+        for start in range(0,len(apps),12):
+            if not self.is_mounted:
+                return
+            await grid.mount(*(AppTile(app[0],app[3],i) for i,app in enumerate(apps[start:start+12],start)))
+            self.filter(self.query_one("#desktop-search",Input).value)
+            await asyncio.sleep(0)
+        self.filter(self.query_one("#desktop-search",Input).value)
     def on_resize(self,event):
         self.query_one("#desktop-grid",Grid).styles.grid_size_columns=max(2,min(9,event.size.width//18))
     def filter(self,value):
