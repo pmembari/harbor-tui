@@ -201,6 +201,7 @@ window.toolbarSet=next=>{
   const target={"harbor-platform":"harbor","aws-platform":"aws","stac-open":"stac","code-platform":"code"}[id];
   b.classList.toggle("active",target===state.active);
   b.classList.toggle("open",id==="auth-toggle"?!!state.auth:id==="context-actions"?!!state.actions:id==="stac-auth"?!!state.stacAuth:false);
+  b.style.display=(state.hidden&&state.hidden.includes(id))?"none":"";
   b.disabled=!!(state.disabled&&state.disabled.includes(id));
   if(state.labels&&state.labels[id]){
    b.querySelector(".caption").textContent=state.labels[id];
@@ -360,7 +361,11 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 self.viewport = size
             native_state = {
                 "disabled": [button.id for button in self._native_buttons() if button.disabled],
-                "labels": {button.id: button.label.plain for button in self._native_buttons()},
+                "labels": ({} if self.group == "top" else
+                           {button.id: button.label.plain for button in self._native_buttons()}),
+                "hidden": (["auth-configure", "auth-sso"] if
+                           self.group == "auth" and getattr(self.owner, "active_platform", "") == "harbor"
+                           else []),
             }
             if native_state != self._last_native_state:
                 self._pending_state = {**(self._pending_state or {}), **native_state}
