@@ -4,7 +4,7 @@ import json
 from unittest.mock import patch
 
 import pytest
-from textual.widgets import Input, Select
+from textual.widgets import Input, Select, TextArea
 
 from tui_platform.stac_spatial_search import (
     bbox_feature, bbox_string, date_filter, geocode_place, grid_bbox,
@@ -127,6 +127,15 @@ def test_single_screen_calendar_and_search_controls_are_connected():
                 browser.search_post_url = ""
                 url, body = browser._search_request()
                 assert body is None and "bbox=12%2C41%2C13%2C42" in url
+                # Existing AOI / WKT polygons are also valid search geometries.
+                browser._search_polygon = None
+                browser.aoi_polygons = []
+                browser.query_one("#stac-aoi-input", TextArea).text = (
+                    "POLYGON ((12 41, 13 41, 13 42, 12 42, 12 41))")
+                with patch.object(browser, "_refresh_map_view"):
+                    browser._search_drawn_aoi()
+                assert browser._search_polygon["type"] == "Polygon"
+                assert browser.query_one("#stac-bbox", Input).value == "12,41,13,42"
                 calendar.display = False
                 await pilot.pause()
 
