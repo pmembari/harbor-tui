@@ -31,7 +31,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .title{font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .count{color:var(--accent);font-size:11px;white-space:nowrap}
-.searchline{display:flex;gap:7px;min-height:33px}.searchline input{background:#15232c;border:1px solid var(--line);border-radius:18px;color:#fff;padding:6px 12px;width:100%;min-width:0}
+.searchline{display:flex;gap:7px;min-height:33px}.searchline button{flex:none;padding:6px 9px;font-size:11px}.filters{display:none;align-items:center;gap:7px;font-size:11px;color:var(--muted)}.filters.open{display:flex}.filters input{width:63px;background:#17232a;border:1px solid var(--line);border-radius:8px;color:#fff;padding:4px}.clear{padding:3px 6px;font-size:10px}.searchline input{background:#15232c;border:1px solid var(--line);border-radius:18px;color:#fff;padding:6px 12px;width:100%;min-width:0}
 .content{display:grid;grid-template-columns:1fr 1fr;gap:9px;min-height:0;flex:1}
 .panel{display:flex;min-width:0;min-height:0;flex-direction:column;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--panel)}
 .heading{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--accent);background:var(--panel2);padding:10px;display:flex;justify-content:space-between;gap:6px}
@@ -73,8 +73,8 @@ details[open]>summary:before{transform:rotate(90deg)}
 @media(max-width:450px){body{font-size:11px}.shell{padding:6px;gap:5px}.content{gap:5px}.heading{padding:6px}.item{padding:5px 3px;gap:4px}.thumb{width:26px;height:28px}.item-name{font-size:10px}.sections{padding:3px}summary{padding:7px 5px}.detail-top{padding:7px 5px}.footer{gap:4px}.actions button{font-size:10px;padding:6px 3px}}
 </style></head><body>
 <div class="shell">
-<div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div class="count" id="selectedCount"></div></div>
-<div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"></div>
+<div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div><span class="count" id="selectedCount"></span><button class="clear" id="clear" title="Clear selected footprints">Clear</button></div></div>
+<div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"><button id="filterButton">⚲ Filter</button></div><div class="filters" id="filterRow"><span>Max cloud %</span><input id="cloud" type="number" min="0" max="100" placeholder="Any"><button id="sort">Sort nearby</button></div>
 <div class="content">
 <section class="panel"><div class="heading"><span>IMAGERY / ITEMS</span><span id="rowCount">0</span></div><div class="list" id="items"></div></section>
 <section class="panel"><div class="heading">ITEM INSPECTOR</div><div class="details" id="inspector"></div></section>
@@ -87,7 +87,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 <script>
 "use strict";
 let data={items:[],page:1,pages:1,more:false,selected:-1,checked:[],document:{},title:"STAC Explorer"};
-let expanded={};let filterText="";
+let expanded={};let filterText="";let maxCloud=null;
 const byId=id=>document.getElementById(id);
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
 function send(type,extra){window.stacAction({type,...(extra||{})}).catch(()=>{});}
@@ -138,7 +138,7 @@ function renderInspector(){
 }
 function renderItems(){
  const host=byId("items");const scroll=host.scrollTop;host.replaceChildren();
- let rows=data.items.filter(x=>(x.id+" "+(x.details&&x.details.collection||"")).toLowerCase().includes(filterText));
+ let rows=data.items.filter(x=>{const props=x.details&&x.details.properties||{};return (x.id+" "+(x.details&&x.details.collection||"")).toLowerCase().includes(filterText) && (maxCloud===null||(Number.isFinite(props["eo:cloud_cover"])&&props["eo:cloud_cover"]<=maxCloud));});
  for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;
  let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);
  check.addEventListener("click",ev=>{ev.stopPropagation();send("toggle",{index:item.index});});row.appendChild(check);
@@ -171,6 +171,10 @@ window.stacSet=(payload)=>{data=payload;render();};
 byId("filter").addEventListener("input",e=>{filterText=e.target.value.toLowerCase();renderItems();window.__stacDirty=true;});
 byId("jump").addEventListener("keydown",e=>{if(e.key==="Enter")send("page",{page:Number(e.target.value)});});
 byId("go").onclick=()=>send("page",{page:Number(byId("jump").value)});
+byId("filterButton").onclick=()=>{byId("filterRow").classList.toggle("open");window.__stacDirty=true;};
+byId("cloud").oninput=(e)=>{maxCloud=e.target.value===""?null:Number(e.target.value);renderItems();window.__stacDirty=true;};
+byId("sort").onclick=()=>send("sort");
+byId("clear").onclick=()=>send("clear");
 byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("open").onclick=()=>send("open");
 document.addEventListener("scroll",()=>window.__stacDirty=true,true);
 render();
@@ -239,7 +243,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
             return
-        if payload.get("type") not in {"toggle","highlight","open","fit","back","page"}:
+        if payload.get("type") not in {"toggle","highlight","open","fit","back","page","sort","clear"}:
             return
         self.last_activity = time.monotonic()
         self.owner.run_worker(self.owner.graphic_action(payload),
