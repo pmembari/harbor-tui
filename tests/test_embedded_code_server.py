@@ -92,3 +92,11 @@ def test_trivy_scanner_falls_back_to_container_without_host_installation():
     assert "/var/run/docker.sock" not in script
     assert "sh scripts/scan-image.sh" in task
     assert "command -v trivy >/dev/null" not in task
+
+
+def test_both_images_upgrade_venv_pip_beyond_reported_cves():
+    root = Path(__file__).parents[1]
+    for filename in ("Dockerfile", "Dockerfile.kitty"):
+        docker = (root / filename).read_text()
+        assert "pip install --no-cache-dir --upgrade 'pip>=26.2,<27'" in docker
+        assert docker.index("pip install --no-cache-dir --upgrade 'pip>=26.2,<27'") < docker.index("ENTRYPOINT")
