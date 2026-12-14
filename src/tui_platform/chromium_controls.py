@@ -242,6 +242,9 @@ HTML_TEMPLATE = r"""<!doctype html><html lang="en"><head>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
 body{background:#151d25;color:#e9f1f5;font:12px system-ui,"DejaVu Sans",sans-serif}
 .bar{width:100%;height:100%;display:flex;align-items:center;gap:5px;padding:4px 8px}
+.bar.vertical{flex-direction:column;align-items:stretch;padding:3px;gap:0;overflow:hidden}
+.bar.vertical button{width:100%;min-height:31px;height:31px;justify-content:flex-start;padding:0 6px;font-size:11px}
+.bar.vertical .caption{display:inline !important}
 button{height:30px;min-height:30px;display:inline-flex;gap:6px;align-items:center;
   justify-content:center;padding:0 10px;white-space:nowrap;font-size:12px;border-radius:8px;
   flex:none;cursor:pointer;user-select:none}
@@ -259,7 +262,7 @@ button:disabled{opacity:.42;cursor:default}
 @media(max-width:930px){button.utility .caption{display:none}button.utility{padding:0 9px}}
 @media(max-width:570px){button.nav .caption{display:none}button.nav{padding:0 8px}.status{display:none}}
 __THEME__
-</style></head><body><div class="bar" id="controls" role="toolbar" aria-label="Workspace commands"></div>
+</style></head><body><div class="bar __LAYOUT__" id="controls" role="toolbar" aria-label="Workspace commands"></div>
 <script>
 "use strict";
 const ICONS=__ICONS__;
@@ -321,12 +324,13 @@ window.toolbarSet(state);
 </script></body></html>"""
 
 
-def render_html(group: str, buttons=None) -> str:
+def render_html(group: str, buttons=None, *, vertical=False) -> str:
     if group not in BUTTON_SETS and group != "auto":
         raise ValueError("Unknown graphical control group")
     if buttons is None:
         buttons = BUTTON_SETS.get(group, ())
     return (HTML_TEMPLATE.replace("__THEME__", CHROMIUM_CSS)
+            .replace("__LAYOUT__", "vertical" if vertical else "")
             .replace("__ICONS__", json.dumps({key: svg_icon(key) for key in ICON_PATHS}))
             .replace("__BUTTONS__", json.dumps(buttons))
             .replace("__GROUP__", json.dumps(group)))
@@ -341,8 +345,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
     #stac-toolbar ChromiumControlStrip { width: 1fr; min-width: 32; }
     #stac-search-actions ChromiumControlStrip { width: 100%; min-width: 0; }
     #auth-panel ChromiumControlStrip { width: 100%; }
-    .chromium-auto-row ChromiumControlStrip { width: 1fr; min-width: 6; height: 3; }
-    .chromium-auto-row { height: 3; min-height: 3; }
+    ChromiumControlStrip.chromium-auto-row { width: 1fr; min-width: 6; height: 3; }
+    ChromiumControlStrip.chromium-auto-menu { width: 100%; min-width: 0; height: auto; }
     #toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
     #harbor-toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
     """
@@ -376,11 +380,19 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             yield Static("Graphical controls unavailable.", id="chromium-control-frame")
 
     def on_mount(self):
-        from .aws.app import native_backend
-        if native_backend() in ("kitty", "sixel"):
-            self.started = True
-            self.run_worker(self.start(), group="chromium-controls-start", exclusive=True)
+        self.set_interval(.35, self._start_if_visible)
         self.set_interval(.24, self.capture)
+        self._start_if_visible()
+
+    def _start_if_visible(self):
+        from .aws.app import native_backend
+        if self.started or native_backend() not in ("kitty", "sixel"):
+            return
+        if not (self.is_mounted and self.parent and self.parent.display
+                and self.parent.visible and self.owner.visible):
+            return
+        self.started = True
+        self.run_worker(self.start(), group="chromium-controls-start", exclusive=True)
 
     def update_state(self, **state):
         """Pass only non-sensitive UI state; no endpoint or credentials."""
@@ -441,8 +453,11 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                     for button in self._native_buttons())
                 if not self._automatic_buttons:
                     raise RuntimeError("No sibling buttons to render")
+                if self.has_class("chromium-auto-menu"):
+                    self.styles.height = len(self._automatic_buttons)*3
             await self.page.set_content(
-                render_html(self.group, buttons=self._automatic_buttons if self.group=="auto" else None),
+                render_html(self.group, buttons=self._automatic_buttons if self.group=="auto" else None,
+                            vertical=self.has_class("chromium-auto-menu")),
                 wait_until="domcontentloaded")
             if not self.is_mounted:
                 return
