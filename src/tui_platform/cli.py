@@ -28,8 +28,8 @@ def build_parser():
     p.add_argument("--endpoint-url", default=os.environ.get("S3_ENDPOINT_URL") or os.environ.get("SERVICE_URL", ""),
                    help="Optional HTTPS S3-compatible endpoint, e.g. MinIO or Ceph")
     p.add_argument("--output", choices=("json", "table"), default="json")
-    p.add_argument("workspace", nargs="?", choices=("harbor", "aws"),
-                   help="Directly open Harbor or AWS workspace; omit to show a selection menu")
+    p.add_argument("workspace", nargs="?", choices=("harbor", "aws", "dock"),
+                   help="Open Harbor/AWS or manage GNOME IDE docking: dock install|status|reload|uninstall")
     return p
 
 
@@ -124,7 +124,10 @@ def main(argv=None):
     parser = build_parser()
     args, remainder = parser.parse_known_args(argv)
     if args.workspace is None and remainder:
-        parser.error("Choose 'aws' or 'harbor' before command arguments")
+        parser.error("Choose 'aws', 'harbor', or 'dock' before command arguments")
+    if args.workspace == "dock":
+        from .dock_cli import main as dock_main
+        return dock_main(remainder)
     try:
         check_endpoint(args.endpoint_url)
         if args.classic:
