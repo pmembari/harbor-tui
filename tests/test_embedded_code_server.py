@@ -169,3 +169,14 @@ def test_trivy_only_except_verified_vscode_markdown_false_positive():
     assert "--ignorefile /trivyignore.yaml" in script
     assert "trivyignores: .trivyignore.yaml" in workflow
     assert "ignore-unfixed: false" in workflow
+
+
+def test_runtime_python_environment_has_no_pip_sbom_vulnerability_source():
+    root = Path(__file__).parents[1]
+    for filename in ("Dockerfile", "Dockerfile.kitty"):
+        docker = (root / filename).read_text()
+        assert "pip check" in docker
+        assert "pip uninstall --yes pip" in docker
+        assert "importlib.util.find_spec('pip') is None" in docker
+        assert docker.index("pip check") < docker.index("pip uninstall --yes pip")
+        assert "COPY --from=" in docker
