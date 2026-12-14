@@ -225,6 +225,9 @@ def configure_croft_theme(executable: str, environ=None) -> None:
             raise RuntimeError("Croft settings must be a JSON object.")
 
     first_install = not manifest_file.is_file()
+    if first_install and prefs.get("theme"):
+        # Respect an existing explicit theme choice; do not download another.
+        return
     if first_install:
         # Keep the original JSON only briefly: Croft installs its generated
         # extension.toml in the same persistent user config directory.
@@ -293,7 +296,6 @@ def launch_croft(workspace: Path | str,
     if executable is None:
         raise RuntimeError("Croft installation is unavailable. Retry from Code Space.")
     env = croft_environment()
-    configure_croft_theme(executable, env)
     with suspend():
         result = subprocess.run(
             [executable, str(root)], cwd=str(root), env=env, check=False,
