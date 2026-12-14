@@ -18,7 +18,8 @@ class BrowserView(Vertical):
     #browser-status { height: 1; }
     #browser-frame { width: 100%; height: 1fr; }
     """
-    BINDINGS = [("ctrl+q","close_browser","Close browser")]
+    from .shortcut_settings import load as _load_shortcuts
+    BINDINGS = [(_load_shortcuts()["close_browser"],"close_browser","Close browser")]
     def __init__(self, url="https://example.com", password=None):
         super().__init__()
         self.url, self.password = url, password
@@ -67,7 +68,7 @@ class BrowserView(Vertical):
                     await field.first.fill(self.password)
                     await field.first.press("Enter")
                 self.password = None
-            self.status("Chromium ready | HTTP page loaded | Ctrl+Q returns to app")
+            self.status("Chromium ready | HTTP page loaded | Back to app closes browser")
         except Exception as exc:
             self.status("Browser unavailable: "+type(exc).__name__+": "+str(exc).splitlines()[0]+" | pip install playwright; python -m playwright install chromium")
 
@@ -135,6 +136,12 @@ class BrowserView(Vertical):
             event.stop()
 
     async def on_key(self,event):
+        from .shortcut_settings import load
+        if event.key == load()["close_browser"]:
+            event.stop()
+            event.prevent_default()
+            self.action_close_browser()
+            return
         if not self.page or event.key in ("left_control","right_control","left_shift","right_shift","left_alt","right_alt","ctrl+q") or isinstance(self.screen.focused,Input):
             return
         event.stop()
