@@ -55,10 +55,10 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
+# Resolve Transpiler-Mate and CWL together: separate installs previously
+# downgraded cwl-utils below the version required by cwltool.
 RUN python3.12 -m venv /opt/venv && \
     /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' 'setuptools>=84.1.0' && \
-    # Resolve Transpiler-Mate and CWL together: separate installs previously
-    # downgraded cwl-utils below the version required by cwltool.
     /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' 'transpiler-mate' && \
     /opt/venv/bin/python -m playwright install --only-shell chromium && \
     /opt/venv/bin/python -c "from pathlib import Path; p=Path('/ms-playwright'); assert any(p.glob('chromium_headless_shell-*')), 'headless Chromium was not installed'" && \
