@@ -14,7 +14,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ImportError:  # Python 3.10 support without a new runtime dependency
+    tomllib = None
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -46,7 +49,7 @@ class ThemeListing:
 
 def _config_root(environ=None) -> Path:
     env = croft_environment(environ)
-    return Path(env.get("XDG_CONFIG_HOME") or Path(env["HOME"]) / ".config") / "croft"
+    return Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME") or Path.home()) / ".config") / "croft"
 
 
 def _request_json(url: str, *, payload: dict | None = None) -> dict:
@@ -135,13 +138,39 @@ def search_themes(query: str, source: str = "microsoft") -> list[ThemeListing]:
     raise ValueError("Unknown theme marketplace.")
 
 
+
+def _parse_manifest(path: Path) -> dict:
+    """Read Croft theme manifests; Python 3.10 uses a small safe subset."""
+    source = path.read_text(encoding="utf-8")
+    if tomllib is not None:
+        return tomllib.loads(source)
+    # Croft theme manifests use simple key/value assignments and [[themes]];
+    # ignore complex values instead of adding a mandatory runtime dependency.
+    result: dict = {"themes": []}
+    target = result
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped == "[[themes]]":
+            target = {}
+            result["themes"].append(target)
+        elif not stripped.startswith("#") and "=" in stripped:
+            key, raw = stripped.split("=", 1)
+            key, raw = key.strip(), raw.strip()
+            if raw.startswith('"') and raw.endswith('"'):
+                try:
+                    target[key] = json.loads(raw)
+                except ValueError:
+                    continue
+    return result
+
+
 def installed_themes(environ=None) -> list[ThemeListing]:
     """Discover installed native Croft theme manifests (no arbitrary code)."""
     directory = _config_root(environ) / "extensions"
     found = []
     for path in sorted(directory.glob("theme-*/extension.toml")):
         try:
-            manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+            manifest = _parse_manifest(path)
             for entry in manifest.get("themes", []):
                 theme_id = entry.get("id", "")
                 if not isinstance(theme_id, str) or not re.fullmatch(r"[a-z0-9-]{1,120}", theme_id):
@@ -337,7 +366,7 @@ class ThemeMarketplaceScreen(ModalScreen[None]):
         self.query_one("#theme-details", Static).update(
             f"{item.name}  ·  {item.publisher}\n"
             f"{item.description[:230]}\n"
-            f"Extension: {item.identifier}", layout=True,
+            f"Extension: {item.identifier}"
         )
         palette = theme_palette(item.theme_id) if item.theme_id else {}
         swatches = Text("Installed color palette: ")
