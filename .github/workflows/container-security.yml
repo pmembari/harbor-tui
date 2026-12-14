@@ -8,6 +8,8 @@ on:
       - 'Dockerfile.kitty'
       - 'Taskfile.yml'
       - 'pyproject.toml'
+      - '.trivyignore.yaml'
+      - 'scripts/scan-image.sh'
       - 'src/**'
       - '.github/workflows/container-security.yml'
   pull_request:
@@ -16,6 +18,8 @@ on:
       - 'Dockerfile.kitty'
       - 'Taskfile.yml'
       - 'pyproject.toml'
+      - '.trivyignore.yaml'
+      - 'scripts/scan-image.sh'
       - 'src/**'
       - '.github/workflows/container-security.yml'
   workflow_dispatch:
@@ -66,4 +70,5 @@ jobs:
           format: table
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
           exit-code: '1'
