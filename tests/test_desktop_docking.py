@@ -40,7 +40,8 @@ def test_switching_back_to_apps_preserves_catalog_after_croft_exit():
         async with app.run_test() as pilot:
             app.switch_platform("code")
             catalog = app.query_one(HostAppsCatalog)
-            with patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
+            with patch("tui_platform.croft_launcher.croft_executable", return_value="/usr/bin/croft"), \
+                 patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
                 await app._load_code()
                 assert croft.call_count == 1
             await pilot.pause()

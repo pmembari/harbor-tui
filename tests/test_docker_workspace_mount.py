@@ -42,6 +42,8 @@ def test_docker_launcher_bind_mounts_invoking_directory_with_host_permissions(tm
     assert run[run.index("--workdir") + 1] == "/workspace"
     assert run[run.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
     assert "TUI_PLATFORM_WORKSPACE=/workspace" in run
+    assert "TUI_PLATFORM_CROFT_BIN=/home/tui/.local/share/tui-platform/bin/croft" in run
+    assert "TUI_PLATFORM_CROFT_HOME=/home/tui/.local/share/tui-platform/croft-home" in run
     assert any("target=/run/tui-platform/native-vscode" in arg for arg in run)
     assert "TUI_PLATFORM_NATIVE_VSCODE_BRIDGE=/run/tui-platform/native-vscode/vscode.sock" in run
     assert "native-vscode-host.py" in SCRIPT.read_text()

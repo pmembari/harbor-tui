@@ -21,7 +21,7 @@ def test_croft_refuses_missing_binary_without_suspending(tmp_path):
     def forbidden_suspend():
         raise AssertionError("Terminal must not be suspended if Croft is missing")
     with patch("tui_platform.croft_launcher.croft_executable", return_value=None):
-        with pytest.raises(RuntimeError, match="task croft:install"):
+        with pytest.raises(RuntimeError, match="Retry from Code Space"):
             croft_launcher.launch_croft(tmp_path, forbidden_suspend)
 
 
@@ -113,4 +113,4 @@ def test_croft_default_is_native_terminal_takeover():
     assert "launch_croft(root, suspend=self.suspend)" in source
     assert 'from .code_server_view import EmbeddedCodeServer' not in source
     assert "120 FPS delivery target" not in app
-    assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in app
+    assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=False)' in app

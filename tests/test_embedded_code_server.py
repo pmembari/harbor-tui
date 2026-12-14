@@ -26,17 +26,19 @@ def test_embedded_code_server_exposes_real_chromium_input_surface():
     assert "NativeDock(" not in source
 
 
-def test_container_installs_croft_and_uses_unprivileged_user():
+def test_container_defers_croft_installation_until_click_and_uses_unprivileged_user():
     root = Path(__file__).parents[1]
     docker = (root / "Dockerfile.kitty").read_text()
     task = (root / "Taskfile.yml").read_text()
-    assert "FROM ${ROCKY_IMAGE} AS croft-release" in docker
-    assert 'ARG CROFT_VERSION=0.2.258' in docker
-    assert "COPY --from=croft-release /usr/local/bin/croft" in docker
+    assert "AS croft-release" not in docker
+    assert "COPY --from=croft-release" not in docker
+    assert "RUN croft --version" not in docker
+    assert "Croft is intentionally ABSENT from the image" in docker
     assert "code-server-patched" not in docker
     assert "USER tui" in docker
     assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in docker
-    assert "CROFT_VERSION={{.CROFT_VERSION" in task
+    assert "task: croft:install" not in task
+    assert "CROFT_VERSION={{.CROFT_VERSION" not in task
     launcher = (root / "scripts/run-docker-with-apps.sh").read_text()
     assert '/workspace' in launcher
 
@@ -108,11 +110,13 @@ def test_both_images_upgrade_venv_pip_beyond_reported_cves():
         assert docker.index("pip install --no-cache-dir --upgrade 'pip>=26.2,<27'") < docker.index("ENTRYPOINT")
 
 
-def test_croft_uses_pinned_verified_static_release_without_node():
+def test_croft_uses_pinned_on_click_installer_without_node():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
-    assert "ARG CROFT_VERSION=0.2.258" in docker
-    assert "sha256sum -c -" in docker
-    assert "COPY --from=croft-release /usr/local/bin/croft" in docker
+    installer = (Path(__file__).parents[1] / "src/tui_platform/croft_launcher.py").read_text()
+    assert 'CROFT_VERSION = "0.2.258"' in installer
+    assert "hashlib.sha256()" in installer
+    assert "os.replace(binary_path, destination)" in installer
+    assert "COPY --from=croft-release" not in docker
     assert "npm install" not in docker
     assert "code-server-patched" not in docker
     assert "--ignore-unfixed" not in docker
@@ -133,14 +137,14 @@ def test_both_images_upgrade_setuptools_and_croft_checks_binary():
         docker = (root / filename).read_text()
         assert "'setuptools>=84.1.0'" in docker
     kitty = (root / "Dockerfile.kitty").read_text()
-    assert "croft --version" in kitty
+    assert "croft --version" not in kitty
     assert "code-server --version" not in kitty
 
 
-def test_croft_is_copied_from_verified_binary_stage():
+def test_croft_is_not_copied_into_image_at_build_time():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
-    assert "FROM ${ROCKY_IMAGE} AS croft-release" in docker
-    assert "COPY --from=croft-release /usr/local/bin/croft /usr/local/bin/croft" in docker
+    assert "AS croft-release" not in docker
+    assert "COPY --from=croft-release" not in docker
     runtime = docker.rsplit("FROM ${ROCKY_IMAGE}", 1)[1]
     assert "npm " not in runtime
     assert "install-code-server.sh" not in runtime

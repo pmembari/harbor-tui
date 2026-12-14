@@ -45,10 +45,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build Rocky Linux 10.2 image
         run: docker build --pull --build-arg ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal -f "${{ matrix.dockerfile }}" -t "${{ matrix.image }}" .
-      - name: Smoke test Croft native terminal binary
+      - name: Check Croft is deferred until first Code Space click
         if: matrix.name == 'kitty'
         run: |
-          docker run --rm --entrypoint croft "${{ matrix.image }}" --version
+          docker run --rm --entrypoint /bin/sh "${{ matrix.image }}" -ec '! command -v croft && ! command -v code-server'
           docker run --rm --entrypoint tui-platform "${{ matrix.image }}" --help
       - name: Trivy strict zero-vulnerability gate (all severities)
         uses: aquasecurity/trivy-action@v0.36.0

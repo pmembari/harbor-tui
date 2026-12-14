@@ -104,7 +104,8 @@ def test_apps_navigation_preserves_catalog_after_croft_handoff():
             app.switch_platform("code")
             assert app.active_platform == "code"
             assert split.has_class("catalog-only")
-            with patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
+            with patch("tui_platform.croft_launcher.croft_executable", return_value="/usr/bin/croft"), \
+                 patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
                 await app._load_code()
                 assert croft.call_count == 1
             assert split.has_class("catalog-only")
