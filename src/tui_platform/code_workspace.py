@@ -1,5 +1,9 @@
 """Lazy-loaded Code workspace. Execution is explicit and local, not sandboxed."""
 import asyncio
+import re
+import keyword
+import builtins
+from textual import events
 import json
 import shutil
 import sys
@@ -28,6 +32,27 @@ def snapshot(browser, selected=False):
                          "assets":assets,"links":[]})
     return {"type":"FeatureCollection","features":features}
 
+class CodeEditor(TextArea):
+    """Local prefix completion without language-server dependencies."""
+    def on_key(self, event: events.Key):
+        owner = self.parent.parent.parent
+        if not isinstance(owner, CodeWorkspace):
+            return
+        if event.key in ("tab", "enter", "up", "down", "escape") and owner.suggestions:
+            event.prevent_default()
+            event.stop()
+            if event.key == "escape":
+                owner.clear_completion()
+            elif event.key in ("up", "down"):
+                owner.choice = (owner.choice + (1 if event.key == "down" else -1)) % len(owner.suggestions)
+                owner.show_completion()
+            else:
+                row, col = self.cursor_location
+                prefix = owner.prefix()
+                if prefix:
+                    self.replace(owner.suggestions[owner.choice], (row, col-len(prefix)), (row,col))
+                owner.clear_completion()
+
 class CodeWorkspace(Vertical):
     DEFAULT_CSS = """
     CodeWorkspace { height: 1fr; }
@@ -43,6 +68,7 @@ class CodeWorkspace(Vertical):
     #code-sidebar-title { height: 1; color: #5eead4; }
     #code-breadcrumb { height: 1; color: #94a3b8; }
     #code-output { height: 8; }
+    #code-completion { height: auto; max-height: 7; background: #263746; color: #a5f3fc; display: none; }
     #code-status { height: 2; }
     """
     def __init__(self):
@@ -51,6 +77,8 @@ class CodeWorkspace(Vertical):
         self.loaded_path = None
         self.saved_text = ""
         self.running = False
+        self.suggestions = []
+        self.choice = 0
 
     def compose(self):
         yield Static("Code | Local files and STAC context")
@@ -75,8 +103,52 @@ class CodeWorkspace(Vertical):
                 yield DirectoryTree(Path.cwd(), id="code-tree")
             with Vertical(id="code-main"):
                 yield Static("No file open", id="code-breadcrumb", markup=False)
-                yield TextArea("", id="code-editor", show_line_numbers=True)
+                yield CodeEditor("", id="code-editor", show_line_numbers=True)
+                yield Static("", id="code-completion", markup=False)
                 yield RichLog(id="code-output", markup=False)
+
+    def prefix(self):
+        editor = self.query_one(TextArea)
+        row, col = editor.cursor_location
+        lines = editor.text.split("\n")
+        match = re.search(r"[A-Za-z_][A-Za-z_0-9]*$", lines[row][:col])
+        return match.group() if match else ""
+
+    def clear_completion(self):
+        self.suggestions = []
+        self.query_one("#code-completion").display = False
+
+    def show_completion(self):
+        panel = self.query_one("#code-completion", Static)
+        panel.update("\n".join(("> " if i == self.choice else "  ") + word for i, word in enumerate(self.suggestions)))
+        panel.display = bool(self.suggestions)
+
+    def on_text_area_changed(self, event):
+        editor = self.query_one(TextArea)
+        if not editor.has_focus:
+            self.clear_completion()
+            return
+        prefix = self.prefix()
+        if len(prefix) < 2:
+            self.clear_completion()
+            return
+        words = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", editor.text[:200000]))
+        suffix = self.loaded_path.suffix if self.loaded_path else ""
+        vocab = {
+            ".js": "const let var function return async await import export class new console",
+            ".rs": "fn let mut pub impl struct enum match use crate return println",
+            ".cpp": "include namespace using int void class struct return const auto std",
+            ".yaml": "true false null",
+            ".yml": "true false null",
+            ".cwl": "cwlVersion class inputs outputs steps requirements baseCommand arguments type",
+        }
+        words.update(vocab.get(suffix, "").split())
+        if suffix == ".py":
+            words.update(keyword.kwlist)
+            words.update(dir(builtins))
+        self.suggestions = sorted(w for w in words if w.startswith(prefix) and w != prefix)[:6]
+        self.choice = 0
+        self.show_completion()
 
     def on_directory_tree_file_selected(self, event):
         event.stop()
