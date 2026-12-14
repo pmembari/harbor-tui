@@ -78,12 +78,18 @@ class NativeDock(Vertical):
         self.syncing=True
         try:
             from textual.screen import ModalScreen
-            visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen) and not self.app.screen.query("ContextActions")
+            visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen)
             r=self.region
             size=self.app.size
             if not size.width or not size.height:
                 return
-            rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(r.width*1000/size.width),round(max(1,r.height-3)*1000/size.height))
+            width=r.width
+            menus=self.app.screen.query("ContextActions")
+            if menus:
+                menu=menus.first().region
+                if menu.width and menu.x>r.x:
+                    width=min(width,menu.x-r.x)
+            rect=(round(r.x*1000/size.width),round((r.y+3)*1000/size.height),round(max(1,width)*1000/size.width),round(max(1,r.height-3)*1000/size.height))
             state=(visible,rect)
             if state!=self.last or (visible and not getattr(self,"attached",False)):
                 if visible:
