@@ -43,11 +43,11 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
                 if gdversion < (3, 10):
                     raise ValueError("Authenticated COG preview requires GDAL >= 3.10")
                 authorization = headers.get("Authorization", "")
-                if not authorization or any(c in authorization for c in "\\r\\n"):
+                if not authorization or any(c in authorization for c in "\r\n"):
                     raise ValueError("Invalid asset header")
                 with tempfile.NamedTemporaryFile(mode="w", prefix="tui-stac-header-",
                                                   delete=False, encoding="utf-8") as file:
-                    file.write("Authorization: " + authorization + "\\n")
+                    file.write("Authorization: " + authorization + "\n")
                     header_path = file.name
                 options["GDAL_HTTP_HEADER_FILE"] = header_path
             with rasterio.Env(**options):
