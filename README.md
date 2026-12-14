@@ -310,3 +310,10 @@ an unmanaged VS Code window. If the VS Code minimum dimensions exceed the
 Kitty viewport, the extension hides the window and shows a docking error;
 enlarge Kitty and try again. On systems where GNOME has not discovered the
 extension, log out and back in once after installation.
+
+
+### Croft color theme marketplace
+
+Open **Apps → Croft Themes** to search and install native Croft color themes from the Microsoft VS Code Marketplace or Open VSX. Croft is still installed only when Code Space is first opened. Importing uses Croft's native `theme-import` converter, stores only native theme declarations, and never executes VS Code extension code. Preview swatches become available after conversion. The chosen theme persists in the normal Croft user profile (including the persistent Docker profile). Reopen Croft after activating a new theme.
+
+Inside Croft's integrated terminal, run `tui-platform-themes` for the same searchable interface (the TUI Platform package must be installed in that terminal environment). Croft's own settings gear still lists and applies installed color themes. Note that VS Code color themes do not replace Croft's Rust widgets, extension-card layout, or terminal-font metrics; those require a separate native renderer change.
