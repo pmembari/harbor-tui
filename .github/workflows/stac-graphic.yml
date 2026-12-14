@@ -7,6 +7,7 @@ on:
       - 'src/tui_platform/stac_browser.py'
       - 'src/tui_platform/stac_calendar_graphic.py'
       - 'tests/test_stac_calendar_graphic.py'
+      - 'tests/test_stac_unified_search.py'
       - 'src/tui_platform/native_dock.py'
       - 'src/tui_platform/desktop_apps.py'
       - 'gnome-extension/extension.js'
@@ -58,4 +59,4 @@ jobs:
       - name: Validate GNOME Shell dock script syntax
         run: node --check gnome-extension/extension.js
       - name: Run graphical STAC state smoke tests
-        run: python -m pytest -q tests/test_desktop_docking.py tests/test_stac_calendar_graphic.py tests/test_stac_spatial_search.py tests/test_stac_browser.py tests/test_automatic_chromium_actions.py tests/test_chromium_controls.py tests/test_chromium_theme.py tests/test_unified_workspace.py tests/test_stac_graphic.py tests/test_stac_thumbnails.py tests/test_stac_preview_layer.py tests/test_stac_asset_access.py
+        run: python -m pytest -q tests/test_desktop_docking.py tests/test_stac_calendar_graphic.py tests/test_stac_unified_search.py tests/test_stac_spatial_search.py tests/test_stac_browser.py tests/test_automatic_chromium_actions.py tests/test_chromium_controls.py tests/test_chromium_theme.py tests/test_unified_workspace.py tests/test_stac_graphic.py tests/test_stac_thumbnails.py tests/test_stac_preview_layer.py tests/test_stac_asset_access.py
