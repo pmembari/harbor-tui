@@ -43,7 +43,7 @@ docker run --rm -it \
     --group-add "$(id -g)" \
     --mount "type=bind,source=$workspace_dir,target=/workspace" \
     --workdir /workspace \
-    --mount "type=bind,source=$snapshot_dir/apps.json,target=/run/tui-platform/host-apps.json,readonly" \
+    -v "$snapshot_dir/apps.json:/run/tui-platform/host-apps.json:ro" \
     --mount "type=volume,source=tui-platform-code-space,target=/home/tui/.local/share/tui-platform" \
     -e TUI_PLATFORM_HOST_APPS_SNAPSHOT=/run/tui-platform/host-apps.json \
     -e TUI_PLATFORM_WORKSPACE=/workspace \
