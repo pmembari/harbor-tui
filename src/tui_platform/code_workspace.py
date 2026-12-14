@@ -33,16 +33,18 @@ def snapshot(browser, selected=False):
     return {"type":"FeatureCollection","features":features}
 
 LANGUAGES = {".py":"Python", ".js":"JavaScript", ".yaml":"YAML", ".cwl":"CWL", ".rs":"Rust", ".cpp":"C++"}
-PACKAGES = {".js":"nodejs", ".rs":"rust", ".cpp":"gxx_linux-64"}
-def runtime_root(lang):
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share") / "tui-platform" / "runtimes" / lang.lstrip(".")
+PACKAGES = {".py":"python", ".js":"nodejs", ".rs":"rust", ".cpp":"gxx_linux-64"}
+def runtime_root(lang, version="system"):
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share") / "tui-platform" / "runtimes" / lang.lstrip(".") / version
 
-def runtime(lang):
+def runtime(lang, version="system"):
     name = {".py":"python", ".js":"node", ".yaml":"python", ".cwl":"cwltool", ".rs":"rustc", ".cpp":"c++"}[lang]
-    root = runtime_root(lang)
+    root = runtime_root(lang, version)
     for candidate in (root/"bin"/name, root/"bin"/"x86_64-conda-linux-gnu-c++" if lang==".cpp" else root/"bin"/name):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
+    if version != "system":
+        return None
     if lang == ".yaml":
         import importlib.util
         return sys.executable if importlib.util.find_spec("yaml") else None
@@ -88,6 +90,10 @@ class CodeWorkspace(Vertical):
     #code-output { height: 8; }
     #code-completion { height: auto; max-height: 7; background: #263746; color: #a5f3fc; display: none; }
     #code-status { height: 2; }
+    #code-runtime-menu { height: auto; }
+    #code-runtime-options { height: auto; display: none; }
+    #code-runtime-options Static { height: auto; }
+    #code-runtime { width: 1fr; }
     """
     def __init__(self):
         super().__init__()
@@ -99,6 +105,8 @@ class CodeWorkspace(Vertical):
         self.choice = 0
         self.selected_language = ".py"
         self.installing = False
+        self.versions = {}
+        self.menu_timer = None
 
     def compose(self):
         yield Static("Code | Local files and STAC context")
@@ -126,31 +134,57 @@ class CodeWorkspace(Vertical):
                 yield CodeEditor("", id="code-editor", show_line_numbers=True)
                 yield Static("", id="code-completion", markup=False)
                 yield RichLog(id="code-output", markup=False)
-                with Horizontal():
-                    yield Select([(label, ext) for ext,label in LANGUAGES.items()], value=".py", allow_blank=False, id="code-language")
-                    yield Static("", id="code-runtime", markup=False)
-                    yield Button("Install backend", id="code-runtime-install")
-                    yield Button("Cancel install", id="code-runtime-cancel", disabled=True)
+                with Vertical(id="code-runtime-menu"):
+                    with Horizontal():
+                        yield Button("Runtime ▾", id="code-runtime-toggle")
+                        yield Static("", id="code-runtime", markup=False)
+                    with Vertical(id="code-runtime-options"):
+                        yield Select([(label, ext) for ext,label in LANGUAGES.items()], value=".py", allow_blank=False, id="code-language")
+                        yield Input(value="system", placeholder="Version: e.g. 3.12 or latest", id="code-version")
+                        yield Static("system = existing runtime; latest or numeric version = isolated install", markup=False)
+                        with Horizontal():
+                            yield Button("Apply version", id="code-version-apply")
+                            yield Button("Install backend", id="code-runtime-install")
+                            yield Button("Cancel install", id="code-runtime-cancel", disabled=True)
 
     def on_mount(self):
         self.refresh_runtime()
+        self.set_interval(0.25, self.check_runtime_menu)
+
+    def check_runtime_menu(self):
+        import time
+        panel = self.query_one("#code-runtime-options")
+        if not panel.display:
+            self.menu_timer = None
+            return
+        mouse = self.app.mouse_position
+        menu = self.query_one("#code-runtime-menu")
+        if menu.region.contains(mouse.x, mouse.y) or menu.has_focus or any(w.has_focus for w in menu.query("*")):
+            self.menu_timer = None
+        elif self.menu_timer is None:
+            self.menu_timer = time.monotonic()
+        elif time.monotonic() - self.menu_timer >= 2:
+            panel.display = False
+            self.menu_timer = None
 
     def on_select_changed(self, event):
         if event.select.id != "code-language" or event.value not in LANGUAGES:
             return
         self.selected_language = event.value
+        self.query_one("#code-version", Input).value = self.versions.get(event.value, "system")
         self.highlight(Path("file"+event.value))
         self.clear_completion()
         self.refresh_runtime()
 
     def refresh_runtime(self):
-        found = runtime(self.selected_language)
-        self.query_one("#code-runtime", Static).update("Ready: "+Path(found).name if found else "Backend missing")
-        self.query_one("#code-runtime-install", Button).disabled = bool(found) or self.installing
+        version = self.versions.get(self.selected_language, "system")
+        found = runtime(self.selected_language, version)
+        self.query_one("#code-runtime", Static).update(LANGUAGES[self.selected_language]+" "+version+" | "+("Ready" if found else "Backend missing"))
+        self.query_one("#code-runtime-install", Button).disabled = self.installing
 
-    async def install_runtime(self, lang):
+    async def install_runtime(self, lang, version):
         output = self.query_one("#code-output", RichLog)
-        root = runtime_root(lang)
+        root = runtime_root(lang, version)
         self.installing = True
         self.query_one("#code-runtime-cancel", Button).disabled = False
         self.refresh_runtime()
@@ -162,12 +196,12 @@ class CodeWorkspace(Vertical):
                 await proc.communicate()
                 if proc.returncode:
                     raise ValueError("Could not create runtime environment")
-                args = [str(root/"bin/python"),"-m","pip","install","PyYAML" if lang==".yaml" else "cwltool"]
+                args = [str(root/"bin/python"),"-m","pip","install",("PyYAML" if lang==".yaml" else "cwltool") + ("" if version in ("latest","system") else "=="+version)]
             else:
                 manager = shutil.which("micromamba") or shutil.which("mamba") or shutil.which("conda")
                 if not manager:
                     raise ValueError("Install Conda or Micromamba first to provision this backend without administrator privileges.")
-                args = [manager,"create","-y","-p",str(root),"-c","conda-forge","--override-channels",PACKAGES[lang]]
+                args = [manager,"create","-y","-p",str(root),"-c","conda-forge","--override-channels",PACKAGES[lang]+("" if version in ("latest","system") else "="+version)]
             output.write("Installing "+LANGUAGES[lang]+" into "+str(root))
             proc = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
             while True:
@@ -286,8 +320,20 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-runtime-install" and not self.installing:
-                self.install_worker = self.run_worker(self.install_runtime(self.selected_language), group="runtime-install", exclusive=True)
+            if key == "code-runtime-toggle":
+                panel = self.query_one("#code-runtime-options")
+                panel.display = not panel.display
+            elif key in ("code-version-apply", "code-runtime-install") and not self.installing:
+                version = self.query_one("#code-version", Input).value.strip()
+                if not re.fullmatch(r"system|latest|[0-9]+(?:\.[0-9]+){0,4}", version):
+                    raise ValueError("Enter system, latest, or a numeric version.")
+                if key == "code-runtime-install" and version == "system":
+                    version = "latest"
+                    self.query_one("#code-version", Input).value = version
+                self.versions[self.selected_language] = version
+                self.refresh_runtime()
+                if key == "code-runtime-install" and not runtime(self.selected_language, version):
+                    self.install_worker = self.run_worker(self.install_runtime(self.selected_language, version), group="runtime-install", exclusive=True)
             elif key == "code-runtime-cancel" and self.installing:
                 self.install_worker.cancel()
             elif key == "code-folder":
@@ -335,7 +381,7 @@ class CodeWorkspace(Vertical):
             commands = {".py":[sys.executable,str(p)],".js":["node",str(p)],".cwl":["cwltool","--validate",str(p)],".rs":["rustc","--emit=metadata","-o",os.devnull,str(p)],".cpp":["c++","-fsyntax-only",str(p)],".yaml":[sys.executable,"-c","import yaml,sys; yaml.safe_load(open(sys.argv[1]))",str(p)]}
             lang = self.selected_language
             args = commands.get(lang)
-            executable = runtime(lang)
+            executable = runtime(lang, self.versions.get(lang, "system"))
             if args and executable:
                 args[0] = executable
             else:
