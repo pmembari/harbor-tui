@@ -55,7 +55,7 @@ class InformationPanel(Vertical):
             data = [e for e in data if term in json.dumps(e).casefold()]
         if self.mode == "logs":
             lines = [f"[{e['time']}] {e['source']}: {e['message']}" for e in data]
-            content = "\\n".join(lines) if lines else "No runtime stdout/stderr messages captured yet."
+            content = "\n".join(lines) if lines else "No runtime stdout/stderr messages captured yet."
         else:
             content = json.dumps(data,indent=2)
         self.query_one("#information-content",TextArea).load_text(content)
