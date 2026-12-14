@@ -71,7 +71,18 @@ def test_real_chromium_clicks_and_incremental_updates():
                 async def action_callback(source, payload):
                     actions.append(payload)
 
+                thumbnail_calls = []
+                async def thumbnail_callback(source, payload):
+                    import base64
+                    import io
+                    from PIL import Image
+                    thumbnail_calls.append(payload)
+                    buffer = io.BytesIO()
+                    Image.new("RGB", (4, 4), (0, 100, 50)).save(buffer, "PNG")
+                    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
                 await page.expose_binding("stacAction", action_callback)
+                await page.expose_binding("stacThumbnail", thumbnail_callback)
                 await page.set_content(PAGE_HTML)
                 root = {
                     "page": 1, "pages": 1, "more": False,
@@ -116,6 +127,9 @@ def test_real_chromium_clicks_and_incremental_updates():
                     ],
                 }
                 await page.evaluate("(payload) => window.stacSet(payload)", state)
+                await page.wait_for_function(
+                    "document.querySelector('.thumb img') && document.querySelector('.thumb img').complete")
+                assert thumbnail_calls and thumbnail_calls[0]["index"] in (0, 1)
                 first_checkbox = page.locator('.item input[type="checkbox"]').first
                 rect = await first_checkbox.bounding_box()
                 hit = await page.evaluate(
