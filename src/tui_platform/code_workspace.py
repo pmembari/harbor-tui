@@ -6,6 +6,7 @@ import builtins
 from textual import events
 import json
 import shutil
+import subprocess
 import sys
 import os
 from pathlib import Path
@@ -167,6 +168,10 @@ class CodeWorkspace(Vertical):
 
     def compose(self):
         yield Static("Code | Local files and STAC context")
+        with Horizontal():
+            yield Button("Neovim", id="code-neovim")
+            yield Button("Code Desktop", id="code-desktop")
+            yield Button("OpenCode", id="code-agent")
         with Horizontal():
             yield Input(placeholder="Local file path", id="code-path")
             yield Button("Open", id="code-load")
@@ -438,6 +443,43 @@ class CodeWorkspace(Vertical):
         except Exception:
             editor.language = None
 
+    def launch_ide(self, backend):
+        root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
+        if not root.is_dir():
+            raise ValueError("Choose an existing project directory.")
+        if self.query_one(TextArea).text != self.saved_text:
+            raise ValueError("Save current edits before opening another editor.")
+        candidates = {"neovim": ("nvim",), "desktop": ("code-oss", "codium"), "agent": ("opencode",)}[backend]
+        executable = next((p for name in candidates if (p := shutil.which(name))), None)
+        if not executable:
+            instructions = {"neovim": "Install Neovim from https://neovim.io/", "desktop": "Install Code - OSS or VSCodium from https://vscodium.com/", "agent": "Install OpenCode from https://opencode.ai/docs/"}
+            self.status(instructions[backend])
+            self.query_one("#code-output", RichLog).write(instructions[backend])
+            return
+        env = os.environ.copy()
+        paths = []
+        for lang in LANGUAGES:
+            selected = runtime(lang, self.versions.get(lang, "system"))
+            if selected and lang != ".yaml":
+                folder = str(Path(selected).parent)
+                if folder not in paths:
+                    paths.append(folder)
+        env["PATH"] = os.pathsep.join(paths + [env.get("PATH", "")])
+        python = runtime(".py", self.versions.get(".py", "system"))
+        if python:
+            env["TUI_PLATFORM_PYTHON"] = python
+        if backend == "desktop":
+            args = [executable, "--new-window", str(root)]
+        else:
+            kitty = shutil.which("kitty")
+            if not kitty:
+                raise ValueError("Kitty is required to launch this terminal backend.")
+            args = [kitty, "--directory", str(root), executable]
+            if backend == "neovim":
+                args.append(str(self.loaded_path or root))
+        subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.status("Launched "+backend+" in a separate window. Refresh files after external edits.")
+
     def on_button_pressed(self, event):
         key = event.button.id or ""
         if not key.startswith("code-"):
@@ -445,7 +487,9 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key == "code-runtime-toggle":
+            if key in ("code-neovim", "code-desktop", "code-agent"):
+                self.launch_ide(key.removeprefix("code-"))
+            elif key == "code-runtime-toggle":
                 panel = self.query_one("#code-runtime-options")
                 panel.display = not panel.display
                 if panel.display:
