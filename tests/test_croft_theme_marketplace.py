@@ -162,3 +162,23 @@ def test_theme_app_can_open_without_network():
             assert app.screen.query_one("#theme-results")
             await pilot.click("#theme-close")
     asyncio.run(scenario())
+
+
+def test_import_local_json_uses_croft_converter(monkeypatch, tmp_path):
+    env = env_at(tmp_path)
+    source = tmp_path / "night.json"
+    source.write_text('{"name":"Night","type":"dark","colors":{}}')
+    calls = []
+    def fake_import(executable, path, passed_env):
+        calls.append((executable, path))
+        return "night"
+    monkeypatch.setattr(themes, "_run_croft_import", fake_import)
+    assert themes.import_local_theme(str(source), "/bin/croft", env) == "night"
+    assert calls == [("/bin/croft", str(source))]
+
+
+def test_import_local_rejects_non_theme_script(tmp_path):
+    script = tmp_path / "evil.js"
+    script.write_text("process.exit(1)")
+    with pytest.raises(ValueError, match="Choose a .json"):
+        themes.import_local_theme(str(script), "/bin/croft", env_at(tmp_path))
