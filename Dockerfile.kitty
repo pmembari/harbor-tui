@@ -129,8 +129,8 @@ RUN case "$INSTALL_VSCODE" in \
     esac
 
 RUN useradd --create-home --uid 1000 tui && \
-    mkdir -p /workspace && \
-    chown -R tui:tui /workspace
+    mkdir -p /workspace /home/tui/.local/share/tui-platform && \
+    chown -R tui:tui /workspace /home/tui/.local
 USER tui
 ENV HOME=/home/tui
 WORKDIR /workspace
