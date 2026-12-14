@@ -15,6 +15,7 @@ class NativeDock(Vertical):
         self.host="TUI-Host-"+uuid.uuid4().hex[:12]
         self.last=None
         self.ready=False
+        self.syncing=False
     def compose(self):
         with Horizontal():
             yield Button("Back to editor",id="dock-close")
@@ -28,7 +29,7 @@ class NativeDock(Vertical):
         return out.decode(errors="replace").strip()
     def on_mount(self):
         self.run_worker(self.start())
-        self.set_interval(0.5,self.sync)
+        self.set_interval(0.15,self.sync)
     async def start(self):
         try:
             if not shutil.which(self.executable):
@@ -72,11 +73,12 @@ class NativeDock(Vertical):
         except Exception as exc:
             self.query_one("#dock-status",Static).update("Dock unavailable: "+str(exc)+" | Install gnome-extension/install.sh")
     async def sync(self):
-        if not self.ready:
+        if not self.ready or self.syncing:
             return
+        self.syncing=True
         try:
             visible=getattr(self.app,"active_platform","")=="code"
-            r=self.content_region
+            r=self.region
             size=self.app.size
             if not size.width or not size.height:
                 return
@@ -92,7 +94,10 @@ class NativeDock(Vertical):
             self.attached="Dock attached:" in status or "Both windows found" in status
             self.query_one("#dock-status",Static).update(status)
         except Exception as exc:
+            self.last=None
             self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc))
+        finally:
+            self.syncing=False
     async def on_button_pressed(self,event):
         if event.button.id=="dock-close":
             event.stop()
