@@ -275,7 +275,7 @@ class PlatformWorkspace(AwsBrowser):
         platform = getattr(self, "active_platform", "aws")
         browser = self.query(StacBrowser)
         stac = browser.first() if browser else None
-        state = {"workspace": platform if platform in ("aws", "harbor", "stac") else "other",
+        state = {"workspace": platform if platform in ("aws", "harbor", "stac", "code") else "other",
                  "raster_open": bool(getattr(self, "stac_raster_open", False))}
         if platform == "stac" and stac is not None:
             state.update(page=stac.page_index + 1, rows=len(stac.rows),
@@ -702,47 +702,12 @@ class PlatformWorkspace(AwsBrowser):
         self.screen.mount(ContextActions(self))
 
     def _open_information(self):
-        from textual.screen import ModalScreen
-        from textual.widgets import TextArea
-        app = self
-        class InformationScreen(ModalScreen):
-            CSS = "InformationScreen { align: center middle; } InformationScreen > Vertical { width: 90%; height: 85%; background: $surface; padding: 1; }"
-            def compose(self):
-                with Vertical():
-                    yield Static("Information | Activity and diagnostics")
-                    yield TextArea("", read_only=True, id="info-content")
-                    with Horizontal():
-                        yield Button("Activity", id="info-activity")
-                        yield Button("Diagnostics", id="info-diagnostics")
-                        yield Button("History", id="info-history")
-                        yield Button("Copy diagnostics", id="info-copy")
-                        yield Button("Shortcuts", id="info-shortcuts")
-                        yield Button("Commands", id="info-commands")
-                        yield Button("Close", id="info-close")
-            def on_mount(self):
-                self.refresh_content(False)
-            def refresh_content(self, diagnostics):
-                if diagnostics:
-                    data = {"ui": app._diagnostic_snapshot(), "events": getattr(app, "_diagnostic_events", [])}
-                else:
-                    data = [{k: e[k] for k in ("timestamp", "action", "outcome") if k in e} for e in app.activity]
-                self.query_one("#info-content", TextArea).load_text(json.dumps(data, indent=2))
-            def on_button_pressed(self, event):
-                event.stop()
-                key = event.button.id
-                if key in ("info-activity", "info-diagnostics"):
-                    self.refresh_content(key == "info-diagnostics")
-                elif key == "info-copy":
-                    app._copy_diagnostics()
-                else:
-                    self.dismiss()
-                    if key == "info-history":
-                        app.call_after_refresh(app._open_diagnostic_history)
-                    elif key == "info-shortcuts":
-                        app.call_after_refresh(lambda: app.push_screen(ShortcutSettings()))
-                    elif key == "info-commands":
-                        app.call_after_refresh(app.action_find_actions)
-        self.push_screen(InformationScreen())
+        from .information_panel import InformationPanel
+        existing = self.screen.query(InformationPanel)
+        if existing:
+            existing.first().remove()
+        else:
+            self.screen.mount(InformationPanel(self))
 
     def action_find_actions(self):
         if not isinstance(self.screen, FindPalette):
