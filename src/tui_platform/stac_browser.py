@@ -563,9 +563,9 @@ class StacDateCalendar(Vertical):
 
     DEFAULT_CSS = """
     StacDateCalendar {
-        display: none; dock: right; layer: calendars; overlay: screen;
+        display: none; layer: popovers; overlay: screen;
         width: 58; max-width: 92%; height: 34; max-height: 90%;
-        margin: 0 2 0 0; padding: 0;
+        offset: 0 0; margin: 0; padding: 0;
         overflow: hidden; background: #19242e;
         border: round #405360;
     }
@@ -1051,7 +1051,7 @@ class StacBrowser(Vertical):
     #stac-copy { width: 100%; }
     #stac-status { height: 1; color: #fbbf24; }
     /* Full-width address row and separate graphical action toolbar. */
-    #stac-dialog { layers: base calendars; }
+    #stac-dialog { layers: base calendars popovers; }
     #stac-address { height: 3; min-height: 3; width: 100%; }
     #stac-address Input { width: 1fr; min-width: 10; }
     #stac-toolbar { height: 3; min-height: 3; width: 100%; min-width: 0; }
@@ -1792,15 +1792,64 @@ class StacBrowser(Vertical):
         self.query_one("#chromium-stac-controls", ChromiumControlStrip).update_state(
             search=bool(shown))
 
+    @staticmethod
+    def _calendar_popover_position(anchor, viewport, popup_width=58, popup_height=34):
+        """Position in screen cells; clamp inside viewport without reflow."""
+        pop_width = min(popup_width, max(1, viewport.width))
+        pop_height = min(popup_height, max(1, viewport.height))
+        x = max(viewport.x, min(anchor.x, viewport.x + viewport.width - pop_width))
+        below = anchor.y + anchor.height
+        above = anchor.y - pop_height
+        if below + pop_height <= viewport.y + viewport.height:
+            y = below
+        elif above >= viewport.y:
+            y = above
+        else:
+            available_below = max(0, viewport.y + viewport.height - below)
+            available_above = max(0, anchor.y - viewport.y)
+            preferred = below if available_below >= available_above else above
+            y = max(viewport.y, min(preferred, viewport.y + viewport.height - pop_height))
+        return x, y
+
+    def _position_acquisition_calendar(self):
+        """Anchor to the rendered Calendar control rather than the date input."""
+        popup = self.query_one(StacDateCalendar)
+        viewport = self.query_one("#stac-dialog").content_region
+        anchor = self.query_one("#stac-calendar", Button).region
+        x, y = self._calendar_popover_position(anchor, viewport)
+        popup.styles.offset = (x - viewport.x, y - viewport.y)
+        graphical = self.query_one("#chromium-stac-search-controls", ChromiumControlStrip)
+        if graphical.page is not None and graphical.display:
+            self.run_worker(self._position_calendar_from_graphic(graphical),
+                            group="stac-calendar-anchor", exclusive=True)
+
+    async def _position_calendar_from_graphic(self, strip):
+        try:
+            bounds = await strip.page.evaluate(
+                "() => { const el=document.querySelector('[data-control=\\\"stac-calendar\\\"]'); if(!el)return null; const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; }"
+            )
+            if not bounds or not self.is_mounted:
+                return
+            popup = self.query_one(StacDateCalendar)
+            if not popup.display:
+                return
+            frame = strip.query_one("#chromium-control-frame").content_region
+            viewport = self.query_one("#stac-dialog").content_region
+            if not frame.width or not frame.height:
+                return
+            from textual.geometry import Region
+            sx = frame.x + round(bounds["x"] * frame.width / strip.viewport[0])
+            sy = frame.y + round(bounds["y"] * frame.height / strip.viewport[1])
+            sw = max(1, round(bounds["width"] * frame.width / strip.viewport[0]))
+            sh = max(1, round(bounds["height"] * frame.height / strip.viewport[1]))
+            anchor = Region(sx, sy, sw, sh)
+            x, y = self._calendar_popover_position(anchor, viewport)
+            popup.styles.offset = (x - viewport.x, y - viewport.y)
+        except Exception:
+            pass  # The Textual anchor remains the fallback.
+
     def _open_acquisition_calendar(self):
         widget = self.query_one(StacDateCalendar)
-        # Anchor below the date input when space allows. Clamp to the viewport
-        # rather than changing search, map, or results panel dimensions.
-        date_field = self.query_one("#stac-datetime", Input).region
-        parent = self.query_one("#stac-dialog").region
-        preferred_y = max(0, date_field.y + date_field.height - parent.y)
-        # The floating calendar remains within the viewport, above the map.
-        widget.styles.offset = (0, max(0, min(preferred_y, max(0, parent.height - 35))))
         identifiers, collections = self._calendar_selected_collections()
         limits = calendar_date_bounds(collections)
         title = (", ".join(identifiers) if identifiers else
@@ -1809,6 +1858,7 @@ class StacBrowser(Vertical):
                           title or "Select a collection to constrain dates", limits["source"])
         widget.open(str(self.query_one("#stac-date-mode", Select).value),
                     self.query_one("#stac-datetime", Input).value)
+        self._position_acquisition_calendar()
         # Metadata is fetched lazily on calendar open. Never enumerate every
         # collection or issue unbounded STAC requests.
         self._calendar_generation += 1
