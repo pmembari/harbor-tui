@@ -514,9 +514,22 @@ class Browser(App):
         await self.load()
 
     def action_tree(self):
+        if self.harbor is None:
+            self.notify(
+                "Harbor is not connected. Open Authentication to connect before browsing.",
+                severity="warning", timeout=10,
+            )
+            if hasattr(self.app, "action_toggle_auth"):
+                self.app.action_toggle_auth()
+            return
         self.push_screen(RegistryExplorer(self.harbor))
 
     def action_manage(self):
+        if self.harbor is None:
+            self.notify("Connect to Harbor before opening registry operations.", severity="warning")
+            if hasattr(self.app, "action_toggle_auth"):
+                self.app.action_toggle_auth()
+            return
         if self.credentials is None:
             self.notify("Management requires an authenticated session", severity="error")
             return
