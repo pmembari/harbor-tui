@@ -1932,7 +1932,7 @@ class StacBrowser(Vertical):
                 return False
             secrets = {"token": token, "username": username, "password": password}
         profile = self.query_one("#stac-preview-aws-profile", Input).value.strip()
-        if "\\r" in profile or "\\n" in profile:
+        if "\r" in profile or "\n" in profile:
             message.update("Invalid AWS profile name.")
             return False
         self.preview_settings = {"source": source, "auth": mode, "origin": origin, "profile": profile}
