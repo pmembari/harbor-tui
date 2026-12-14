@@ -52,6 +52,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self.last_frame = 0.0
         self._pressed = None
         self._error = None
+        self._stderr_task = None
+        self._last_mouse = 0.0
 
     def compose(self):
         from textual.containers import Horizontal
@@ -105,6 +107,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.process = await asyncio.create_subprocess_exec(
                 *args, env=env, stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE)
+            self._stderr_task = asyncio.create_task(self._read_stderr(self.process))
             from playwright.async_api import async_playwright
             self.driver = await async_playwright().start()
             self.browser = await self.driver.chromium.launch(headless=True)
@@ -120,7 +123,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                     raise RuntimeError("code-server process exited early")
                 try:
                     response = await self.page.goto(url, wait_until="domcontentloaded", timeout=2500)
-                    if response is not None and response.status < 500:
+                    if response is not None and 200 <= response.status < 400:
                         ready = True
                         break
                 except Exception:
@@ -137,8 +140,22 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             await self.stop()
             self.started = False
 
+    async def _read_stderr(self, process):
+        """Drain server stderr to avoid pipe backpressure; show errors in Logs."""
+        from .runtime_logs import record
+        try:
+            while process.stderr:
+                line = await process.stderr.readline()
+                if not line:
+                    break
+                record("stderr:code-server", line.decode(errors="replace").strip())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
     async def capture(self, force=False):
-        if self.busy or not self.page or not self.display:
+        if self.busy or not self.page or not self.display or not self.parent or not self.parent.display:
             return
         now = time.monotonic()
         if not force and now - self.last_frame < .35:
@@ -175,31 +192,45 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         return ((event.screen_x - region.x) * self.viewport[0] / region.width,
                 (event.screen_y - region.y) * self.viewport[1] / region.height)
 
-    def on_mouse_down(self, event: events.MouseDown):
+    async def on_mouse_down(self, event: events.MouseDown):
         pos = self.point(event)
         if pos is None or self.page is None:
             return
         event.stop()
         self.focus()
         self._pressed = (pos, event.button)
-        if event.button == 1:
-            self.run_worker(self.page.mouse.move(*pos), group="code-server-pointer", exclusive=True)
+        if event.button in (1, 3):
+            try:
+                await self.page.mouse.move(*pos)
+                await self.page.mouse.down(button="left" if event.button == 1 else "right")
+            except Exception:
+                pass
+
+    async def on_mouse_move(self, event: events.MouseMove):
+        pos = self.point(event)
+        if pos is None or self.page is None:
+            return
+        now = time.monotonic()
+        if now - self._last_mouse < .065:
+            return
+        self._last_mouse = now
+        try:
+            await self.page.mouse.move(*pos)
+        except Exception:
+            pass
 
     async def on_mouse_up(self, event: events.MouseUp):
         pressed = self._pressed
         self._pressed = None
         pos = self.point(event)
-        if not pressed or pos is None or self.page is None:
+        if not pressed or self.page is None:
             return
         event.stop()
-        if pressed[1] == 1 and event.button == 1:
+        if pressed[1] in (1, 3):
             try:
-                await self.page.mouse.click(*pos)
-            except Exception:
-                pass
-        elif pressed[1] == 3 and event.button == 3:
-            try:
-                await self.page.mouse.click(*pos, button="right")
+                if pos is not None:
+                    await self.page.mouse.move(*pos)
+                await self.page.mouse.up(button="left" if pressed[1] == 1 else "right")
             except Exception:
                 pass
 
@@ -259,6 +290,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
 
     async def stop(self):
         page, browser, driver, process = self.page, self.browser, self.driver, self.process
+        stderr_task = self._stderr_task
+        self._stderr_task = None
         self.page = self.browser = self.driver = self.process = None
         if page:
             try:
@@ -282,6 +315,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             except asyncio.TimeoutError:
                 process.kill()
                 await process.wait()
+        if stderr_task is not None:
+            stderr_task.cancel()
+            try:
+                await stderr_task
+            except asyncio.CancelledError:
+                pass
 
     async def on_unmount(self):
         await self.stop()
