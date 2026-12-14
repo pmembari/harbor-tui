@@ -22,6 +22,7 @@ stac-gui = ["playwright>=1.50,<2", "rasterio>=1.4,<2", "CairoSVG>=2.7,<3"]
 harbor-tui = "tui_platform.harbor.cli:main"
 tui-platform = "tui_platform.cli:main"
 ptui = "tui_platform.cli:main"
+tui-platform-themes = "tui_platform.croft_theme_marketplace:main"
 
 [project.urls]
 Documentation = "https://pmembari.github.io/tui-platform/"
