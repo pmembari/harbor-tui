@@ -27,7 +27,7 @@ def test_existing_croft_theme_is_never_overwritten(tmp_path, monkeypatch):
     target = tmp_path / ".config/croft/config.json"
     target.parent.mkdir(parents=True)
     target.write_text('{"theme":"freecodecamp-dark","vim_mode":true}')
-    custom = tmp_path / "croft-chromium-ui-v0.2.264-r1" / "croft"
+    custom = tmp_path / "croft-chromium-ui-v0.2.264-r2" / "croft"
     monkeypatch.setattr(croft_launcher, "urlopen", lambda *args, **kwargs:
                         (_ for _ in ()).throw(AssertionError("Must not download a theme")))
     croft_launcher.configure_croft_theme(str(custom), env)
