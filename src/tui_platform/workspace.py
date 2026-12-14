@@ -669,11 +669,22 @@ class PlatformWorkspace(AwsBrowser):
     async def _load_code(self):
         """Install Croft on first click, then hand over the same Kitty terminal."""
         from .croft_launcher import croft_executable, install_croft, launch_croft, configure_croft_theme
+        from .croft_ui_installer import install_ui, ui_executable, supported_platform
         root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
         self._croft_busy = True
         if self.active_platform != "code":
             self.switch_platform("code")
         try:
+            # The customized Rust renderer is built in CI, never locally. It
+            # lives beside rather than overwriting the user\u0027s upstream Croft.
+            if supported_platform() and ui_executable() is None:
+                try:
+                    self._croft_install_status("Installing VS Code-style Croft Extensions…", 0)
+                    await asyncio.to_thread(install_ui, self._croft_download_progress)
+                except (OSError, RuntimeError, TimeoutError):
+                    # No published build yet or temporarily offline: keep Code
+                    # Space usable with the verified upstream Croft fallback.
+                    self.notify("Customized Croft release unavailable. Using the stock Extensions view until the build is published.", severity="warning", timeout=9)
             if croft_executable() is None:
                 self._croft_install_status("Preparing Croft installation…", 0)
                 # Network, hashing and disk writes run off the UI thread.
