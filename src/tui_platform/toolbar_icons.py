@@ -29,3 +29,28 @@ def toolbar_icon(name):
         d.arc((8,38,58,88),90,180,fill=c,width=5)
         d.arc((17,38,58,79),90,180,fill=b,width=4)
     return im
+
+def platform_button(name, active=False):
+    from PIL import ImageFont
+    labels = {"harbor":"Harbor","aws":"S3 Storage","stac":"STAC"}
+    im = Image.new("RGB",(360,96),"#171d25")
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((3,3,356,92),radius=12,fill="#10434a" if active else "#202e37",outline="#5eead4" if active else "#526e7c",width=5 if active else 3)
+    if name == "stac":
+        icon = toolbar_icon("stac")
+        im.paste(icon.resize((65,65)),(18,15))
+    elif name == "harbor":
+        d.ellipse((42,16,56,30),outline="#a5f3fc",width=4)
+        d.line((49,30,49,72),fill="#a5f3fc",width=5)
+        d.line((32,42,66,42),fill="#a5f3fc",width=4)
+        d.arc((20,30,78,78),0,180,fill="#a5f3fc",width=5)
+    else:
+        d.ellipse((20,24,78,48),fill="#164e63",outline="#a5f3fc",width=4)
+        d.line([(20,36),(29,73),(69,73),(78,36)],fill="#a5f3fc",width=4)
+        d.arc((29,62,69,82),0,180,fill="#a5f3fc",width=4)
+    try:
+        font=ImageFont.truetype("DejaVuSans-Bold.ttf",32)
+    except OSError:
+        font=ImageFont.load_default()
+    d.text((98,48),labels[name],font=font,fill="#f1f5f9",anchor="lm")
+    return im
