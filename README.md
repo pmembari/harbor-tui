@@ -15,9 +15,12 @@ task run              # Launch locally in the current terminal
 For the Docker image rendered through your host Kitty terminal:
 
 ```bash
-task docker:install   # Builds Dockerfile.kitty as tui-platform:kitty
-task docker:run       # Runs the image with an interactive TTY
+task docker:install                        # TUI + Chromium only (default)
+task docker:install INSTALL_VSCODE=true     # Also install latest official VS Code Stable .deb
+task docker:run                            # Runs the image with an interactive TTY
 ```
+
+The optional `INSTALL_VSCODE=true` build argument uses Microsoft's signed Stable APT repository, so it installs the newest package available when the Docker layer is rebuilt. The full VS Code desktop application is **not officially supported in Linux containers**; the host GNOME/VS Code editor remains the recommended choice for docking. This option only adds the package to the container; it does not display or dock the GUI automatically. To refresh VS Code from the repository, run `task docker:rebuild INSTALL_VSCODE=true`.
 
 Use `task docker:rebuild` for a clean Docker image rebuild, and `task --list` to see all available operations. Docker rendering needs a real interactive Kitty host terminal; GNOME docking remains host-side.
 
