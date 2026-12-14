@@ -451,7 +451,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
             return
-        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","layer"}:
+        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","layer","asset-layer","asset-preview"}:
             return
         self.last_activity = time.monotonic()
         self.owner.run_worker(self.owner.graphic_action(payload),
