@@ -52,6 +52,11 @@ def patch(root):
              '            caret_cell: None,\n            last_marketplace_query: String::new(),\n        }\n    }')
     text=one(text,'        if self.filter.is_empty() {\n            return true;\n        }\n        let q = self.filter.to_lowercase();',
         '        if self.filter.is_empty() || item.id.starts_with("marketplace:") {\n            return true;\n        }\n        let q = self.filter.to_lowercase();')
+    text=one(text,
+        'v.sort_by_key(|&i| self.items[i].group_rank()); // BUILT-IN, INSTALLED, AVAILABLE',
+        'v.sort_by_key(|&i| { let it = &self.items[i]; '
+        'if !self.filter.is_empty() && it.id.starts_with("marketplace:") '
+        '{ (0u8, 0u8) } else { (1u8, it.group_rank()) } });')
     text=one(text,'            self.clamp();\n        }\n    }\n\n    pub fn backspace_filter',
              '            self.request_marketplace_search();\n            self.clamp();\n        }\n    }\n\n    pub fn backspace_filter')
     text=one(text,'            self.clamp();\n        }\n    }\n\n    /// Clear the filter',
@@ -151,11 +156,13 @@ fn marketplace_caption(item: &ExtensionItem, metadata: Option<&serde_json::Value
     if let Some(publisher) = meta.and_then(|m| m.get("publisher"))
         .and_then(|v| v.as_str())
     {
+        let attribution = if item.vscode { publisher.to_string() }
+            else { format!("Croft native · VS Code: {publisher}") };
         let count = meta.and_then(|m| m.get("installs"))
             .and_then(|v| v.as_u64()).unwrap_or(0);
         let rating = meta.and_then(|m| m.get("rating"))
             .and_then(|v| v.as_f64()).unwrap_or(0.0);
-        return format!("{publisher}{}{}",
+        return format!("{attribution}{}{}",
             if count > 0 { format!(" · {count} installs") } else { String::new() },
             if rating > 0.0 { format!(" · {rating:.1}/5") } else { String::new() });
     }
