@@ -170,15 +170,21 @@ def _fetch_image(url: str) -> bytes | None:
     try:
         with httpx.Client(timeout=httpx.Timeout(6, connect=3), follow_redirects=False,
                           trust_env=False) as client:
-            response = client.get(url, headers={"Accept": "image/avif,image/webp,image/png,image/jpeg"})
-            if response.status_code != 200:
-                return None
-            if len(response.content) > MAX_IMAGE_BYTES:
-                return None
-            mime = response.headers.get("content-type", "").split(";")[0].lower()
-            if mime not in _IMAGE_TYPES and not urlsplit(url).path.lower().endswith(_IMAGE_EXT):
-                return None
-            return response.content
+            with client.stream("GET", url, headers={"Accept": "image/webp,image/png,image/jpeg"}) as response:
+                if response.status_code != 200:
+                    return None
+                declared = response.headers.get("content-length")
+                if declared and int(declared) > MAX_IMAGE_BYTES:
+                    return None
+                mime = response.headers.get("content-type", "").split(";")[0].lower()
+                if mime not in _IMAGE_TYPES and not urlsplit(url).path.lower().endswith(_IMAGE_EXT):
+                    return None
+                result = bytearray()
+                for chunk in response.iter_bytes():
+                    result.extend(chunk)
+                    if len(result) > MAX_IMAGE_BYTES:
+                        return None
+                return bytes(result)
     except (httpx.HTTPError, ValueError):
         return None
 
