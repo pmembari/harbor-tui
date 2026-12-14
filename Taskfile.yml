@@ -57,7 +57,7 @@ tasks:
       - sh scripts/scan-image.sh harbor-tui:local
 
   docker:build:
-    desc: Build Rocky Linux 10.2 Kitty TUI with host-native VS Code (legacy code-server optional)
+    desc: Build Rocky Linux 10.2 Kitty TUI with embedded live Code Space (code-server default)
     cmds:
       - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 

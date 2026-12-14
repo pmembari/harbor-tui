@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Rocky Linux 10.2 minimal Kitty TUI; Code Space opens native VS Code on the host.
+# Rocky Linux 10.2 minimal Kitty TUI with interactive in-terminal Code Space.
 ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
 
 # Keep npm and its transitive dependencies out of the runtime image.
@@ -111,7 +111,7 @@ COPY --from=code-server-patched /usr/local/lib/ /usr/local/lib/
 COPY --from=code-server-patched /usr/local/bin/ /usr/local/bin/
 COPY --from=code-server-patched /opt/secure-node/node_modules/ /opt/secure-node/node_modules/
 
-# Optional desktop VS Code RPM for experiments; Apps use host-native VS Code.
+# Optional desktop VS Code RPM for experiments; Apps defaults to embedded code-server.
 ARG INSTALL_VSCODE=false
 RUN case "$INSTALL_VSCODE" in \
       true) \
