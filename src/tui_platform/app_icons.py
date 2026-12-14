@@ -9,7 +9,9 @@ import io
 import os
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from functools import lru_cache
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ICON_SIZE = 160
 MAX_ICON_BYTES = 400_000
@@ -137,3 +139,66 @@ def image_for_app(item):
     if item.get("id") == "__code_space__":
         return placeholder("Code Space", code_space=True)
     return placeholder(str(item.get("name", "App")))
+
+
+def make_launcher_tile(artwork, *, size=ICON_SIZE):
+    """Render a compact emerald-glass tile around original application art.
+
+    All layers are RGBA: soft shadow, beveled rounded-square glass, subtle
+    emerald edge light and untouched application artwork. No icon distortion.
+    """
+    size = int(size)
+    if size < 48:
+        raise ValueError("Launcher tiles must be at least 48 pixels")
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    left = round(size * .13)
+    top = round(size * .08)
+    right = size - left - 1
+    bottom = round(size * .86)
+    radius = round(size * .20)
+    rect = (left, top, right, bottom)
+
+    # Shadow stays inside the transparent output, so the real geospatial
+    # wallpaper remains visible beneath and around the launcher tile.
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(shadow)
+    d.rounded_rectangle((left + 2, top + 8, right + 3, bottom + 10),
+                        radius=radius, fill=(0, 0, 0, 166))
+    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(size * .055)))
+
+    # Real per-row gradient adds depth rather than flat opaque rectangles.
+    mask = Image.new("L", canvas.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(rect, radius=radius, fill=255)
+    color = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    px = color.load()
+    for y in range(top, bottom + 1):
+        fraction = (y - top) / max(1, bottom - top)
+        for x in range(left, right + 1):
+            # A very faint diagonal reflection; no bright highlight obscures
+            # application identity or creates a misleading active status.
+            shine = max(0, 1 - abs((x - left) / max(1, right-left) - .18) * 2)
+            px[x, y] = (
+                int(12 + 9 * (1-fraction) + 3 * shine),
+                int(40 + 25 * (1-fraction) + 5 * shine),
+                int(43 + 22 * (1-fraction) + 5 * shine),
+                255,
+            )
+    color.putalpha(mask)
+    canvas.alpha_composite(color)
+
+    edges = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(edges)
+    draw.rounded_rectangle(rect, radius=radius,
+                           outline=(48, 168, 146, 136), width=max(1, size // 95))
+    draw.arc((left+3, top+3, right-3, bottom-3), 195, 335,
+             fill=(143, 240, 216, 112), width=max(1, size // 95))
+    canvas.alpha_composite(edges)
+
+    original = normalize_icon(artwork, target=size, content_fraction=.62)
+    canvas.alpha_composite(original, (0, -round(size * .025)))
+    return canvas
+
+
+def launcher_image_for_app(item):
+    """Use the same polished icon for native Kitty and Chromium output."""
+    return make_launcher_tile(image_for_app(item))
