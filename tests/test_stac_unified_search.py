@@ -54,6 +54,7 @@ def test_combined_location_dates_cloud_and_collection_item_search():
                 browser.query_one("#stac-datetime",Input).value="2026-12-01/2026-12-03"
                 browser.query_one("#stac-cloud",Input).value="20"
                 browser.search_url="https://example.test/search"
+                await browser._resolve_item_search_location()
                 camera=(tuple(browser.map_center),browser.map_zoom,browser.map_percent)
                 await browser._execute_item_search(browser._search_generation)
                 await pilot.pause()
@@ -66,7 +67,7 @@ def test_combined_location_dates_cloud_and_collection_item_search():
                 assert browser.document["features"][0]["id"]=="scene-1"
                 assert browser.map_doc["features"][0]["id"]=="scene-1"
                 assert (tuple(browser.map_center),browser.map_zoom,browser.map_percent)==camera
-                assert "1 matched" in browser.query_one("#stac-search-progress",Static).renderable
+                assert "1 matched" in str(browser.query_one("#stac-search-progress",Static).render())
                 assert browser.query_one("#stac-search-cancel").disabled
     asyncio.run(scenario())
 
