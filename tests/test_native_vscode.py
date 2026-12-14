@@ -105,4 +105,4 @@ def test_croft_is_default_code_space_without_disabling_optional_native_host_brid
     assert "from .croft_launcher import croft_executable, install_croft, launch_croft" in workspace
     assert "launch_croft(root, suspend=self.suspend)" in workspace
     assert 'from .code_server_view import EmbeddedCodeServer' not in workspace
-    assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in widgets
+    assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=False)' in widgets
