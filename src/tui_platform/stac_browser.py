@@ -807,7 +807,7 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: left; margin: 1 0 0 1; width: 15; height: auto; max-height: 100%; background: transparent; border: none; }
+    #stac-navigation-legacy { display: none; }
     #stac-pan-label { height: 1; width: 6; text-align: center; background: transparent; }
     #stac-pan-step { height: 3; width: 5; padding: 0; }
     #stac-navigation Horizontal { height: 3; background: transparent; }
@@ -959,26 +959,11 @@ class StacBrowser(Vertical):
                                     yield Button("GeoKit", id="stac-menu-geokit")
                                     yield Button("History", id="stac-menu-history")
                                     yield Button("Copy diagnostics", id="stac-menu-copy")
-                            with Vertical(id="stac-navigation"):
-                                yield Static("N", classes="compass-north")
-                                with Horizontal():
-                                    yield Static("", classes="nav-spacer")
-                                    yield Button("↑", id="stac-map-up")
-                                    yield Static("", classes="nav-spacer")
-                                with Horizontal():
-                                    yield Button("←", id="stac-map-left")
-                                    yield Button("⌗", id="stac-map-fit")
-                                    yield Button("→", id="stac-map-right")
-                                with Horizontal():
-                                    yield Static("", classes="nav-spacer")
-                                    yield Button("↓", id="stac-map-down")
-                                    yield Static("", classes="nav-spacer")
-                                with Horizontal():
-                                    yield Button("−", id="stac-map-minus")
-                                    yield Button("+", id="stac-map-plus")
-                                with Horizontal():
-                                    yield Static("Step°", id="stac-pan-label")
-                                    yield Input(value="5", id="stac-pan-step", type="number")
+                            from .stac_nav_graphic import StacNavGraphic
+                            yield StacNavGraphic(self, id="stac-navigation")
+                            # Retain stateful legacy inputs for map keyboard and command APIs.
+                            with Vertical(id="stac-navigation-legacy"):
+                                yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
 
                 with Vertical(id="stac-inspector"):
