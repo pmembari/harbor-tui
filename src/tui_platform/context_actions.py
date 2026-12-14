@@ -10,7 +10,7 @@ def safe_url(value):
     return urlunsplit((p.scheme, p.netloc.rsplit("@", 1)[-1], p.path, "", ""))
 
 class ContextActions(Vertical):
-    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; } ContextActions #bucket-list { height: auto; } ContextActions .bucket-secret-row { height: 3; } ContextActions .bucket-secret-value { width: 1fr; height: 3; background: #101820; border: round #435361; padding: 0 1; } ContextActions .bucket-secret-row Button { width: 8; min-width: 8; } ContextActions Collapsible { height: auto; border: round #435361; }"
+    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 52; max-width: 90%; height: auto; max-height: 85%; background: #202b35; border: round #405360; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; } ContextActions #bucket-list { height: auto; } ContextActions .bucket-secret-row { height: 3; } ContextActions .bucket-secret-value { width: 1fr; height: 3; background: #101820; border: round #435361; padding: 0 1; } ContextActions .bucket-secret-row Button { width: 8; min-width: 8; } ContextActions Collapsible { height: auto; border: round #435361; }"
     def __init__(self, workspace):
         super().__init__()
         self.workspace = workspace
@@ -123,7 +123,9 @@ class ContextActions(Vertical):
                 self.mask()
                 self.secrets.clear()
                 self.remove()
-                app.query_one("#context-actions").focus()
+                toggle = app.query_one("#context-actions", Button)
+                toggle.remove_class("menu-open")
+                toggle.focus()
                 return
             if key == "bucket-load":
                 client = app.cloud.session.client("s3", endpoint_url=getattr(app.cloud, "endpoint", None) or None)
