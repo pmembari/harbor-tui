@@ -143,3 +143,14 @@ def test_code_server_patched_before_copy_to_runtime():
     runtime = docker.rsplit("FROM ${ROCKY_IMAGE}", 1)[1]
     assert "install-code-server.sh" not in runtime
     assert "ln -s" not in runtime
+
+
+def test_kitty_python_packages_do_not_leave_vulnerable_system_pip_in_runtime():
+    docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
+    assert "AS python-venv" in docker
+    assert "COPY --from=python-venv /opt/venv/" in docker
+    assert "COPY --from=python-venv /ms-playwright/" in docker
+    runtime = docker.rsplit("FROM ${ROCKY_IMAGE}", 1)[1]
+    assert "python3-pip" not in runtime
+    assert "pip install" not in runtime
+    assert "'setuptools>=84.1.0'" in docker
