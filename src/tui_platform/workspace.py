@@ -224,6 +224,7 @@ class PlatformWorkspace(AwsBrowser):
     #auth-panel .auth-actions Button { width: 1fr; min-width: 9; }
     #auth-feedback { height: auto; min-height: 1; color: #fbbf24; }
     #auth-key-row, #auth-secret-row, #auth-token-row { display: none; }
+    #code-holder { height: 1fr; display: none; }
     #harbor-holder { height: 1fr; display: none; }
     #toolbar { height: auto; }
     #bottom-panel { min-height: 4; dock: bottom; }
@@ -236,6 +237,7 @@ class PlatformWorkspace(AwsBrowser):
         Binding("ctrl+shift+p", "find_actions", "Actions", priority=True),
         Binding("ctrl+1", "harbor_platform", "Harbor"),
         Binding("ctrl+2", "aws_platform", "S3"),
+        Binding("ctrl+4", "code_platform", "Code"),
         Binding("ctrl+3", "stac_platform", "STAC"),
         Binding("ctrl+a", "toggle_auth", "Authentication"),
         Binding("m", "harbor_manage", "Harbor operations"),
@@ -376,6 +378,7 @@ class PlatformWorkspace(AwsBrowser):
                 if image_type is not None:
                     button.display = False
                 yield button
+            yield Button("Code", id="code-platform")
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
@@ -437,6 +440,9 @@ class PlatformWorkspace(AwsBrowser):
             with Vertical(id="harbor-holder"):
                 yield HarborPane()
             yield StacBrowser()
+            with Vertical(id="code-holder"):
+                yield Static("Code extension: optional syntax support and local execution.")
+                yield Button("Install Code", id="code-install")
             yield from bottom
         yield Footer()
 
@@ -517,30 +523,33 @@ class PlatformWorkspace(AwsBrowser):
     def _render_platform(self):
         harbor = self.active_platform == "harbor"
         stac = self.active_platform == "stac"
+        code = self.active_platform == "code"
+        self.query_one("#code-holder").display = code
+        self.query_one("#code-platform", Button).set_class(code, "active")
         editing = stac and getattr(self, "stac_raster_open", False)
         browser = self.query_one(StacBrowser)
         browser.display = stac
         browser.styles.height = 9 if editing else "1fr"
         browser.query_one("#stac-body").display = not editing
         browser.query_one("#stac-search").display = False if editing else browser.query_one("#stac-search").display
-        self.query_one("#s3-explorer-section").display = not stac
+        self.query_one("#s3-explorer-section").display = not stac and not code
         if stac:
             self.query_one("#bottom-panel").styles.height = 8
             self.query_one("#activity-log").display = False
             self.query_one("#s3-terminal").display = True
             self.query_one("#terminal-prompt", Static).update("❯ TUI Platform command")
-        self.query_one("#toolbar").display = not harbor and not stac
-        self.query_one("#explorer-body").display = (not harbor and not stac) or editing
+        self.query_one("#toolbar").display = not harbor and not stac and not code
+        self.query_one("#explorer-body").display = (not harbor and not stac and not code) or editing
         self.query_one("#harbor-holder").display = harbor
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
-        self.query_one("#aws-platform", Button).set_class(not harbor and not stac, "active")
+        self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
         from .toolbar_icons import platform_button
         for name in ("harbor", "aws", "stac"):
             icons = self.query("#icon-" + name + "-platform")
             if icons:
                 icons.first().image = platform_button(name, name == self.active_platform)
-        self.query_one("#title-platform", Static).update("STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#title-platform", Static).update("Code / Development" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Not connected"
@@ -548,7 +557,9 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#auth-toggle", Button).label = "Authentication ▴" if self.query_one("#auth-panel").display else "Authentication ▾"
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
-        if stac:
+        if code:
+            self.query_one("#connection-badge", Static).update("Local Code")
+        elif stac:
             self.query_one("#connection-badge", Static).update("STAC")
         else:
             self._auth_fields()
@@ -588,7 +599,7 @@ class PlatformWorkspace(AwsBrowser):
             self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
 
     def switch_platform(self, target):
-        if target not in ("harbor", "aws", "stac"):
+        if target not in ("harbor", "aws", "stac", "code"):
             return
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
@@ -596,6 +607,36 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#auth-panel").display = False
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
+        if target == "code":
+            self.run_worker(self._load_code(), group="code-load", exclusive=True)
+
+    async def _load_code(self):
+        import importlib.util
+        holder = self.query_one("#code-holder")
+        if holder.query("CodeWorkspace"):
+            return
+        if importlib.util.find_spec("yaml") is None:
+            return
+        from .code_workspace import CodeWorkspace
+        await holder.remove_children()
+        await holder.mount(CodeWorkspace())
+
+    async def _install_code(self):
+        button = self.query_one("#code-install", Button)
+        button.disabled = True
+        button.label = "Installing..."
+        try:
+            proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "pip", "install", "PyYAML>=6,<7", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            if await proc.wait() == 0:
+                await self._load_code()
+            else:
+                button.label = "Retry installation"
+        finally:
+            if button.is_mounted:
+                button.disabled = False
+
+    def action_code_platform(self):
+        self.switch_platform("code")
 
     def action_harbor_platform(self):
         self.switch_platform("harbor")
@@ -632,6 +673,12 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "code-platform":
+            self.switch_platform("code")
+            return
+        if name == "code-install":
+            self.run_worker(self._install_code(), group="code-install", exclusive=True)
+            return
         if name == "global-find":
             self.action_find_text()
             return
