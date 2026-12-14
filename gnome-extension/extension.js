@@ -86,10 +86,10 @@ export default class Dock extends Extension {
         const ide=windows.find(w=>w.get_stable_sequence()===this.ideId)
             || (candidates.length===1 ? candidates[0]
                 : candidates.find(w=>w===global.display.focus_window));
+        if(!host) { this.status='Kitty host not found'; return; }
         if(!ide) { this.status=candidates.length>1?'Multiple matching application windows; focus the intended window':'Application window not found'; return; }
         if(this.ideId!==ide.get_stable_sequence()) this.resizeAttempts=0;
         this.ide=ide; this.ideId=ide.get_stable_sequence(); this.windowIds.set(this.ideToken,this.ideId);
-        if(!host) { this.status='Kitty host not found'; return; }
         this.hostId=host.get_stable_sequence();
         this.watchHost(host);
         if(host.minimized || !this.visible || host.get_workspace()!==global.workspace_manager.get_active_workspace()) {
@@ -100,8 +100,18 @@ export default class Dock extends Extension {
         this.status='Dock attached: host '+this.hostId+' IDE '+this.ideId;
         if(ide.minimized && this.resizeAttempts<10) ide.unminimize();
         if(ide.is_fullscreen()) ide.unmake_fullscreen();
-        if(ide.get_maximized()) ide.unmaximize(Meta.MaximizeFlags.BOTH);
+        // GNOME Shell Meta.Window does not expose get_maximized() on all
+        // versions. Query the horizontal/vertical state individually and
+        // unmaximize before positioning an external application window.
+        const horizontallyMaximized = typeof ide.get_maximized_horizontally === 'function'
+            ? ide.get_maximized_horizontally() : Boolean(ide.maximized_horizontally);
+        const verticallyMaximized = typeof ide.get_maximized_vertically === 'function'
+            ? ide.get_maximized_vertically() : Boolean(ide.maximized_vertically);
+        if(horizontallyMaximized || verticallyMaximized)
+            ide.unmaximize(Meta.MaximizeFlags.BOTH);
         if(ide.get_workspace()!==host.get_workspace()) ide.change_workspace(host.get_workspace());
+        // Never allow the external IDE's own maximize/fullscreen state to
+        // replace tracking the Kitty content viewport when GNOME reflows it.
         const r=host.get_buffer_rect();
         const frame=host.get_frame_rect();
         const [x,y,w,h]=this.rect;
@@ -121,7 +131,14 @@ export default class Dock extends Extension {
         if(a.width!==target[2]||a.height!==target[3]) ide.move_resize_frame(false,...target);
         const actual=ide.get_frame_rect();
         if(actual.x!==target[0]||actual.y!==target[1]) ide.move_frame(false,target[0],target[1]);
-        if(global.display.focus_window===host) ide.raise();
+        // Keep the dock visible when Kitty receives focus, without forcibly
+        // raising the IDE on every 50 ms layout poll.
+        if(global.display.focus_window===host && this.lastRaisedHost!==this.hostId) {
+            ide.raise();
+            this.lastRaisedHost=this.hostId;
+        } else if(global.display.focus_window!==host) {
+            this.lastRaisedHost=null;
+        }
         if(a.width>target[2]+2 || a.height>target[3]+2) this.status='Dock resizing: application may enforce minimum dimensions';
         const final=ide.get_frame_rect();
         if(final.x<left-2 || final.y<top-2 || final.x+final.width>right+2 || final.y+final.height>bottom+2) this.resizeAttempts++; else this.resizeAttempts=0;
