@@ -10,7 +10,7 @@ def safe_url(value):
     return urlunsplit((p.scheme, p.netloc.rsplit("@", 1)[-1], p.path, "", ""))
 
 class ContextActions(Vertical):
-    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 10; min-width: 8; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; }"
+    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; }"
     def __init__(self, workspace):
         super().__init__()
         self.workspace = workspace
@@ -24,27 +24,32 @@ class ContextActions(Vertical):
             yield Static("Cross-platform actions")
             yield Static("S3 | " + ("Connected" if app.aws_connected else "Disconnected"))
             yield Button("Copy current bucket / prefix URI", id="s3-uri", disabled=not bool(app.bucket))
-            yield Button("Load AWS credentials", id="aws-creds", disabled=not app.aws_connected)
+            yield Button("Manage AWS credentials", id="aws-creds", disabled=not app.aws_connected)
             yield Static("Harbor | " + ("Connected" if pane and pane.harbor else "Disconnected"))
             yield Button("Copy registry / repository reference", id="harbor-ref", disabled=not bool(pane and pane.harbor))
-            yield Button("Load Harbor credentials", id="harbor-creds", disabled=not bool(pane and pane.credentials))
+            yield Button("Manage Harbor credentials", id="harbor-creds", disabled=not bool(pane and pane.credentials))
             yield Static("STAC")
             yield Button("Copy selected item metadata (safe fields)", id="stac-items")
             yield Button("Copy selected asset URLs (without query tokens)", id="stac-assets")
             yield Static("Protected credentials — explicit reveal or copy", id="secret-heading")
             for i in range(3):
-                yield Static("", id=f"secret-label-{i}")
-                with Horizontal(id=f"secret-row-{i}"):
-                    yield Input("", password=True, disabled=True, id=f"secret-{i}")
-                    yield Button("Eye / reveal", id=f"eye-{i}", disabled=True)
-                    yield Button("Copy", id=f"copy-{i}", disabled=True)
+                with Vertical(classes="credential-card", id=f"secret-card-{i}"):
+                    yield Static("", id=f"secret-label-{i}")
+                    with Horizontal(id=f"secret-row-{i}"):
+                        yield Input("", password=True, disabled=True, id=f"secret-{i}")
+                        eye = Button("Show", id=f"eye-{i}", disabled=True)
+                        eye.tooltip = "Reveal actual credential for 15 seconds"
+                        yield eye
+                        copy = Button("Copy", id=f"copy-{i}", disabled=True)
+                        copy.tooltip = "Copy actual credential to system clipboard"
+                        yield copy
             yield Static("", id="context-status", markup=False)
             yield Button("Close", id="context-close")
 
     def on_mount(self):
         self.query_one("#secret-heading").display = False
         for i in range(3):
-            self.query_one(f"#secret-row-{i}").display = False
+            self.query_one(f"#secret-card-{i}").display = False
             self.query_one(f"#secret-label-{i}").display = False
 
     def status(self, value):
@@ -54,7 +59,8 @@ class ContextActions(Vertical):
         for i in range(3):
             field = self.query_one(f"#secret-{i}", Input)
             field.password = True
-            field.value = ""
+            field.value = "********" if self.secrets.get(i, ("", ""))[1] else ""
+            self.query_one(f"#eye-{i}", Button).label = "Show"
 
     def load_secrets(self, pairs):
         self.mask()
@@ -62,7 +68,7 @@ class ContextActions(Vertical):
         for i in range(3):
             label, value = self.secrets.get(i, ("", ""))
             self.query_one("#secret-heading").display = True
-            self.query_one(f"#secret-row-{i}").display = bool(label)
+            self.query_one(f"#secret-card-{i}").display = bool(label)
             self.query_one(f"#secret-label-{i}").display = bool(label)
             self.query_one(f"#secret-label-{i}", Static).update(label)
             self.query_one(f"#secret-{i}", Input).value = "********" if value else ""
@@ -101,13 +107,17 @@ class ContextActions(Vertical):
                 i = int(key.split("-")[1])
                 field = self.query_one(f"#secret-{i}", Input)
                 was_masked = field.password
-                self.mask()
                 if was_masked:
                     field.password = False
                     field.value = self.secrets[i][1]
+                    self.query_one(f"#eye-{i}", Button).label = "Hide"
                     if self.reveal_timer:
                         self.reveal_timer.stop()
                     self.reveal_timer = self.set_timer(15, self.mask)
+                else:
+                    field.password = True
+                    field.value = "********"
+                    self.query_one(f"#eye-{i}", Button).label = "Show"
                 return
             if key.startswith("copy-"):
                 app.copy_to_clipboard(self.secrets[int(key.split("-")[1])][1])
