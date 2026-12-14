@@ -21,7 +21,7 @@ RUN set -eu; \
     curl -fsSLo /tmp/SHA256SUMS "$base/SHA256SUMS"; \
     sum="$(awk -v name="$file" '$2 == name || $2 == "*"name {print $1; exit}' /tmp/SHA256SUMS)"; \
     test -n "$sum"; \
-    printf '%s  %s\\n' "$sum" /tmp/croft.tar.gz | sha256sum -c -; \
+    printf '%s  %s\n' "$sum" /tmp/croft.tar.gz | sha256sum -c -; \
     tar -xzf /tmp/croft.tar.gz -C /tmp "croft-${arch}-unknown-linux-musl/croft"; \
     install -m 755 "/tmp/croft-${arch}-unknown-linux-musl/croft" /usr/local/bin/croft; \
     /usr/local/bin/croft --version

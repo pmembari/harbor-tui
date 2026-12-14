@@ -94,7 +94,9 @@ def test_packaged_or_recovered_icons_are_decodable():
         assert image.width > 0 and image.height > 0
 
 
-def test_apps_navigation_returns_from_embedded_editor():
+def test_apps_navigation_preserves_catalog_after_croft_handoff():
+    from unittest.mock import patch
+
     async def scenario():
         app = PlatformWorkspace()
         async with app.run_test() as pilot:
@@ -102,13 +104,11 @@ def test_apps_navigation_returns_from_embedded_editor():
             app.switch_platform("code")
             assert app.active_platform == "code"
             assert split.has_class("catalog-only")
-            holder = app.query_one("#code-editor-holder")
-            split.remove_class("catalog-only")
-            split.add_class("code-space-fullscreen")
-            holder.display = True
-            app.switch_platform("code")
+            with patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
+                await app._load_code()
+                assert croft.call_count == 1
             assert split.has_class("catalog-only")
-            assert not holder.display
+            assert not app.query("#code-editor-holder")
             app.switch_platform("harbor")
             app.switch_platform("code")
             assert split.has_class("catalog-only")

@@ -1,4 +1,4 @@
-name: Kitty Docker and embedded code-server smoke
+name: Kitty Docker and Croft smoke
 
 on:
   push:
@@ -6,7 +6,8 @@ on:
     paths:
       - 'Dockerfile.kitty'
       - 'Taskfile.yml'
-      - 'src/tui_platform/code_server_view.py'
+      - 'src/tui_platform/croft_launcher.py'
+      - 'scripts/install-croft.sh'
       - '.github/workflows/kitty-docker.yml'
   workflow_dispatch:
 
@@ -19,9 +20,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Build Kitty image with embedded code-server
-        run: docker build --file Dockerfile.kitty --build-arg INSTALL_CODE_SERVER=true --build-arg INSTALL_VSCODE=false --tag tui-platform:kitty .
-      - name: Verify container entrypoint and code-server package
+      - name: Build Kitty image with static Croft
+        run: docker build --file Dockerfile.kitty --tag tui-platform:kitty .
+      - name: Verify container entrypoint and Croft
         run: |
           docker run --rm --entrypoint tui-platform tui-platform:kitty --help
-          docker run --rm --entrypoint code-server tui-platform:kitty --version
+          docker run --rm --entrypoint croft tui-platform:kitty --version
+          docker run --rm --entrypoint /bin/sh tui-platform:kitty -ec '! command -v code-server'

@@ -99,12 +99,10 @@ def test_host_bridge_launches_only_fixed_native_editor_for_original_host_dir(tmp
             server.wait(timeout=3)
 
 
-def test_live_code_space_embeds_editor_with_native_fallback():
+def test_croft_is_default_code_space_without_disabling_optional_native_host_bridge():
     workspace = (ROOT / "src/tui_platform/workspace.py").read_text()
     widgets = (ROOT / "src/tui_platform/host_apps_widget.py").read_text()
-    editor = (ROOT / "src/tui_platform/code_server_view.py").read_text()
-    assert "await holder.mount(EmbeddedCodeServer(" in workspace
-    assert '"code-editor-holder"' in workspace
+    assert "from .croft_launcher import launch_croft" in workspace
+    assert "launch_croft(root, suspend=self.suspend)" in workspace
+    assert 'from .code_server_view import EmbeddedCodeServer' not in workspace
     assert 'self.app.run_worker(self.app._load_code(), group="code-load", exclusive=True)' in widgets
-    assert 'id="code-server-native"' in editor
-    assert "asyncio.to_thread(open_code_space, self.root)" in editor

@@ -41,15 +41,13 @@ def test_preferences_and_shortcuts_merge_without_overwriting(tmp_path):
     assert all(item in bindings for item in KEYBINDINGS)
 
 
-def test_code_space_navigation_returns_to_apps_without_terminating_editor():
+def test_code_space_navigation_uses_direct_terminal_handoff():
     root = Path(__file__).parents[1]
     workspace = (root / "src/tui_platform/workspace.py").read_text()
     assert 'classes="catalog-only"' in workspace
-    assert "#apps-split.code-space-fullscreen #apps-sidebar { display: none; }" in workspace
-    assert 'add_class("code-space-fullscreen")' in workspace
-    assert 'remove_class("code-space-fullscreen")' in workspace
-    assert 'editor.pause_rendering()' in workspace
-    assert 'views.first().request_capture' in workspace
+    assert "launch_croft(root, suspend=self.suspend)" in workspace
+    assert "self.notify(\"Returned from Croft to Apps.\"" in workspace
+    assert "await holder.mount(EmbeddedCodeServer(" not in workspace
 
 
 def test_code_space_setup_does_not_bootstrap_unrelated_environments():

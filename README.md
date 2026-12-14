@@ -2,57 +2,84 @@
 
 TUI Platform combines **Harbor registry browsing**, **AWS/S3 storage**, and **GeoKit 2D/3D Earth mapping** in one terminal workspace, with separate CLI support for automation.
 
-## Installation with Task
+## Install and launch
 
-Install [Task](https://taskfile.dev/installation/) once using your system package manager, then run these commands from the repository root:
+TUI Platform integrates Harbor, S3, STAC and **Croft Code Space** in one Kitty
+terminal. Croft is a Rust terminal-native IDE (Explorer, editor, Git, terminal
+and language-server support). Its default Code Space path contains **no browser
+screenshots, JPEG encoding, pipewire capture, Python frame loops or GPU requirement**.
 
-```bash
-task install          # Local TUI Platform + interactive in-TUI code-server
-task dock:install     # Optional host GNOME IDE docking
-task run              # Launch locally in the current terminal
-```
-
-The Kitty Docker image uses **Rocky Linux 10.2 minimal**, Python 3.12 and RPM-native Chromium dependencies. Override the base image with `task docker:install ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal` when needed. The image does not use Debian or Python slim.
-
-Security checks: `task docker:install` now builds the Kitty image and **requires a passing Trivy vulnerability scan**. Trivy runs automatically: if it is installed on the host, Task uses it; otherwise Task runs the official Trivy container against a temporary exported image archive (without mounting the Docker socket). To check both built images, run `task container` followed by `task security:scan`. Scans include UNKNOWN, LOW, MEDIUM, HIGH, and CRITICAL vulnerabilities, including unfixed findings. Trivy exits nonzero when issues exist; this is a strict acceptance gate, not a guarantee of perpetual zero CVEs. The CI `Rocky container vulnerability gate` independently builds and scans both Dockerfiles. The pinned Rocky 10.2 tag can accumulate findings as new CVEs are published; update affected packages or select a newer base deliberately rather than suppressing scanner results.
-
-To remediate the December 2026 code-server Node advisories, the Kitty image now uses an isolated Rocky Linux Node build stage for patched `katex`, `tar`, `undici` and `ws` packages; only their runtime dependency tree enters the finished image. Re-run `task docker:rebuild` and `task docker:scan` to verify the resulting image. Replacing `tar` 7.x with 8.x is a major-version upgrade; validate extension installation, downloads and the embedded editor after rebuilding. Trivy can also incorrectly classify VS Code's built-in `markdown` extension (version `30.0.0`) as the unrelated npm `markdown` package (which has no fixed release). Do not alter the VS Code extension identifier merely to silence a scanner warning; investigate the package path and reachability before documenting it as a false positive. The Trivy strict gate remains enabled.\n\nThe Kitty image now builds its Python environment in a separate `python-venv` stage; this prevents the Rocky `python3-pip` RPM's old `setuptools` metadata from entering the runtime image. A single time-limited, **path-specific false-positive exception** is documented in `.trivyignore.yaml` for VS Code's built-in `markdown` extension (`30.0.0`), which Trivy mistakes for the unrelated vulnerable npm `markdown-js` parser. This does **not** disable vulnerability scanning for any other package or path. The default `task docker:scan` and GitHub CI use the audited exception and still fail on all genuine findings. For an independent, unfiltered audit, run Trivy without `--ignorefile`; the extension false-positive will appear. Review the exception before its 2027-03-31 expiration and whenever code-server changes version.
-
-**Build-only pip removal:** Trivy can read `pip/_vendor/bom.cdx.json`, a third-party SBOM that declares old `setuptools` versions even when the virtual environment has newer packages. Both Dockerfiles now run `pip check` before uninstalling pip in the build stage; the runtime environment retains installed application libraries but not pip or its embedded SBOM. This is a package-removal fix rather than a CVE ignore rule. The existing scoped, expiring exception for VS Code's built-in Markdown extension is unchanged.
-
-**Docker graphical UI parity:** Kitty continues to render the graphical STAC map and Code Space inside the terminal. The default Code Space uses the VS Code-compatible code-server web client rendered as a live Kitty image with keyboard/mouse forwarding; no separate window is required. Chromium's screencast sends changed frames with a configurable **120 FPS delivery ceiling**. Actual FPS is displayed in the Code Space toolbar and depends on Chromium, capture rate, image decoding, Kitty and display refresh. Native desktop VS Code remains available through the separate **Native window** action.
-
-For the Docker image rendered through your host Kitty terminal:
+Install the TUI and the pinned Croft prebuilt release on Ubuntu:
 
 ```bash
-task docker:install                        # TUI + live in-TUI Code Space (default)
-task docker:install INSTALL_CODE_SERVER=false # Skip code-server (Code Space won't run)
-task docker:install INSTALL_VSCODE=true      # Optional native VS Code in image
-task docker:run                            # Runs the image with an interactive TTY
+task install
+kitty --hold tui-platform
 ```
 
-The optional `INSTALL_VSCODE=true` build argument uses Microsoft's signed Stable APT repository, so it installs the newest package available when the Docker layer is rebuilt. The full VS Code desktop application is **not officially supported in Linux containers**; the host GNOME/VS Code editor remains the recommended choice for docking. This option only adds the package to the container; it does not display or dock the GUI automatically. To refresh VS Code from the repository, run `task docker:rebuild INSTALL_VSCODE=true`.
+`task install` also installs STAC's Chromium graphical dependencies. Croft's
+user-scoped binary is installed to `~/.local/bin/croft` using an upstream
+SHA256SUMS verification; no Rust toolchain, Node.js or VS Code is required.
+To install just Croft, use `task croft:install` (or install Croft directly
+from its upstream release). Croft version is pinned to **v0.2.258** unless
+`CROFT_VERSION` is set deliberately. Croft is MIT-licensed; see
+<https://codeberg.org/vitali87/croft> and <https://github.com/vitali87/croft>.
 
-**Apps → Code Space now opens an interactive live editor inside Kitty.** It uses code-server (VS Code web client), Chromium's event-driven screencast, newest-frame-only delivery, and asynchronous keyboard/mouse forwarding. It is not a PipeWire capture of the native Electron app; on Ubuntu GNOME Wayland, a reliable native-window capture and input stream would additionally need user-authorized ScreenCast and RemoteDesktop portals. Press **Native window** in Code Space to open your installed host VS Code separately, using the existing restricted host socket bridge when in Docker. The bridge cannot execute arbitrary host commands or paths.
-
-**Single-command workspace:** After `task docker:install`, run `kitty --hold tui-platform` from a project folder. Docker binds that folder read/write at `/workspace`; Code Space edits it directly without copying or synchronization. Native installations similarly use the current working directory. The host-native VS Code fallback uses the original host directory and the restricted launcher bridge. The Docker installer preserves any previous entrypoint as `tui-platform.native`. Only open trusted projects because the editor can run terminals.
-
-Both `task run` and `task docker:run` **always use a Kitty window**. From GNOME Terminal or another graphical terminal, Task automatically opens a new Kitty terminal for the TUI; from an existing Kitty session, Task uses that window. The host must have `kitty` installed. Docker continues to run inside the Kitty PTY with native image and mouse input support. Do not use the ordinary terminal for TUI rendering.
-
-Use `task docker:rebuild` for a clean Docker image rebuild, and `task --list` to see all available operations. Docker rendering needs a real interactive Kitty host terminal; GNOME docking remains host-side.
-
-## Manual Python installation (alternative)
+For Docker mode:
 
 ```bash
-python -m pip install -e '.[stac-gui]'
-python -m playwright install chromium
+task docker:build
+task docker:launcher:install
+kitty --hold tui-platform
 ```
 
-**Smoother icons and live Code Space:** Installed desktop icons are rasterized at 160 pixels with optional high-DPI Chromium refinement. Opening Code Space in native Kitty installs user-scoped standalone code-server when missing (network access required on first launch). The Docker image includes code-server by default; `task code-server:install` can preconfigure it and its extensions.
+Alternatively use `task docker:install` to build, run the strict Trivy
+security gate and install the Docker launcher. `task docker:run` launches
+from the repository. The Rocky Linux 10.2 image downloads the pinned
+`croft-<arch>-unknown-linux-musl.tar.gz`, verifies SHA256SUMS, and copies
+the static binary into the runtime. No code-server, VS Code, Rust toolchain,
+Node.js or npm is included for editing. Chromium remains for STAC rendering.
 
-**Live Code Space viewport:** Select Code Space in Apps to open the live editor fullscreen within the TUI content area. The toolbar shows the **actual delivered image FPS** (not a synthetic counter), target ceiling and dropped-frame count. Click **Apps** to hide the editor while keeping its session, or **Native window** to launch the host desktop editor. STAC, S3 and Harbor continue working. Configure the delivery ceiling with `TUI_PLATFORM_CODE_SPACE_TARGET_FPS=120` (clamped to 1–144). A ceiling of 120 does not guarantee 100 displayed FPS; Kitty's image transport, Chromium frame production and monitor refresh are limiting factors.
+### Code Space: same Kitty window
 
-**Editor configuration:** Embedded code-server uses its existing Code Space profile, VS Code extensions, EOAP VSIX packages, and the CWL/rasterio/Transpiler-Mate tool environment. The optional native window uses the host VS Code profile instead; the two installations do not share all settings automatically. Code Space does not install unrelated sample repositories or data.
+Choose **Apps → Code Space**. Textual releases the terminal, then executes
+`croft /workspace` in Docker or `croft <current-directory>` on the host.
+Croft owns **the same terminal window**, so keyboard input, pointer actions,
+selection and Kitty graphics reach the editor directly without translation.
+The TUI navigation bar is temporarily hidden while Croft runs. Press
+**Ctrl+Q** inside Croft to quit (Croft asks what to do with unsaved edits).
+The previous Apps screen returns automatically and the STAC/S3/Harbor state
+remains in memory. Croft manages its own editor sessions and hot-exit recovery.
+
+Docker mounts the launch directory at `/workspace` with the host UID/GID and
+stores Croft configuration/cache under a persistent Docker volume. Croft's
+terminal runs inside the container and sees installed CWL, rasterio and
+Transpiler-Mate tools. In host mode it runs the host's own environment.
+Only open trusted projects because editor tasks and integrated terminals can
+execute code.
+
+**Performance:** Croft paints terminal cells directly; FPS metrics from the
+old image-streaming backend do not apply. This integration avoids the
+15 FPS screenshot bottleneck, but no sustained 100 FPS measurement is claimed.
+A monitor above 100 Hz is needed to show that many distinct frames. Verify
+typing and scrolling latency on your actual Kitty installation.
+
+**Compatibility:** Croft does not load ordinary VS Code VSIX extensions.
+Its own built-in LSP, extension system, tasks and terminal replace those
+features; any EOAP/VS Code-specific extensions need separate compatibility
+testing. The old code-server Python modules and optional
+`task code-server:install` remain in the repository but are not used by Apps
+and are not shipped in the Docker image.
+
+## Security and dependencies
+
+The Rocky container gate runs a strict Trivy scan for all vulnerability
+severities. The obsolete code-server Markdown false-positive exception was
+removed together with code-server from the container. Python pip is used to
+build the STAC/CWL/rasterio environment and removed from the runtime image
+after dependency checks. No Trivy findings are suppressed by the empty
+`.trivyignore.yaml`. Host-installed Croft binary checks upstream release
+SHA256SUMS, while the release's optional Sigstore attestation can be checked
+separately using the instructions in Croft's upstream INSTALL guide.
 
 ## Apps: emerald launcher, Ubuntu applications and Code Space
 
@@ -69,15 +96,13 @@ interactive icon grid.
 A single click on an application icon or label opens the installed desktop
 app in native `kitty --hold tui-platform`. The catalog discovers standard
 XDG, Snap and Flatpak `.desktop` entries and launches them through
-Ubuntu's `gio launch`. Select **Code Space** to display the live code-server
-editor directly in Kitty, using the project directory from which TUI Platform
-started. Click **Apps** inside the editor to return to the icon gallery.
-STAC, Harbor and S3 remain accessible.
+Ubuntu's `gio launch`. Select **Code Space** to run Croft directly in the
+current Kitty terminal against the project directory. Press **Ctrl+Q** in
+Croft to return to the Apps gallery. STAC, Harbor and S3 remain accessible.
 
 Running `task docker:run` shows the styled app catalog from a read-only
-snapshot of host names and icons. General host apps remain view-only from
-inside Docker, while Code Space works inside Kitty; its optional
-**Native window** action uses the restricted host VS Code bridge.
+snapshot of host names and icons. General host GUI apps remain view-only
+inside Docker, while Croft runs directly in the same terminal.
 
 
 ## Launch the platform workspace

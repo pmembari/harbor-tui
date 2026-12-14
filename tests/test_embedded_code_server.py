@@ -26,32 +26,34 @@ def test_embedded_code_server_exposes_real_chromium_input_surface():
     assert "NativeDock(" not in source
 
 
-def test_container_installs_code_server_and_uses_unprivileged_user():
+def test_container_installs_croft_and_uses_unprivileged_user():
     root = Path(__file__).parents[1]
     docker = (root / "Dockerfile.kitty").read_text()
     task = (root / "Taskfile.yml").read_text()
-    assert "ARG INSTALL_CODE_SERVER=true" in docker
-    assert "https://code-server.dev/install.sh" in docker
+    assert "FROM ${ROCKY_IMAGE} AS croft-release" in docker
+    assert 'ARG CROFT_VERSION=0.2.258' in docker
+    assert "COPY --from=croft-release /usr/local/bin/croft" in docker
+    assert "code-server-patched" not in docker
     assert "USER tui" in docker
     assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in docker
-    assert "INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER" in task
+    assert "CROFT_VERSION={{.CROFT_VERSION" in task
     launcher = (root / "scripts/run-docker-with-apps.sh").read_text()
     assert '/workspace' in launcher
 
 
-def test_apps_chooses_live_embedded_editor_only_on_click():
+def test_apps_chooses_croft_on_click_and_restores_terminal():
     source = (Path(__file__).parents[1] / "src/tui_platform/workspace.py").read_text()
-    assert '"code-editor-holder"' in source
-    assert "await holder.mount(EmbeddedCodeServer(" in source
-    assert 'from .code_server_view import EmbeddedCodeServer' in source
-    assert 'if target == "code":\n            self.run_worker(self._load_code()' not in source
-    assert 'id="code-install"' not in source
+    assert "from .croft_launcher import launch_croft" in source
+    assert "launch_croft(root, suspend=self.suspend)" in source
+    assert 'from .code_server_view import EmbeddedCodeServer' not in source
+    assert 'id="code-editor-holder"' not in source
+    assert "await holder.mount(EmbeddedCodeServer(" not in source
 
 
-def test_vscode_selector_does_not_use_legacy_microsoft_devcontainer_as_gui():
+def test_croft_selector_does_not_install_microsoft_desktop_editor():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
-    assert "ARG INSTALL_CODE_SERVER=true" in docker
-    assert "microsoft/vscode-devcontainers" not in docker
+    assert "ARG INSTALL_VSCODE" not in docker
+    assert "packages.microsoft.com" not in docker
 
 
 def test_kitty_docker_uses_rocky_linux_instead_of_python_slim():
@@ -106,16 +108,13 @@ def test_both_images_upgrade_venv_pip_beyond_reported_cves():
         assert docker.index("pip install --no-cache-dir --upgrade 'pip>=26.2,<27'") < docker.index("ENTRYPOINT")
 
 
-def test_kitty_patches_reported_code_server_node_dependencies():
+def test_croft_uses_pinned_verified_static_release_without_node():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
-    assert "AS patched-node" in docker
-    assert "'tar@8.1.8'" in docker
-    assert "'undici@7.30.5'" in docker
-    assert "'ws@8.23.2'" in docker
-    assert "'katex@0.18.2'" in docker
-    assert "COPY --from=code-server-patched" in docker
-    assert "ln -s \"/opt/secure-node/node_modules/$name\"" in docker
-    assert "code-server --version" in docker
+    assert "ARG CROFT_VERSION=0.2.258" in docker
+    assert "sha256sum -c -" in docker
+    assert "COPY --from=croft-release /usr/local/bin/croft" in docker
+    assert "npm install" not in docker
+    assert "code-server-patched" not in docker
     assert "--ignore-unfixed" not in docker
 
 
@@ -128,25 +127,23 @@ def test_headless_image_installs_actual_project_distribution():
     assert "--find-links=/wheels harbor-tui" not in docker
 
 
-def test_both_images_upgrade_setuptools_and_kitty_checks_nested_packages():
+def test_both_images_upgrade_setuptools_and_croft_checks_binary():
     root = Path(__file__).parents[1]
     for filename in ("Dockerfile", "Dockerfile.kitty"):
         docker = (root / filename).read_text()
         assert "'setuptools>=84.1.0'" in docker
     kitty = (root / "Dockerfile.kitty").read_text()
-    assert 'find "$server_root" -type f -path "*/node_modules/$name/package.json"' in kitty
-    assert "Patched code-server dependencies verified" in kitty
+    assert "croft --version" in kitty
+    assert "code-server --version" not in kitty
 
 
-def test_code_server_patched_before_copy_to_runtime():
+def test_croft_is_copied_from_verified_binary_stage():
     docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
-    assert "FROM patched-node AS code-server-patched" in docker
-    assert "COPY --from=code-server-patched /usr/local/lib/" in docker
-    assert "COPY --from=code-server-patched /usr/local/bin/" in docker
-    assert "COPY --from=code-server-patched /opt/secure-node/node_modules/" in docker
+    assert "FROM ${ROCKY_IMAGE} AS croft-release" in docker
+    assert "COPY --from=croft-release /usr/local/bin/croft /usr/local/bin/croft" in docker
     runtime = docker.rsplit("FROM ${ROCKY_IMAGE}", 1)[1]
+    assert "npm " not in runtime
     assert "install-code-server.sh" not in runtime
-    assert "ln -s" not in runtime
 
 
 def test_kitty_python_packages_do_not_leave_vulnerable_system_pip_in_runtime():
@@ -160,15 +157,13 @@ def test_kitty_python_packages_do_not_leave_vulnerable_system_pip_in_runtime():
     assert "'setuptools>=84.1.0'" in docker
 
 
-def test_trivy_only_except_verified_vscode_markdown_false_positive():
+def test_trivy_ignore_is_empty_after_code_server_removal():
     root = Path(__file__).parents[1]
     ignore = (root / ".trivyignore.yaml").read_text()
     script = (root / "scripts/scan-image.sh").read_text()
     workflow = (root / ".github/workflows/container-security.yml").read_text()
-    assert ignore.count("  - id: ") == 1
-    assert "GHSA-wx77-rp39-c6vg" in ignore
-    assert "code-server-4.150.0/lib/vscode/extensions/markdown-basics/package.json" in ignore
-    assert "expired_at: 2027-03-31" in ignore
+    assert "vulnerabilities: []" in ignore
+    assert "GHSA-wx77-rp39-c6vg" not in ignore
     assert 'trivy image --ignorefile "$ignore_file"' in script
     assert "--ignorefile /trivyignore.yaml" in script
     assert "trivyignores: .trivyignore.yaml" in workflow

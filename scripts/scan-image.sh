@@ -8,12 +8,11 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     exit 2
 fi
 image="$1"
-# One path-limited, documented false-positive (built-in VS Code markdown).
-# Real findings at every severity remain failures. Trivy supports this exact
-# package-path exception through its YAML ignorefile.
+# No suppressed CVEs. Keep an explicit empty ignore file for both host Trivy
+# and the Trivy container; real findings at every severity remain failures.
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ignore_file="$script_dir/../.trivyignore.yaml"
-test -f "$ignore_file" || { echo "Missing audited Trivy false-positive configuration" >&2; exit 1; }
+test -f "$ignore_file" || { echo "Missing Trivy configuration" >&2; exit 1; }
 
 if command -v trivy >/dev/null 2>&1; then
     exec trivy image --ignorefile "$ignore_file" --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 "$image"

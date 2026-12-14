@@ -32,31 +32,23 @@ def test_gnome_extension_uses_new_window_identity_and_exact_viewport():
     assert 'this.preferredSizes' not in code
 
 
-def test_switching_back_to_apps_preserves_embedded_code_server():
+def test_switching_back_to_apps_preserves_catalog_after_croft_exit():
     from tui_platform.host_apps_widget import HostAppsCatalog
-    from tui_platform.code_server_view import EmbeddedCodeServer
 
     async def scenario():
-        with patch("tui_platform.aws.app.native_backend", return_value="classic"):
-            with patch.object(EmbeddedCodeServer, "start", new_callable=AsyncMock):
-                app = PlatformWorkspace()
-                async with app.run_test() as pilot:
-                    app.switch_platform("code")
-                    catalog = app.query_one(HostAppsCatalog)
-                    await app._load_code()
-                    await pilot.pause()
-                    view = app.query_one(EmbeddedCodeServer)
-                    assert app.query_one("#apps-split").has_class("code-space-fullscreen")
-                    assert not app.query_one("#apps-sidebar").display
-                    assert not app.query(NativeDock)
-                    app.switch_platform("stac")
-                    app.switch_platform("code")
-                    await pilot.pause()
-                    assert app.query_one(EmbeddedCodeServer) is view
-                    assert app.query_one(HostAppsCatalog) is catalog
-                    assert app.query_one("#apps-split").has_class("catalog-only")
-                    await app._load_code()
-                    await pilot.pause()
-                    assert app.query_one(EmbeddedCodeServer) is view
+        app = PlatformWorkspace()
+        async with app.run_test() as pilot:
+            app.switch_platform("code")
+            catalog = app.query_one(HostAppsCatalog)
+            with patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
+                await app._load_code()
+                assert croft.call_count == 1
+            await pilot.pause()
+            assert app.query_one(HostAppsCatalog) is catalog
+            assert app.query_one("#apps-split").has_class("catalog-only")
+            assert not app.query(NativeDock)
+            app.switch_platform("stac")
+            app.switch_platform("code")
+            assert app.query_one(HostAppsCatalog) is catalog
 
     asyncio.run(scenario())
