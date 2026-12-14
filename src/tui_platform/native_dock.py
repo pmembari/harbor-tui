@@ -116,7 +116,7 @@ class NativeDock(Vertical):
             bottom=min(size.height,r.y+r.height)
             visible=visible and right>left and bottom>top
             rect=(round(left*1000/size.width),round(top*1000/size.height),round(right*1000/size.width)-round(left*1000/size.width),round(bottom*1000/size.height)-round(top*1000/size.height))
-            state=(visible,rect)
+            state=(visible,rect,self.token)
             if state!=self.last:
                 if visible:
                     await self.call("Attach",self.host,self.token,*rect)
@@ -125,6 +125,8 @@ class NativeDock(Vertical):
                 self.last=state
             status=await self.call("Status")
             self.attached="Dock tracking v2:" in status or "Dock attached:" in status or "Both windows found" in status
+            if visible and not self.attached:
+                self.last=None
             self.query_one("#dock-status",Static).update(status)
         except Exception as exc:
             self.last=None
@@ -178,7 +180,7 @@ class NativeDock(Vertical):
             sys.__stdout__.write("\033]2;"+self.host+"\007")
             sys.__stdout__.flush()
         await self.call("Visible","false")
-        key="default" if app is None else app[0]
+        key="default" if app is None else app[4]
         if app is None and key not in self.sessions:
             self.token="TUI-IDE-"+uuid.uuid4().hex[:12]
             await self.start()
@@ -187,8 +189,8 @@ class NativeDock(Vertical):
             self.token=self.sessions[key]
         elif app is not None:
             from .resource_budget import scoped_command
-            name,args,wmclass,icon=app
-            self.token="app:"+(wmclass or ("org.gnome.Calculator" if "gnome-calculator" in " ".join(args) else Path(args[0]).name))
+            name,args,wmclass,icon,desktop_id=app
+            self.token="app:"+"|".join(filter(None,[desktop_id,wmclass,Path(args[0]).name]))
             self.process=await asyncio.create_subprocess_exec(*scoped_command(args,"ide",self.root),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             self.sessions[key]=self.token
         self.last=None
