@@ -39,12 +39,18 @@ export default class Dock extends Extension {
         if(ide.is_fullscreen()) ide.unmake_fullscreen();
         if(ide.get_maximized()) ide.unmaximize(3);
         if(ide.get_workspace()!==host.get_workspace()) ide.change_workspace(host.get_workspace());
-        const r=host.get_frame_rect();
+        const r=host.get_buffer_rect();
+        const frame=host.get_frame_rect();
         const [x,y,w,h]=this.rect;
-        const target=[r.x+Math.round(r.width*x/1000),r.y+Math.round(r.height*y/1000),Math.round(r.width*w/1000),Math.round(r.height*h/1000)];
+        const left=Math.max(frame.x,r.x+Math.round(r.width*x/1000));
+        const top=Math.max(frame.y,r.y+Math.round(r.height*y/1000));
+        const right=Math.min(frame.x+frame.width,r.x+Math.round(r.width*(x+w)/1000));
+        const bottom=Math.min(frame.y+frame.height,r.y+Math.round(r.height*(y+h)/1000));
+        const target=[left,top,Math.max(1,right-left),Math.max(1,bottom-top)];
         const a=ide.get_frame_rect();
         if(a.x!==target[0]||a.y!==target[1]||a.width!==target[2]||a.height!==target[3]) ide.move_resize_frame(true,...target);
         if(global.display.focus_window===host) ide.raise();
+        if(a.width>target[2]+2 || a.height>target[3]+2) this.status='Dock resizing: application may enforce minimum dimensions';
         this.status='Dock attached: host '+this.hostId+' IDE '+this.ideId+' target '+target.join(',')+' actual '+[a.x,a.y,a.width,a.height].join(',');
     }
     disable() {
