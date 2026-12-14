@@ -169,7 +169,7 @@ class HostAppsCatalog(Vertical):
     @staticmethod
     def code_space():
         return {"id": "__code_space__", "name": "Code Space",
-                "description": "Open native VS Code in a separate desktop window", "category": "Development",
+                "description": "Interactive live editor inside Kitty; 120 FPS delivery target", "category": "Development",
                 "source": "Built in"}
 
     def _matches(self):

@@ -6,6 +6,7 @@ loopback port, and its browser is not exposed outside this process/container.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,21 @@ _WORKBENCH_CHANGE_SCRIPT = r"""
 """
 
 
+def target_frame_rate(environ=None) -> int:
+    """Configurable delivery ceiling, not a promise of displayed frame rate."""
+    config = os.environ if environ is None else environ
+    try:
+        value = int(config.get("TUI_PLATFORM_CODE_SPACE_TARGET_FPS", "120"))
+    except (TypeError, ValueError):
+        return 120
+    return max(1, min(144, value))
+
+
+def observed_fps(timestamps, now) -> float:
+    """Frames successfully handed to the image widget in the past second."""
+    return float(sum(1 for stamp in timestamps if stamp > now - 1.0))
+
+
 def local_port() -> int:
     """Reserve an available loopback port briefly for the local server."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -68,6 +84,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
     EmbeddedCodeServer #code-server-toolbar { height: 3; width: 100%; }
     EmbeddedCodeServer #code-server-toolbar Button { width: auto; margin-right: 1; }
     EmbeddedCodeServer #code-server-state { width: 1fr; height: 1; }
+    EmbeddedCodeServer #code-server-fps { width: auto; min-width: 20; height: 1; color: #83d9c3; }
     EmbeddedCodeServer #code-server-frame { height: 1fr; width: 100%; min-height: 0; }
     """
 
@@ -102,12 +119,20 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._last_input_sent = 0.0
         self._last_stream_frame = 0.0
         self._watchdog_task = None
+        self._target_fps = target_frame_rate()
+        self._displayed_frames = deque(maxlen=144)
+        self._source_frames = 0
+        self._dropped_frames = 0
+        self._last_fps_status = 0.0
 
     def compose(self):
         from textual.containers import Horizontal
         from .aws.app import TGPImage, SixelImage, native_backend
         with Horizontal(id="code-server-toolbar"):
-            yield Static("code-server | Embedded IDE", id="code-server-state")
+            yield Static("Code Space | Connecting live editor...", id="code-server-state")
+            yield Static("FPS: — / target " + str(self._target_fps), id="code-server-fps")
+            yield Button("Apps", id="code-server-close")
+            yield Button("Native window", id="code-server-native")
             yield Button("Reload", id="code-server-reload")
             yield Button("Copy direct URL", id="code-server-direct-url",
                          disabled=bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT")
@@ -213,7 +238,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                     await asyncio.sleep(.2)
             if not ready:
                 raise RuntimeError("code-server did not become ready on localhost")
-            self._status("code-server | Embedded | Ctrl+Shift+P: Command Palette")
+            self._status("Live Code Space | Ctrl+Shift+P: Command Palette")
             await self.capture(force=True)
             # Input is handled by a separate ordered Playwright writer. Neither
             # keyboard nor mouse events wait for screenshot/frame delivery.
@@ -295,6 +320,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.pause_rendering()
             return
         self._last_stream_frame = time.monotonic()
+        self._source_frames += 1
+        if self._latest_frame is not None:
+            self._dropped_frames += 1
         self._latest_frame = encoded
         self._frame_ready.set()
 
@@ -328,10 +356,14 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             while True:
                 await self._frame_ready.wait()
                 self._frame_ready.clear()
-                # A short throttle consolidates Chrome's bursty repaint events.
+                # Adaptive latest-frame delivery: 120 FPS target (8.3 ms)
+                # instead of the former hard-coded 15 FPS throttle. This is
+                # only a ceiling: Chromium, terminal bandwidth and monitor
+                # refresh ultimately determine the measured display FPS.
+                interval = 1.0 / self._target_fps
                 elapsed = time.monotonic() - self.last_frame
-                if elapsed < .065:
-                    await asyncio.sleep(.065 - elapsed)
+                if elapsed < interval:
+                    await asyncio.sleep(interval - elapsed)
                 encoded = self._latest_frame
                 self._latest_frame = None
                 if not encoded or not self._editor_visible():
@@ -341,12 +373,25 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                     if digest != self.digest and self._editor_visible():
                         self.query_one("#code-server-frame").image = image
                         self.digest = digest
+                        self._displayed_frames.append(time.monotonic())
                     self.last_frame = time.monotonic()
+                    self._refresh_fps_status()
                 except Exception as exc:
                     from .runtime_logs import record
                     record("stderr:code-server-frames", type(exc).__name__)
         except asyncio.CancelledError:
             raise
+
+    def _refresh_fps_status(self):
+        now = time.monotonic()
+        if now - self._last_fps_status < 1:
+            return
+        self._last_fps_status = now
+        shown = observed_fps(self._displayed_frames, now)
+        status = self.query("#code-server-fps")
+        if status:
+            status.first().update(
+                f"FPS: {shown:.0f} / target {self._target_fps} · dropped {self._dropped_frames}")
 
     async def _start_frame_stream(self):
         # Reopening Apps can race a pending Page.stopScreencast call.
@@ -422,6 +467,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 self.digest = digest
             self._last_captured_generation = self._dirty_generation
             self.last_frame = time.monotonic()
+            self._displayed_frames.append(self.last_frame)
+            self._refresh_fps_status()
         except Exception as exc:
             from .runtime_logs import record
             record("stderr:code-server-capture", type(exc).__name__ + ": " + str(exc)[:120])
@@ -533,10 +580,24 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             "key", "+".join(aliases.get(k, k) for k in event.key.split("+")))
 
     async def on_button_pressed(self, event: Button.Pressed):
-        if event.button.id not in ("code-server-reload", "code-server-restart",
-                                   "code-server-direct-url"):
+        if event.button.id not in (
+            "code-server-reload", "code-server-restart", "code-server-direct-url",
+            "code-server-close", "code-server-native",
+        ):
             return
         event.stop()
+        if event.button.id == "code-server-close":
+            self.app.close_code_space()
+            return
+        if event.button.id == "code-server-native":
+            from .native_vscode import open_code_space
+            try:
+                result = await asyncio.to_thread(open_code_space, self.root)
+            except RuntimeError as exc:
+                self.app.notify(str(exc), severity="error", timeout=10)
+            else:
+                self.app.notify(result, timeout=5)
+            return
         if event.button.id == "code-server-direct-url":
             if self.page is not None and not event.button.disabled:
                 self.app.copy_to_clipboard(f"http://127.0.0.1:{self.port}/")
@@ -573,6 +634,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self.page = self.browser = self.driver = self.process = None
         self._last_captured_generation = -1
         self.digest = None
+        self._displayed_frames.clear()
+        self._source_frames = self._dropped_frames = 0
         if page:
             try:
                 await page.close()

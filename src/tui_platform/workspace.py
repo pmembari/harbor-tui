@@ -234,6 +234,13 @@ class PlatformWorkspace(AwsBrowser):
     #apps-split { height: 1fr; min-height: 0; width: 100%; }
     #apps-sidebar { width: 100%; height: 1fr; min-width: 0;
                     padding: 1; background: #19232d; }
+    #apps-split.catalog-only #apps-sidebar { width: 100%; }
+    #apps-split.catalog-only #code-editor-holder { display: none; }
+    #apps-split.code-space-fullscreen #apps-sidebar { display: none; }
+    #apps-split.code-space-fullscreen #code-editor-holder {
+        display: block; width: 100%; height: 1fr; min-height: 0;
+    }
+    #code-editor-holder { width: 1fr; height: 1fr; min-height: 0; display: none; }
     #apps-heading { height: 1; color: #5eead4; text-style: bold; }
     #apps-description { height: auto; margin-bottom: 1; color: #a4bdc7; }
     #harbor-holder { height: 1fr; display: none; }
@@ -465,8 +472,10 @@ class PlatformWorkspace(AwsBrowser):
                 with Horizontal(id="apps-split", classes="catalog-only"):
                     with Vertical(id="apps-sidebar"):
                         yield Static("Apps | Applications", id="apps-heading")
-                        yield Static("Select Code Space to open native VS Code in a separate window.", id="apps-description")
+                        yield Static("Select Code Space to show an interactive live editor inside Kitty.", id="apps-description")
                         yield HostAppsCatalog()
+                    with Vertical(id="code-editor-holder"):
+                        yield Static("Select Code Space to open the live editor.", id="apps-welcome")
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -637,6 +646,16 @@ class PlatformWorkspace(AwsBrowser):
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac", "code"):
             return
+        if self.active_platform == "code" and target != "code":
+            from .code_server_view import EmbeddedCodeServer
+            for editor in self.query(EmbeddedCodeServer):
+                editor.pause_rendering()
+        if target == "code":
+            split = self.query("#apps-split")
+            if split and split.first().has_class("code-space-fullscreen"):
+                self.close_code_space()
+                if self.active_platform == "code":
+                    return
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
         if target != self.active_platform:
@@ -652,20 +671,35 @@ class PlatformWorkspace(AwsBrowser):
             profiles.first().display = False
         self._render_platform()
         self.log_event("platform", "selected", resource=target)
-        # Apps remains visible while native VS Code opens in its own window.
 
     async def _load_code(self):
-        """Open the host's native editor without blocking the Kitty UI."""
-        from .native_vscode import open_code_space
-        root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
-        try:
-            result = await asyncio.to_thread(open_code_space, root)
-        except (RuntimeError, OSError) as exc:
-            self.notify(str(exc), severity="error", timeout=12)
-            self.log_event("native-vscode", "failed")
-        else:
-            self.notify(result, severity="information", timeout=5)
-            self.log_event("native-vscode", "requested")
+        """Show the live code-server workbench inside Kitty, not an external window."""
+        from .code_server_view import EmbeddedCodeServer
+        if self.active_platform != "code":
+            self.switch_platform("code")
+        split = self.query_one("#apps-split")
+        split.remove_class("catalog-only")
+        split.add_class("code-space-fullscreen")
+        holder = self.query_one("#code-editor-holder")
+        holder.display = True
+        views = holder.query(EmbeddedCodeServer)
+        if views:
+            self.call_after_refresh(views.first().request_capture)
+            return
+        await holder.remove_children()
+        await holder.mount(EmbeddedCodeServer(
+            Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()))
+
+    def close_code_space(self):
+        """Return to Apps without terminating the editor or losing open tabs."""
+        split = self.query_one("#apps-split")
+        split.remove_class("code-space-fullscreen")
+        split.add_class("catalog-only")
+        self.query_one("#code-editor-holder").display = False
+        from .code_server_view import EmbeddedCodeServer
+        for editor in self.query(EmbeddedCodeServer):
+            editor.pause_rendering()
+        self.notify("Code Space hidden. Editor session preserved.", timeout=4)
 
     def action_code_platform(self):
         self.switch_platform("code")

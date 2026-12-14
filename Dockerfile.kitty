@@ -18,7 +18,7 @@ RUN node -e "if(Number(process.versions.node.split('.')[0])<22)throw Error('Node
 # in earlier runtime layers and being reported by whole-image scanners.
 FROM patched-node AS code-server-patched
 RUN microdnf -y install curl tar gzip && microdnf clean all
-ARG INSTALL_CODE_SERVER=false
+ARG INSTALL_CODE_SERVER=true
 RUN set -eu; \
     mkdir -p /usr/local/lib /usr/local/bin; \
     case "$INSTALL_CODE_SERVER" in \
