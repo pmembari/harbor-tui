@@ -39,9 +39,9 @@ class InputDispatcher:
             self.send("move", None)
 
     async def _run(self):
-        try:
-            while True:
-                kind, value = await self.queue.get()
+        while True:
+            kind, value = await self.queue.get()
+            try:
                 if kind == "text":
                     # One CDP InsertText call for a burst of characters. This
                     # preserves ordering with shortcuts and mouse operations.
@@ -69,11 +69,12 @@ class InputDispatcher:
                     await self.page.mouse.move(*point)
                     await self.page.mouse.wheel(0, delta)
                 self.on_dirty()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            from .runtime_logs import record
-            record("stderr:code-server-input", type(exc).__name__)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # A transient browser RPC must not permanently disable typing.
+                from .runtime_logs import record
+                record("stderr:code-server-input", type(exc).__name__)
 
     async def close(self):
         self.closed = True
