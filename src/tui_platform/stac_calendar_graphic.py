@@ -23,8 +23,8 @@ HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden}
-body{background:#19242e;color:#e9f1f5;font:12px system-ui,Arial,sans-serif}
-#panel{width:100%;height:100%;padding:13px 15px;display:flex;flex-direction:column;gap:8px;
+body{background:#19242e;color:#e9f1f5;font:12px system-ui,Arial,sans-serif;min-height:0}
+#panel{width:100%;height:100%;padding:9px 12px;display:flex;flex-direction:column;gap:5px;min-height:0;
   border:1px solid #465866;border-radius:10px;background:#19242e}
 header{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650}
 header svg{color:#66d9c8;flex:none}
@@ -42,7 +42,7 @@ button svg{width:15px;height:15px;vertical-align:middle}
 #mode{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
 #mode button{font-size:11px;padding:5px}
 #mode button.active{border-color:#66d9c8;background:#235453;color:#f2fffc}
-#navigation{display:flex;align-items:center;gap:5px;position:relative}
+#navigation{display:flex;align-items:center;gap:5px;position:relative;flex:0 0 auto}
 #navigation .step{width:29px;min-width:29px;padding:4px}
 #month-selector{width:42%}
 #year-selector{flex:1;min-width:70px}
@@ -56,23 +56,23 @@ button svg{width:15px;height:15px;vertical-align:middle}
 .menu button:hover,.menu button.selected{background:#29585a}
 #weekday,#grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
 #weekday span{text-align:center;color:#8da2af;font-size:10px}
-#grid{flex:1;grid-template-rows:repeat(6,minmax(26px,1fr))}
+#grid{flex:1 1 auto;min-height:102px;grid-template-rows:repeat(6,minmax(16px,1fr));overflow:hidden}
 #grid button{width:100%;height:100%;min-height:0;border:1px solid transparent;
  border-radius:6px;padding:0;background:transparent}
 #grid button:hover:enabled{background:#38515d}
 #grid button.in-range{background:#214b50}
 #grid button.selected{background:#27746f;border-color:#66d9c8;color:#fff;font-weight:700}
 #grid button.outside{opacity:.25}
-#quick{display:flex;gap:5px}
+#quick{display:flex;gap:5px;flex:0 0 auto}
 #quick button{flex:1;font-size:10px;padding:4px 2px}
-#selection{min-height:26px;display:flex;align-items:center;justify-content:space-between;
+#selection{min-height:20px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
  font-size:11px;gap:5px;color:#b1c2cd;border-top:1px solid #405360;padding-top:7px}
 #summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#footer{display:flex;align-items:center;gap:7px}
-#footer button{flex:1}
+#footer{display:flex;align-items:center;gap:7px;flex:0 0 34px;min-height:34px;margin-top:auto;position:relative;z-index:5;background:#19242e}
+#footer button{flex:1;min-height:31px}
 #footer #apply{background:#235b58;border-color:#66d9c8;color:#eafff8;font-weight:700}
 #footer #apply:hover{background:#2d7470}
-#message{font-size:10px;color:#f4b77a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:13px}
+#message{font-size:10px;color:#f4b77a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:12px;flex:0 0 12px}
 ::-webkit-scrollbar{width:6px}
 ::-webkit-scrollbar-thumb{background:#587180;border-radius:8px}
 </style></head><body>
@@ -97,7 +97,7 @@ button svg{width:15px;height:15px;vertical-align:middle}
 <button data-quick="90">90 days</button><button data-quick="all">Entire extent</button></div>
 <div id="selection"><span id="summary">No dates selected</span></div>
 <div id="message" aria-live="polite"></div>
-<div id="footer"><button id="clear">Clear</button><button id="cancel">Cancel</button><button id="apply">Apply</button></div>
+<div id="footer"><button id="clear">Clear</button><button id="cancel">Cancel</button><button id="apply" aria-label="Apply selected acquisition dates">✓ Apply dates</button></div>
 </div>
 <script>
 "use strict";
@@ -161,6 +161,8 @@ function draw(){
      state.selected[0];
  }
  $("summary").textContent=summary;
+ $("apply").disabled=!(state.selected.length&&
+   (state.mode!=="range"||state.selected.length===2));
  window.calendarDirty=true;
 }
 function choose(day){
@@ -372,8 +374,8 @@ class ChromiumCalendarSurface(Vertical, can_focus=True):
             if area.width < 5 or area.height < 6:
                 return
             # Pixel dimensions follow the actual Kitty cell geometry.
-            size = (max(300,min(540,area.width*7)),
-                    max(280,min(550,area.height*14)))
+            size = (max(330,min(620,area.width*7)),
+                    max(410,min(700,area.height*14)))
             resized = size != self.viewport
             if resized:
                 await self.page.set_viewport_size({"width":size[0],"height":size[1]})
