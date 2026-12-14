@@ -12,7 +12,7 @@ task dock:install     # Optional host GNOME IDE docking
 task run              # Launch locally in the current terminal
 ```
 
-The Kitty Docker image uses **Rocky Linux 10.2 minimal**, Python 3.12 and RPM-native Chromium dependencies. Override the base image with `task docker:install ROCKY_IMAGE=rockylinux:10.2-minimal` when needed. The image does not use Debian or Python slim.
+The Kitty Docker image uses **Rocky Linux 10.2 minimal**, Python 3.12 and RPM-native Chromium dependencies. Override the base image with `task docker:install ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal` when needed. The image does not use Debian or Python slim.
 
 Security checks: `task docker:install` now builds the Kitty image and **requires a passing Trivy vulnerability scan**. Install Trivy on the host first. To check both built images, run `task container` followed by `task security:scan`. Scans include UNKNOWN, LOW, MEDIUM, HIGH, and CRITICAL vulnerabilities, including unfixed findings. Trivy exits nonzero when issues exist; this is a strict acceptance gate, not a guarantee of perpetual zero CVEs. The CI `Rocky container vulnerability gate` independently builds and scans both Dockerfiles. The pinned Rocky 10.2 tag can accumulate findings as new CVEs are published; update affected packages or select a newer base deliberately rather than suppressing scanner results.
 
