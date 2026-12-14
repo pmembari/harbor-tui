@@ -138,3 +138,15 @@ def test_catalog_async_updates_do_not_override_textual_render():
     source = (Path(__file__).parents[1] / "src/tui_platform/host_apps_widget.py").read_text()
     assert 'self.run_worker(self._render_catalog_page()' in source
     assert "async def _render(self)" not in source
+
+
+def test_catalog_loading_yields_to_stac_and_storage_navigation():
+    import inspect
+    from tui_platform.host_apps_widget import HostAppsCatalog, PAGE_SIZE
+    source = (Path(__file__).parents[1] / "src/tui_platform/host_apps_widget.py").read_text()
+    assert inspect.iscoroutinefunction(HostAppsCatalog._load_catalog)
+    assert "await asyncio.to_thread(list_applications)" in source
+    assert "await asyncio.sleep(0)" in source
+    assert PAGE_SIZE <= 12
+    assert "self.run_worker(self._load_catalog()" in source
+    assert "async def _render(self)" not in source
