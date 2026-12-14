@@ -214,9 +214,9 @@ class PlatformWorkspace(AwsBrowser):
     #bar-platform Button { min-width: 12; margin-right: 1; height: 3; border: round #334155; }
     #icon-harbor-platform, #icon-aws-platform, #icon-stac-platform, #icon-code-platform { width: 20; height: 3; margin-right: 1; }
     #bar-platform Button.active { background: #164e63; border: round #5eead4; color: #e5ffff; }
-    #title-platform { width: 1fr; color: #94a3b8; content-align: left middle; }
-    #auth-toggle { min-width: 21; }
-    #connection-badge { width: 16; content-align: center middle; color: #fbbf24; }
+    #title-platform { display: none; width: 0; }
+    #auth-toggle { min-width: 7; }
+    #connection-badge { width: 10; content-align: center middle; color: #fbbf24; }
     #workspace-main { height: 1fr; }
     #auth-panel { display: none; height: auto; max-height: 65%; overflow-y: auto;
                   background: #202b36; border: round #5eead4; padding: 0 2 1 2; }
@@ -383,8 +383,8 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
             yield Button("Actions ▾", id="context-actions")
-            yield Button("Information", id="workspace-info")
-            yield Button("Authentication ▾", id="auth-toggle")
+            yield Button("Info", id="workspace-info")
+            yield Button("Auth ▾", id="auth-toggle")
         yield ChromiumControlStrip(self, group="top", id="chromium-toolbar")
         with VerticalScroll(id="auth-panel"):
             yield Static("Connection settings | credentials stay in memory only", id="auth-title")
@@ -554,13 +554,13 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#stac-open", Button).set_class(stac, "active")
         self.query_one("#title-platform", Static).update("Apps / Desktop Workspace" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
-            "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
-            else "○ Not connected"
+            "● Online" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
+            else "○ Offline"
         )
         from .stac_browser import StacProfiles
         profiles = self.query(StacProfiles)
         auth_open = bool(profiles and profiles.first().display) if stac else bool(self.query_one("#auth-panel").display)
-        self.query_one("#auth-toggle", Button).label = "Authentication ▴" if auth_open else "Authentication ▾"
+        self.query_one("#auth-toggle", Button).label = "Auth ▴" if auth_open else "Auth ▾"
         self.query_one("#auth-toggle", Button).set_class(auth_open, "menu-open")
         from .context_actions import ContextActions
         self.query_one("#chromium-toolbar", ChromiumControlStrip).update_state(
