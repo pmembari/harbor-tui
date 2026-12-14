@@ -33,7 +33,8 @@ def test_container_installs_code_server_and_uses_unprivileged_user():
     assert "USER tui" in docker
     assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in docker
     assert "INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER" in task
-    assert '/workspace' in task
+    launcher = (root / "scripts/run-docker-with-apps.sh").read_text()
+    assert '/workspace' in launcher
 
 
 def test_apps_chooses_vscode_before_launching_embedded_editor():
@@ -75,7 +76,8 @@ def test_both_images_use_rocky_10_2_and_strict_trivy_gate():
     assert "docker:scan:" in task
     assert "container:scan:" in task
     assert "security:scan:" in task
-    assert "--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1" in task
+    assert "sh scripts/scan-image.sh" in task
+    assert "--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1" in (root / "scripts/scan-image.sh").read_text()
     assert "--ignore-unfixed" not in task
     assert "rockylinux/rockylinux:10.2-minimal" in task
 
