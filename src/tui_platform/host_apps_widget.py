@@ -15,6 +15,7 @@ from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Static
 
 from .app_icons import image_for_app
+from .chromium_app_icons import render_icons_with_chromium
 from .geo_apps_plate import GeoAppsScroll
 from .host_apps import list_applications, launch_host_application
 
@@ -48,7 +49,7 @@ class AppIconTile(Vertical, can_focus=True):
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
-            yield kind(image_for_app(self.item), classes="app-image")
+            yield kind(self.owner._chromium_icons.get(self.item["id"]) or image_for_app(self.item), classes="app-image")
         else:
             yield Static("▣", classes="app-image")
         name = self.item["name"]
@@ -94,6 +95,7 @@ class HostAppsCatalog(Vertical):
         self.page = 0
         self._query = ""
         self._columns = 6
+        self._chromium_icons = {}
 
     def compose(self) -> ComposeResult:
         yield Input(placeholder="Search apps · Calculator, QGIS, Firefox, Snap...", id="apps-search")
@@ -166,6 +168,12 @@ class HostAppsCatalog(Vertical):
                 return
             await grid.mount_all([AppIconTile(self, item) for item in subset[start:start + 3]])
             await asyncio.sleep(0)
+        # Chromium enhances visible artwork after the native, clickable icons
+        # are mounted. This is asynchronous and never blocks STAC/S3 switches.
+        if subset and self.is_mounted:
+            self.run_worker(
+                self._enhance_icon_page(subset), group="apps-chromium-icons",
+                exclusive=True)
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
         can_open = self.selected_id == "__code_space__" or not in_docker
         self.query_one("#apps-launch", Button).disabled = not can_open or not subset
@@ -175,6 +183,27 @@ class HostAppsCatalog(Vertical):
         if in_docker:
             status += " · Host apps are view-only inside Docker"
         self.query_one("#apps-catalog-status", Static).update(status)
+
+    async def _enhance_icon_page(self, subset):
+        remaining = [item for item in subset if item["id"] not in self._chromium_icons]
+        if not remaining:
+            return
+        try:
+            rendered = await render_icons_with_chromium(remaining)
+        except Exception:
+            # Missing Playwright browser is not fatal: original PNGs remain.
+            return
+        if not self.is_mounted:
+            return
+        self._chromium_icons.update(rendered)
+        from .aws.app import TGPImage, SixelImage
+        grid = self.query_one("#apps-grid", Grid)
+        for tile in grid.query(AppIconTile):
+            enhanced = self._chromium_icons.get(tile.item["id"])
+            if enhanced is not None:
+                image_widgets = tile.query(TGPImage, SixelImage)
+                if image_widgets:
+                    image_widgets.first().image = enhanced
 
     def on_resize(self, event: events.Resize):
         columns = max(2, min(9, max(1, self.size.width) // 17))
