@@ -7,6 +7,12 @@ ENV PYTHONUNBUFFERED=1 \
     TERM=xterm-kitty \
     TUI_PLATFORM_TERMINAL_READY=1
 
+# Playwright ships a Node binary that requires libatomic.so.1.
+# Install it before invoking playwright's browser/dependency installer.
+RUN apt-get update && \\
+    apt-get install -y --no-install-recommends libatomic1 ca-certificates && \\
+    rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Playwright installs its matching browser and Linux dependencies at build time.
