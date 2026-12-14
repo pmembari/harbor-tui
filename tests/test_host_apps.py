@@ -218,3 +218,16 @@ def test_apps_open_on_single_click_and_report_launcher_failures():
         assert launch.call_args.args[0] == [
             "/usr/bin/gio", "launch", "/usr/share/applications/test-calculator.desktop"
         ]
+
+
+def test_every_app_tile_uses_one_click_activation():
+    root = Path(__file__).parents[1]
+    source = (root / "src/tui_platform/host_apps_widget.py").read_text()
+    assert 'def _activate(self):' in source
+    assert 'self._activate()' in source
+    assert 'self.owner.select(self.item)' in source
+    assert 'if self.item["id"] != "__code_space__":' in source
+    assert 'self.owner.launch_selected()' in source
+    assert 'classes="app-name app-click-target"' in source
+    assert 'classes="app-image app-click-target"' in source
+    assert 'event.stop()' in source
