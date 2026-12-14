@@ -650,7 +650,13 @@ class StacDateCalendar(Vertical):
         self.month = zero_month+1
         if self.is_mounted:
             self.refresh_days()
-            self._sync_graphic(view_date=date(self.year,self.month,1).isoformat())
+            surface = self.query_one(ChromiumCalendarSurface)
+            if self.display and surface.display:
+                # Preserve unsaved Chromium selection while late metadata arrives.
+                surface.set_state(min=self.bounds["min"], max=self.bounds["max"],
+                                  label=self.label, source=self.bounds["source"])
+            else:
+                self._sync_graphic(view_date=date(self.year,self.month,1).isoformat())
 
     def _sync_graphic(self, *, view_date=None):
         state = {"mode": self.mode, "selected": sorted(self.selected),
@@ -2057,7 +2063,7 @@ class StacBrowser(Vertical):
         self._wheel_zoom(event, -1)
 
     def _map_controls_contain(self, event):
-        for selector in ("#stac-inspector", "#stac-map-controls"):
+        for selector in ("#stac-inspector", "#stac-map-controls", "#stac-calendar-panel"):
             control = self.query_one(selector)
             if control.display and control.visible and control.region.contains(event.screen_x, event.screen_y):
                 return True
@@ -2084,8 +2090,9 @@ class StacBrowser(Vertical):
         if event.button != 1:
             return
         popup = self.query_one(StacDateCalendar)
-        if popup.display and not popup.region.contains(event.screen_x, event.screen_y):
-            popup.display = False
+        if popup.display:
+            if not popup.region.contains(event.screen_x, event.screen_y):
+                popup.display = False
             event.stop()
             return
         hit = self._nav_hit(event)
