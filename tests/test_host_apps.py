@@ -64,9 +64,10 @@ def test_snap_and_flatpak_dirs_are_discoverable():
 def test_code_server_dark_default_preserves_existing_user_theme():
     root = Path(__file__).parents[1]
     source = (root / "src/tui_platform/code_server_view.py").read_text()
-    assert '"Default Dark Modern"' in source
-    assert '"workbench.colorTheme" not in preferences' in source
-    assert 'settings.write_text(json.dumps(preferences' in source
+    setup = (root / "src/tui_platform/code_space_setup.py").read_text()
+    assert '"Default Dark Modern"' in setup
+    assert "values.setdefault(key, value)" in setup
+    assert "configure_code_space()" in source
 
 
 def test_apps_use_searchable_icon_tiles_and_code_space_name():
