@@ -6,8 +6,6 @@ loopback port, and its browser is not exposed outside this process/container.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -16,7 +14,7 @@ import socket
 import time
 
 from PIL import Image
-from .code_space_transport import CDPFrameStream, InputDispatcher, decode_frame
+from .code_space_transport import CDPFrameStream, InputDispatcher, decode_frame, decode_image
 from textual import events
 from textual.containers import Vertical
 from textual.widgets import Button, Static
@@ -347,6 +345,10 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             raise
 
     async def _start_frame_stream(self):
+        # Reopening Apps can race a pending Page.stopScreencast call.
+        # Ensure a late stop cannot turn off the newly resumed editor.
+        if self._pause_task is not None and not self._pause_task.done():
+            await self._pause_task
         if self.page is None or not self._editor_visible() or self._stream_failed:
             return
         if self._frame_stream is None:
@@ -410,12 +412,12 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             # JPEG substantially lowers image decoding and Kitty/Sixel
             # traffic compared with frequent full-size PNG screenshots.
             raw = await self.page.screenshot(type="jpeg", quality=76, timeout=4500)
-            digest = hashlib.blake2b(raw, digest_size=16).digest()
-            if digest != self.digest:
-                frame.image = Image.open(io.BytesIO(raw)).copy()
+            image, digest = await asyncio.to_thread(decode_image, raw)
+            if digest != self.digest and self._editor_visible():
+                frame.image = image
                 self.digest = digest
             self._last_captured_generation = self._dirty_generation
-            self.last_frame = now
+            self.last_frame = time.monotonic()
         except Exception as exc:
             from .runtime_logs import record
             record("stderr:code-server-capture", type(exc).__name__ + ": " + str(exc)[:120])
@@ -438,7 +440,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         # If more input arrives during screenshot encoding, capture the final
         # state afterward; don't spawn overlapping browser screenshots.
         while self.page is not None and self._editor_visible():
-            await asyncio.sleep(.09)
+            await asyncio.sleep(.055)
             if self._frame_stream is not None and self._frame_stream.started:
                 break
             generation = self._dirty_generation
