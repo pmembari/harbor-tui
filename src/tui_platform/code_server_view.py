@@ -106,16 +106,17 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self._status("Project directory is unavailable: " + str(self.root))
             return
         self.started = True
-        self._status("Preparing Code Space extensions, shortcuts and EO tools...")
+        self._status("Starting local Code Space editor...")
         try:
-            from .code_space_setup import setup_code_space, configure_code_space, extensions_dir
-            # Run once per user environment; network downloads never block the UI.
-            setup_errors = await setup_code_space(executable)
-            if setup_errors:
-                from .runtime_logs import record
-                for error in setup_errors:
-                    record("stderr:code-server-setup", error)
-                self._status(f"Code Space setup: {len(setup_errors)} optional install failures (see Information > Logs)")
+            from .code_space_setup import configure_code_space, extensions_dir
+            # Write settings and shortcuts synchronously, then start the editor
+            # immediately. Extension downloads and three optional EO tools
+            # must never delay the first editor frame.
+            configure_code_space()
+            self.run_worker(
+                self._setup_code_space(executable),
+                group="code-space-extensions", exclusive=True, exit_on_error=False,
+            )
             self.port = local_port()
             env = dict(os.environ)
             # Never pick up external code-server config that could bind publicly.
@@ -164,6 +165,28 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             record("stderr:code-server", self._error)
             await self.stop()
             self.started = False
+
+    async def _setup_code_space(self, executable):
+        """Install extensions and optional EO tools without blocking editor startup."""
+        from .code_space_setup import setup_code_space
+        from .runtime_logs import record
+        try:
+            errors = await setup_code_space(executable)
+            for error in errors:
+                record("stderr:code-server-setup", error)
+            if errors and self.is_mounted:
+                self.app.notify(
+                    f"Code Space: {len(errors)} extension/tool setup issues. See Information > Logs.",
+                    severity="warning", timeout=12,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # Do not expose downloaded HTML or auth tokens in diagnostics.
+            record("stderr:code-server-setup", type(exc).__name__)
+            if self.is_mounted:
+                self.app.notify("Code Space tools could not be configured. See Logs.",
+                                severity="warning", timeout=12)
 
     async def _read_output(self, stream, source):
         """Drain both server pipes and expose their messages in Information > Logs."""
