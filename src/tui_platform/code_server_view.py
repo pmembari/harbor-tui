@@ -106,7 +106,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 preferences = json.loads(settings.read_text()) if settings.exists() else {}
                 if isinstance(preferences, dict) and "workbench.colorTheme" not in preferences:
                     preferences["workbench.colorTheme"] = "Default Dark Modern"
-                    settings.write_text(json.dumps(preferences, indent=2) + "\\n", encoding="utf-8")
+                    settings.write_text(json.dumps(preferences, indent=2) + "\n", encoding="utf-8")
             except (OSError, ValueError):
                 pass  # An existing user configuration remains authoritative.
             self.port = local_port()
