@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -97,6 +98,17 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self.started = True
         self._status("Starting local code-server...")
         try:
+            # Use a dark default only when the user has not selected a theme.
+            # Existing preferences are never replaced or reset.
+            settings = Path.home() / ".local/share/tui-platform/code-server/User/settings.json"
+            try:
+                settings.parent.mkdir(parents=True, exist_ok=True)
+                preferences = json.loads(settings.read_text()) if settings.exists() else {}
+                if isinstance(preferences, dict) and "workbench.colorTheme" not in preferences:
+                    preferences["workbench.colorTheme"] = "Default Dark Modern"
+                    settings.write_text(json.dumps(preferences, indent=2) + "\\n", encoding="utf-8")
+            except (OSError, ValueError):
+                pass  # An existing user configuration remains authoritative.
             self.port = local_port()
             env = dict(os.environ)
             # Never pick up external code-server config that could bind publicly.
