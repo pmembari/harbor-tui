@@ -189,3 +189,14 @@ def test_kitty_runtime_smoke_check_does_not_invoke_uninstalled_pip():
     builder = docker.split("FROM ${ROCKY_IMAGE} AS python-venv", 1)[1].split("FROM ${ROCKY_IMAGE}", 1)[0]
     assert "python -m pip check" in builder
     assert "pip uninstall --yes pip" in builder
+
+def test_docker_keeps_native_navigation_when_chromium_image_is_invisible():
+    root = Path(__file__).parents[1]
+    docker = (root / 'Dockerfile.kitty').read_text()
+    controls = (root / 'src/tui_platform/chromium_controls.py').read_text()
+    assert 'TUI_PLATFORM_CONTAINER=1' in docker
+    assert 'if os.environ.get("TUI_PLATFORM_CONTAINER") == "1":' in controls
+    assert 'self._toggle_native(True)' in controls
+    assert 'self._container_controls_ready = True' in controls
+    assert 'self._toggle_native(False)' in controls  # Preserved for the native host.
+
