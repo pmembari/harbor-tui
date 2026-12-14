@@ -36,7 +36,11 @@ def _install_path(environ=None) -> Path:
 
 
 def croft_executable() -> str | None:
-    """Prefer a previously installed binary in the persistent user location."""
+    """Prefer the independently verified customized Croft Extensions build."""
+    from .croft_ui_installer import ui_executable
+    customized = ui_executable()
+    if customized:
+        return customized
     preferred = _install_path()
     if preferred.is_file() and os.access(preferred, os.X_OK):
         return str(preferred)
