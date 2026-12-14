@@ -922,6 +922,32 @@ class StacBrowser(Vertical):
     #stac-details { height: auto; }
     #stac-copy { width: 100%; }
     #stac-status { height: 1; color: #fbbf24; }
+    /* Full-width address row and separate graphical action toolbar. */
+    #stac-dialog { layers: base calendars; }
+    #stac-address { height: 3; min-height: 3; width: 100%; }
+    #stac-address Input { width: 1fr; min-width: 10; }
+    #stac-toolbar { height: 3; min-height: 3; width: 100%; min-width: 0; }
+    #stac-toolbar ChromiumControlStrip { width: 100%; min-width: 0; }
+    /* The search panel is collapsible and scrolls independently of the map. */
+    #stac-search { height: auto; max-height: 58%; overflow-y: auto;
+                   background: #192630; padding: 0 1; }
+    #stac-search Horizontal { height: 3; min-height: 3; width: 100%; }
+    #stac-search Input { min-width: 0; width: 1fr; }
+    #stac-search Button { width: auto; min-width: 8; padding: 0 1; }
+    #stac-search-header { align: left middle; }
+    #stac-search-caption { width: 1fr; content-align: left middle;
+                           color: #66d9c8; text-style: bold; }
+    #stac-search-close { width: 6; min-width: 6; }
+    #stac-search-url { width: 2fr; }
+    #stac-collections { width: 1fr; }
+    #stac-location { width: 2fr; }
+    #stac-bbox { width: 2fr; }
+    #stac-datetime { width: 2fr; }
+    #stac-date-mode { width: 18; min-width: 14; }
+    #stac-limit { width: 8; min-width: 7; }
+    #stac-area-status { height: auto; min-height: 1; max-height: 2;
+                        color: #9eb0bd; }
+    #stac-advanced { height: auto; display: none; }
     """
 
     def __init__(self, initial_url: str = DEFAULT_CATALOG):
@@ -940,6 +966,10 @@ class StacBrowser(Vertical):
         self.preload_running = False
         self.auth = None
         self.search_url = ''
+        self.search_post_url = ""
+        self._search_polygon = None
+        self._search_area_bbox = None
+        self._place_cache = {}
         self.map_doc = {}
         self.map_mode = '2D'
         self.map_zoom = 1
@@ -964,8 +994,9 @@ class StacBrowser(Vertical):
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
             yield Static("STAC Browser  |  Read-only catalog explorer", id="stac-title")
+            with Horizontal(id="stac-address"):
+                yield Input(value=self.initial_url, placeholder="Paste a complete HTTPS STAC API or catalog URL, then press Enter", id="stac-url")
             with Horizontal(id="stac-toolbar"):
-                yield Input(value=self.initial_url, placeholder="HTTPS STAC API or catalog.json URL", id="stac-url")
                 yield ChromiumControlStrip(self, group="stac", id="chromium-stac-controls")
                 yield Button("Open", id="stac-open-url", variant="primary")
                 yield Button("Auth ▾", id="stac-auth")
@@ -977,16 +1008,34 @@ class StacBrowser(Vertical):
                 yield Button("Undo", id="stac-undo")
                 yield Button("Close", id="stac-close")
             yield StacProfiles()
-            with Vertical(id="stac-search"):
+            yield StacDateCalendar(id="stac-calendar-panel")
+            with VerticalScroll(id="stac-search"):
+                with Horizontal(id="stac-search-header"):
+                    yield Static("Search STAC by location, AOI, map extent and acquisition date",
+                                 id="stac-search-caption")
+                    yield Button("×", id="stac-search-close")
                 with Horizontal():
-                    yield Input(placeholder="Search endpoint (advertised by catalog)", id="stac-search-url")
+                    yield Input(placeholder="Advertised STAC GET search endpoint", id="stac-search-url")
                     yield Input(placeholder="Collection IDs, comma separated", id="stac-collections")
                 with Horizontal():
-                    yield Input(placeholder="bbox: west,south,east,north", id="stac-bbox")
-                    yield Input(placeholder="Datetime or start/end", id="stac-datetime")
+                    yield Input(placeholder="Place name: city, region, country or address", id="stac-location")
+                    yield Button("Find place", id="stac-find-place", variant="primary")
+                    yield Button("Draw AOI", id="stac-search-draw-aoi")
+                    yield Button("Use AOI", id="stac-search-use-aoi")
+                with Horizontal():
+                    yield Button("Map extent", id="stac-search-use-extent")
+                    yield Button("Clear area", id="stac-search-clear-area")
+                    yield Input(placeholder="WGS84 bbox: west,south,east,north", id="stac-bbox")
+                yield Static("Location searches use OpenStreetMap Nominatim on request; drawing uses your map.",
+                             id="stac-area-status", markup=False)
+                with Horizontal():
+                    yield Input(placeholder="Date, interval or comma-separated ISO dates", id="stac-datetime")
+                    yield Select([("Single date", "single"), ("Date range", "range"),
+                                  ("Multiple dates", "multiple")], value="range",
+                                 allow_blank=False, id="stac-date-mode")
                     yield Button("Calendar", id="stac-calendar")
                     yield Input(value="50", id="stac-limit")
-                    yield Button("Search", id="stac-search-run")
+                    yield Button("Search STAC", id="stac-search-run", variant="primary")
                     yield Button("Advanced", id="stac-advanced-toggle")
                 with Vertical(id="stac-advanced"):
                     with Horizontal():
