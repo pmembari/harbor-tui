@@ -16,9 +16,11 @@ class NativeDock(Vertical):
         self.last=None
         self.ready=False
         self.syncing=False
+        self.sessions={}
     def compose(self):
         with Horizontal():
             yield Button("Back to editor",id="dock-close")
+            yield Button("Apps ▾",id="dock-apps")
             yield Static("Native IDE | GNOME Wayland")
         yield Static("Connecting to GNOME docking extension...",id="dock-status")
     async def call(self,method,*args):
@@ -67,6 +69,7 @@ class NativeDock(Vertical):
             from .resource_budget import scoped_command
             args=scoped_command([self.executable,"--new-window","--user-data-dir",str(profile),str(self.root)],"ide",self.root)
             self.process=await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+            self.sessions["default"]=self.token
             self.ready=True
             await self.sync()
 
@@ -79,6 +82,8 @@ class NativeDock(Vertical):
         try:
             from textual.screen import ModalScreen
             visible=getattr(self.app,"active_platform","")=="code" and not isinstance(self.app.screen, ModalScreen)
+            if self.query("DesktopPicker"):
+                visible=False
             r=self.region
             size=self.app.size
             if not size.width or not size.height:
@@ -105,7 +110,36 @@ class NativeDock(Vertical):
             self.query_one("#dock-status",Static).update("Dock sync failed: "+str(exc))
         finally:
             self.syncing=False
+    async def select_app(self, app):
+        picker=self.query("DesktopPicker")
+        if picker:
+            await picker.first().remove()
+        self.ready=False
+        await self.call("Visible","false")
+        key="default" if app is None else app[0]
+        if key in self.sessions:
+            self.token=self.sessions[key]
+        elif app is not None:
+            from .resource_budget import scoped_command
+            name,args,wmclass,icon=app
+            self.token="app:"+(wmclass or Path(args[0]).name)
+            self.process=await asyncio.create_subprocess_exec(*scoped_command(args,"ide",self.root),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+            self.sessions[key]=self.token
+        self.last=None
+        self.ready=True
+        await self.sync()
+
     async def on_button_pressed(self,event):
+        if event.button.id=="dock-apps":
+            event.stop()
+            from .desktop_apps import DesktopPicker
+            existing=self.query(DesktopPicker)
+            if existing:
+                await existing.first().remove()
+            else:
+                await self.call("Visible","false")
+                await self.mount(DesktopPicker(self))
+            return
         if event.button.id=="dock-close":
             event.stop()
             self.ready=False
