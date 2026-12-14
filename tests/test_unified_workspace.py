@@ -23,7 +23,7 @@ def test_starts_in_explorer_without_onboarding():
 def test_switch_platform_keeps_explorer_and_terminal():
     async def scenario():
         app = PlatformWorkspace()
-        async with app.run_test() as pilot:
+        async with app.run_test(size=(160, 50)) as pilot:
             await pilot.click("#harbor-platform")
             await pilot.pause()
             assert app.active_platform == "harbor"
