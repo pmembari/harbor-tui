@@ -24,7 +24,7 @@ from textual.app import ComposeResult
 from textual.screen import ModalScreen
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, DataTable, Input, Static, TextArea
+from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
 MAX_BYTES = 32 * 1024 * 1024
@@ -793,7 +793,7 @@ class StacBrowser(Vertical):
     #stac-map-controls Button { min-width: 4; width: 1fr; }
     #stac-left { layer: base; width: 100%; height: 1fr; }
     #stac-tables { height: 1fr; min-height: 4; }
-    #stac-table, #stac-table-right { width: 1fr; height: 100%; }
+    #stac-table, #stac-item-tree { width: 1fr; height: 100%; }
     #stac-list-navigation { height: 3; }
     #stac-list-navigation Button { width: 1fr; min-width: 0; }
     #stac-pages { height: 3; }
@@ -972,7 +972,7 @@ class StacBrowser(Vertical):
                         yield Static("Collections / STAC items / Assets", id="stac-list-title")
                         with Horizontal(id="stac-tables"):
                             yield StacEntryTable(id="stac-table", cursor_type="row")
-                            yield StacEntryTable(id="stac-table-right", cursor_type="row")
+                            yield Tree("Item details", id="stac-item-tree")
                         with Horizontal(id="stac-pages"):
                             yield Button("‹ Previous", id="stac-page-prev")
                             yield Static("Page 1", id="stac-page-label")
@@ -1021,7 +1021,7 @@ class StacBrowser(Vertical):
             if widget.id in STAC_TOOLTIPS:
                 if widget.id not in ("stac-page-prev", "stac-page-next", "stac-list-back", "stac-open-selected", "stac-zoom-footprint", "stac-sort-nearby", "stac-clear-selection", "stac-table", "stac-table-right"):
                     widget.tooltip = stac_tooltip(widget.id)
-        for name in ("stac-table", "stac-table-right"):
+        for name in ("stac-table",):
             self.query_one("#"+name, DataTable).add_column("Collection / STAC Item / Asset")
         self.query_one(StacProfiles).display = False
         self.query_one("#stac-search").display = False
@@ -1060,9 +1060,9 @@ class StacBrowser(Vertical):
         self._show_page()
         if selected is not None and 0 <= selected < len(self.rows):
             page_size = display_page_size(self.document)
-            column_rows = page_size // 2
+            column_rows = page_size
             offset = selected % page_size
-            table = self.query_one("#stac-table" if offset < column_rows else "#stac-table-right", DataTable)
+            table = self.query_one("#stac-table", DataTable)
             table.move_cursor(row=offset % column_rows)
             self.selected_index = selected
             self.selected_href = self.rows[selected]["href"]
@@ -1351,8 +1351,44 @@ class StacBrowser(Vertical):
         except Exception as exc:
             self.query_one("#stac-status", Static).update("GeoKit asset open failed: " + type(exc).__name__)
 
+    def _populate_item_tree(self, document):
+        tree = self.query_one("#stac-item-tree", Tree)
+        def expanded(node, path=()):
+            result = set()
+            for child in node.children:
+                key = path + (str(child.data),)
+                if child.is_expanded:
+                    result.add(key)
+                result.update(expanded(child, key))
+            return result
+        state = expanded(tree.root)
+        tree.clear()
+        tree.root.set_label(Text(str(document.get("id") or document.get("title") or "Metadata")))
+        def add(parent, key, value, path=()):
+            current = path + (str(key),)
+            if isinstance(value, (dict, list)):
+                node = parent.add(Text(f"{key} ({len(value)})"), data=str(key), expand=current in state or (not path and key == "Overview"))
+                entries = value.items() if isinstance(value, dict) else enumerate(value)
+                for k, v in entries:
+                    add(node, k, v, current)
+            else:
+                parent.add_leaf(Text(f"{key}: {json.dumps(value, ensure_ascii=False)}"), data=str(key))
+        overview = {k: document[k] for k in ("id", "collection", "type", "stac_version") if k in document}
+        props = document.get("properties") or {}
+        if isinstance(props, dict):
+            overview.update({k: props[k] for k in ("datetime", "platform", "instruments", "eo:cloud_cover", "gsd") if k in props})
+        add(tree.root, "Overview", overview)
+        for key in ("properties", "geometry", "bbox", "assets", "links", "stac_extensions"):
+            if key in document:
+                add(tree.root, key, document[key])
+        for key, value in document.items():
+            if key not in ("properties", "geometry", "bbox", "assets", "links", "stac_extensions"):
+                add(tree.root, key, value)
+        tree.root.expand()
+
     def _inspect(self, document):
         self.inspected = document
+        self._populate_item_tree(document)
         view = Text()
         view.append(str(document.get("title") or document.get("id") or "Metadata")+"\n", style="bold cyan")
         order = ("description", "collection", "providers", "license", "extent", "properties", "summaries", "assets", "links")
@@ -1794,9 +1830,9 @@ class StacBrowser(Vertical):
         self.selected_index = None
         self.selected_href = self.current_url
         page_size = display_page_size(self.document)
-        column_rows = page_size // 2
+        column_rows = page_size
         start = self.page_index * page_size
-        for offset, name in ((0, "stac-table"), (column_rows, "stac-table-right")):
+        for offset, name in ((0, "stac-table"),):
             table = self.query_one("#"+name, DataTable)
             with table.prevent(DataTable.RowHighlighted):
                 table.clear()
@@ -1824,7 +1860,7 @@ class StacBrowser(Vertical):
         # highlight events caused by clearing and recreating the tables.
         page_size = display_page_size(self.document)
         start = self.page_index * page_size
-        for offset, name in ((0, "stac-table"), (page_size // 2, "stac-table-right")):
+        for offset, name in ((0, "stac-table"),):
             table = self.query_one("#" + name, DataTable)
             for local in range(table.row_count):
                 index = start + offset + local
