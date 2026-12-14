@@ -831,8 +831,14 @@ class PlatformWorkspace(AwsBrowser):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._auth_status("Connection failed: " + type(exc).__name__ +
-                              (": " + str(exc) if isinstance(exc, ValueError) else ". Verify credentials and network."))
+            if self.active_platform == "harbor":
+                from .harbor.diagnostics import report_error
+                message = report_error(exc)
+                self._auth_status(message)
+                self.notify(message, severity="error", timeout=12)
+            else:
+                self._auth_status("Connection failed: " + type(exc).__name__ +
+                                  (": " + str(exc) if isinstance(exc, ValueError) else ". Verify credentials and network."))
             self.log_event("authentication", "failed", error_code=type(exc).__name__)
 
     async def _connect_aws(self):
