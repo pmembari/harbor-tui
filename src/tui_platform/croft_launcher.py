@@ -224,7 +224,8 @@ def configure_croft_theme(executable: str, environ=None) -> None:
         if not isinstance(prefs, dict):
             raise RuntimeError("Croft settings must be a JSON object.")
 
-    if not manifest_file.is_file():
+    first_install = not manifest_file.is_file()
+    if first_install:
         # Keep the original JSON only briefly: Croft installs its generated
         # extension.toml in the same persistent user config directory.
         request = Request(
@@ -264,9 +265,9 @@ def configure_croft_theme(executable: str, environ=None) -> None:
         if not manifest_file.is_file():
             raise RuntimeError("Croft theme importer did not create its manifest.")
 
-    # Existing preferences belong to the user. Only set a default when
-    # no theme was previously selected; don't clobber any other setting.
-    if not prefs.get("theme"):
+    # On first theme installation, choose the requested theme even if the
+    # earlier Croft default was saved. Later launches respect user choices.
+    if first_install or not prefs.get("theme"):
         prefs["theme"] = CROFT_THEME_ID
         config_file.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
