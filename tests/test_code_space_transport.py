@@ -144,3 +144,46 @@ def test_editor_frame_pipeline_has_bounded_latest_frame_and_hidden_pause():
     assert "asyncio.create_task(self._capture_after_input())" in source
     assert "editor.pause_rendering()" in workspace
     assert "views.first().request_capture" in workspace
+
+
+def test_input_transport_recovers_after_transient_keyboard_failure():
+    async def scenario():
+        page = FakePage()
+        original = page.keyboard.press
+        attempts = 0
+
+        async def flaky(key):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("temporary browser connection issue")
+            await original(key)
+
+        page.keyboard.press = flaky
+        dispatcher = InputDispatcher(page, lambda: None)
+        dispatcher.send("key", "Control+p")
+        dispatcher.send("text", "kept")
+        dispatcher.send("key", "Enter")
+        await asyncio.sleep(.08)
+        await dispatcher.close()
+        assert ("text", "kept") in page.actions
+        assert ("key", "Enter") in page.actions
+    asyncio.run(scenario())
+
+
+def test_screencast_failure_is_reported_for_screenshot_fallback():
+    async def scenario():
+        page = FakePage()
+
+        async def unsupported(name, params=None):
+            if name == "Page.startScreencast":
+                raise RuntimeError("CDP screencast unsupported")
+            page.session.commands.append((name, params))
+
+        page.session.send = unsupported
+        stream = CDPFrameStream(page, lambda _image: None)
+        assert not await stream.start(400, 200)
+        assert not stream.started
+        await stream.close()
+        assert page.session.detached
+    asyncio.run(scenario())
