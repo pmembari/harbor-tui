@@ -7,6 +7,7 @@ the original accessible Textual buttons remain visible and functional.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -73,6 +74,23 @@ BUTTON_SETS = {
         ("stac-back", "Back", "arrow-left", "utility"),
         ("stac-undo", "Undo", "undo", "utility"),
         ("stac-close", "Close", "close", "utility"),
+    ),
+    "s3": (
+        ("back", "Back", "arrow-left", "utility"),
+        ("refresh", "Refresh", "refresh", "utility"),
+        ("preview-file", "Preview", "eye", "primary"),
+        ("preview-full", "Full image", "maximize", "utility"),
+        ("commands", "Commands", "zap", "utility"),
+        ("terminal-toggle", "Terminal", "container", "utility"),
+        ("stop-operations", "Stop", "close", "utility"),
+    ),
+    "harbor": (
+        ("harbor-back", "Back", "arrow-left", "utility"),
+        ("harbor-refresh", "Refresh", "refresh", "utility"),
+        ("manage", "Operations", "settings", "utility"),
+        ("tree", "Registry tree", "layers", "utility"),
+        ("reconnect", "Reconnect", "refresh", "utility"),
+        ("new-connection", "Connection", "shield", "utility"),
     ),
     "auth": (
         ("auth-connect", "Connect", "check", "primary"),
@@ -184,6 +202,10 @@ window.toolbarSet=next=>{
   b.classList.toggle("active",target===state.active);
   b.classList.toggle("open",id==="auth-toggle"?!!state.auth:id==="context-actions"?!!state.actions:id==="stac-auth"?!!state.stacAuth:false);
   b.disabled=!!(state.disabled&&state.disabled.includes(id));
+  if(state.labels&&state.labels[id]){
+   b.querySelector(".caption").textContent=state.labels[id];
+   b.title=state.labels[id];
+  }
  }
  const status=document.getElementById("status");
  if(status){
@@ -221,6 +243,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
     ChromiumControlStrip > #chromium-control-frame { height: 3; min-height: 3; width: 100%; }
     #stac-toolbar ChromiumControlStrip { width: 1fr; min-width: 32; }
     #auth-panel ChromiumControlStrip { width: 100%; }
+    #toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
+    #harbor-toolbar .command-row ChromiumControlStrip { width: 1fr; min-width: 26; }
     """
 
     def __init__(self, owner, group="top", **kwargs):
@@ -238,6 +262,8 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self._pressed = None
         self._hover_point = None
         self._pending_state = None
+        self._last_native_state = None
+        self._runtime = None
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
@@ -257,7 +283,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
 
     def update_state(self, **state):
         """Pass only non-sensitive UI state; no endpoint or credentials."""
-        self._pending_state = state
+        self._pending_state = {**(self._pending_state or {}), **state}
 
     def _native_buttons(self):
         for control, _, _, _ in BUTTON_SETS[self.group]:
@@ -273,10 +299,30 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
 
     async def start(self):
         try:
-            from playwright.async_api import async_playwright
-            self.driver = await async_playwright().start()
-            self.browser = await self.driver.chromium.launch(headless=True)
-            self.page = await self.browser.new_page(viewport={"width":840, "height":44}, device_scale_factor=1)
+            # All control strips share one browser and independent DOM pages.
+            runtime = getattr(self.app, "_chromium_controls_runtime", None)
+            if runtime is None:
+                runtime = {"lock": asyncio.Lock(), "driver": None,
+                           "browser": None, "pages": 0, "error": False}
+                self.app._chromium_controls_runtime = runtime
+            self._runtime = runtime
+            async with runtime["lock"]:
+                if runtime["error"]:
+                    raise RuntimeError("Chromium controls unavailable")
+                if runtime["browser"] is None:
+                    from playwright.async_api import async_playwright
+                    driver = await async_playwright().start()
+                    try:
+                        browser = await driver.chromium.launch(headless=True)
+                    except Exception:
+                        await driver.stop()
+                        runtime["error"] = True
+                        raise
+                    runtime["driver"] = driver
+                    runtime["browser"] = browser
+                self.browser = runtime["browser"]
+                self.page = await self.browser.new_page(viewport={"width":840, "height":44}, device_scale_factor=1)
+                runtime["pages"] += 1
             await self.page.set_content(render_html(self.group), wait_until="domcontentloaded")
             if not self.is_mounted:
                 return
@@ -312,6 +358,13 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             if resized:
                 await self.page.set_viewport_size({"width":size[0], "height":size[1]})
                 self.viewport = size
+            native_state = {
+                "disabled": [button.id for button in self._native_buttons() if button.disabled],
+                "labels": {button.id: button.label.plain for button in self._native_buttons()},
+            }
+            if native_state != self._last_native_state:
+                self._pending_state = {**(self._pending_state or {}), **native_state}
+                self._last_native_state = native_state
             if self._pending_state is not None:
                 await self.page.evaluate("(s)=>window.toolbarSet(s)", self._pending_state)
                 self._pending_state = None
@@ -404,24 +457,30 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         await self.page.evaluate("window.toolbarDirty=true")
 
     async def _close_browser(self):
+        runtime = self._runtime
         if self.page is not None:
             try:
                 await self.page.close()
             except Exception:
                 pass
             self.page = None
-        if self.browser is not None:
-            try:
-                await self.browser.close()
-            except Exception:
-                pass
-            self.browser = None
-        if self.driver is not None:
-            try:
-                await self.driver.stop()
-            except Exception:
-                pass
-            self.driver = None
+            if runtime is not None:
+                async with runtime["lock"]:
+                    runtime["pages"] = max(0, runtime["pages"] - 1)
+                    if runtime["pages"] == 0:
+                        browser, driver = runtime["browser"], runtime["driver"]
+                        runtime["browser"] = runtime["driver"] = None
+                        if browser is not None:
+                            try:
+                                await browser.close()
+                            except Exception:
+                                pass
+                        if driver is not None:
+                            try:
+                                await driver.stop()
+                            except Exception:
+                                pass
+        self.browser = self.driver = None
 
     async def on_unmount(self):
         await self._close_browser()
