@@ -23,8 +23,6 @@ tasks:
     cmds:
       - python -m pip install -e '.[stac-gui]'
       - python -m playwright install chromium
-    status:
-      - python -c "import tui_platform, playwright; from shutil import which; assert which('tui-platform')"
 
   run:
     desc: Start TUI Platform in the current terminal (prefer Kitty)
