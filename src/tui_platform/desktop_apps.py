@@ -37,15 +37,25 @@ class DesktopPicker(VerticalScroll):
         self.apps = discover_apps()
     def compose(self):
         yield Static("Installed applications | Select to dock")
-        yield Input(placeholder="Search applications",id="desktop-search")
+        yield Input(placeholder="Search name, executable or application ID",id="desktop-search")
+        yield Static(f"{len(self.apps)} installed applications", id="desktop-count")
         yield Button("Visual Studio Code (default)",id="desktop-default")
         for i, app in enumerate(self.apps):
             yield Button(app[0],id=f"desktop-app-{i}")
         yield Button("Cancel",id="desktop-cancel")
+    def on_mount(self):
+        self.query_one("#desktop-search",Input).focus()
     def on_input_changed(self,event):
         if event.input.id == "desktop-search":
+            terms=event.value.casefold().split()
+            count=0
             for i,app in enumerate(self.apps):
-                self.query_one(f"#desktop-app-{i}").display = event.value.casefold() in app[0].casefold()
+                haystack=" ".join([app[0],*app[1],app[2],app[3]]).casefold()
+                match=all(term in haystack for term in terms)
+                self.query_one(f"#desktop-app-{i}").display=match
+                count+=int(match)
+            self.query_one("#desktop-count",Static).update(f"{count} matching applications")
+            self.query_one("#desktop-default").display=all(t in "visual studio code vscode default" for t in terms)
     async def on_button_pressed(self,event):
         key=event.button.id or ""
         if not key.startswith("desktop-"):
