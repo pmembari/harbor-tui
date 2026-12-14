@@ -132,3 +132,14 @@ def test_both_images_upgrade_setuptools_and_kitty_checks_nested_packages():
     kitty = (root / "Dockerfile.kitty").read_text()
     assert 'find "$server_root" -type f -path "*/node_modules/$name/package.json"' in kitty
     assert "Patched code-server dependencies verified" in kitty
+
+
+def test_code_server_patched_before_copy_to_runtime():
+    docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
+    assert "FROM patched-node AS code-server-patched" in docker
+    assert "COPY --from=code-server-patched /usr/local/lib/" in docker
+    assert "COPY --from=code-server-patched /usr/local/bin/" in docker
+    assert "COPY --from=code-server-patched /opt/secure-node/node_modules/" in docker
+    runtime = docker.rsplit("FROM ${ROCKY_IMAGE}", 1)[1]
+    assert "install-code-server.sh" not in runtime
+    assert "ln -s" not in runtime
