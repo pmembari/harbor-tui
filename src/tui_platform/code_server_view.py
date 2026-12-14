@@ -177,7 +177,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                 self.viewport = size
                 await self.page.set_viewport_size({"width": size[0], "height": size[1]})
                 force = True
-            raw = await self.page.screenshot(type="jpeg", quality=76, timeout=6000)
+            raw = await self.page.screenshot(type="png", timeout=6000)
             digest = hashlib.blake2b(raw, digest_size=16).digest()
             if force or digest != self.digest:
                 frame.image = Image.open(io.BytesIO(raw)).copy()
