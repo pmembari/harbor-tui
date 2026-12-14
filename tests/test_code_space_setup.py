@@ -64,3 +64,43 @@ def test_code_space_setup_does_not_bootstrap_unrelated_environments():
     docker = (root / "Dockerfile.kitty").read_text()
     assert "'transpiler-mate'" in docker
     assert "/opt/venv/bin/python -m pip check" in docker
+
+
+def test_eoap_vsix_identifiers_match_upstream_extension_manifests():
+    from tui_platform.code_space_setup import EOAP_EXTENSION_IDS
+    assert EOAP_EXTENSION_IDS == {
+        "eoap-validator-vscode": "terradue.eoap-validator-vscode",
+        "cwl-metadata-editor": "terradue.cwl-metadata-editor",
+        "cwl-uml-viewer": "terradue.cwl-uml",
+    }
+
+
+def test_extension_installer_repairs_old_marker_and_checks_actual_inventory(tmp_path):
+    from unittest.mock import patch
+    from io import BytesIO
+    from tui_platform.code_space_setup import install_extensions, EXTENSIONS, EOAP_EXTENSION_IDS
+
+    root = tmp_path / "code-server"
+    root.mkdir()
+    (root / "eoap-extensions-v1.done").write_text("installed\n")
+    # Simulate the old marker with all marketplace extensions present but
+    # every EOAP VSIX missing. The new installer must repair those installs.
+    with patch("tui_platform.code_space_setup.configure_code_space"), \
+         patch("tui_platform.code_space_setup.user_data_dir", return_value=root), \
+         patch("tui_platform.code_space_setup.extensions_dir", return_value=root / "extensions"), \
+         patch("tui_platform.code_space_setup._installed_extensions", return_value=set(EXTENSIONS)), \
+         patch("tui_platform.code_space_setup._latest_vsix", return_value="https://example.invalid/release.vsix"), \
+         patch("tui_platform.code_space_setup.urlopen", return_value=BytesIO(b"PK" + b"0" * 25)), \
+         patch("tui_platform.code_space_setup._run_extension_command") as install:
+        assert install_extensions("/usr/bin/code-server") == []
+    assert install.call_count == len(EOAP_EXTENSION_IDS)
+    assert (root / "eoap-extensions-v2.done").is_file()
+
+
+def test_code_space_tools_are_available_inside_editor_terminal(tmp_path):
+    from tui_platform.code_space_setup import code_space_tools_bin
+    assert code_space_tools_bin(tmp_path) == (
+        tmp_path / ".local/share/tui-platform/code-space-tools/bin"
+    )
+    source = (Path(__file__).parents[1] / "src/tui_platform/code_server_view.py").read_text()
+    assert 'env["PATH"] = str(code_space_tools_bin())' in source
