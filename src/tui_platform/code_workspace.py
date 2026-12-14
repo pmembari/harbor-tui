@@ -169,6 +169,8 @@ class CodeWorkspace(Vertical):
     def compose(self):
         yield Static("Code | Local files and STAC context")
         with Horizontal():
+            yield Button("Stream IDE", id="code-stream")
+            yield Select([("VS Code","code"),("Antigravity","antigravity"),("VSCodium","codium")], value="code", allow_blank=False, id="code-stream-ide")
             yield Button("Neovim", id="code-neovim")
             yield Button("Code Desktop", id="code-desktop")
             yield Button("Install code-server", id="code-server-install")
@@ -552,7 +554,15 @@ class CodeWorkspace(Vertical):
         event.stop()
         try:
             editor = self.query_one(TextArea)
-            if key in ("code-server-install", "code-server-open"):
+            if key == "code-stream":
+                from .ide_stream import IDEStream
+                root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
+                if not root.is_dir():
+                    raise ValueError("Choose an existing project directory.")
+                if editor.text != self.saved_text:
+                    raise ValueError("Save current edits before streaming an IDE.")
+                self.app.push_screen(IDEStream(str(self.query_one("#code-stream-ide", Select).value), root))
+            elif key in ("code-server-install", "code-server-open"):
                 self.run_worker(self.ensure_code_server(), group="code-server-setup", exclusive=False)
             elif key in ("code-neovim", "code-desktop", "code-agent"):
                 self.launch_ide(key.removeprefix("code-"))
