@@ -1,24 +1,17 @@
-"""Transparent, pixel-rendered, Chromium-style map controls.
+"""Compact transparent map navigation painted onto the actual map image.
 
-The widget shares the existing STAC navigation state. It creates no browser,
-desktop window, network request, or independent map camera.
+The navigational hitboxes are defined in the same pixel coordinates as the
+drawn controls. No extra Textual image widget, browser, or background panel.
 """
 from __future__ import annotations
 
 from PIL import Image, ImageDraw, ImageFont
-from textual.containers import Vertical
-from textual.widgets import Static
 
-WIDTH, HEIGHT = 216, 388
-BUTTONS = {
-    "up": (108, 65, 20),
-    "left": (62, 110, 20),
-    "fit": (108, 110, 20),
-    "right": (154, 110, 20),
-    "down": (108, 155, 20),
-    "minus": (79, 212, 24),
-    "plus": (137, 212, 24),
-}
+WIDTH, HEIGHT = 112, 214
+OFFSET = (12, 12)
+CENTER = (56, 49)
+SLIDER_TOP, SLIDER_BOTTOM = 160, 191
+ZOOM_X = 56
 
 
 def _font(size):
@@ -31,165 +24,80 @@ def _font(size):
     return ImageFont.load_default()
 
 
-def artwork(percent: int, step: float) -> Image.Image:
-    """Return a transparent RGBA control image, without a panel background."""
-    picture = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(picture)
-    draw.text((108, 9), "N", fill="#54e9df", font=_font(23), anchor="mt",
-              stroke_width=1, stroke_fill="#183741")
-    for action, (cx, cy, radius) in BUTTONS.items():
-        draw.rounded_rectangle((cx-radius-2, cy-radius-2, cx+radius+2, cy+radius+2),
-                               radius=12, fill=(225, 238, 244, 45))
-        draw.rounded_rectangle((cx-radius, cy-radius, cx+radius, cy+radius),
-                               radius=11, fill=(19, 32, 43, 244),
-                               outline=(173, 206, 219, 225), width=2)
-        if action in ("up", "down", "left", "right"):
-            if action == "up":
-                pts = [(cx-9,cy+4),(cx,cy-5),(cx+9,cy+4)]
-            elif action == "down":
-                pts = [(cx-9,cy-4),(cx,cy+5),(cx+9,cy-4)]
-            elif action == "left":
-                pts = [(cx+4,cy-9),(cx-5,cy),(cx+4,cy+9)]
-            else:
-                pts = [(cx-4,cy-9),(cx+5,cy),(cx-4,cy+9)]
-            draw.line(pts, fill="#ecf8fa", width=5, joint="curve")
-        elif action == "fit":
-            draw.rectangle((cx-9,cy-9,cx+9,cy+9),outline="#dff6f7",width=2)
-            draw.ellipse((cx-3,cy-3,cx+3,cy+3),fill="#5eead4")
-        else:
-            draw.line((cx-10,cy,cx+10,cy),fill="#f0f9fc",width=5)
-            if action == "plus":
-                draw.line((cx,cy-10,cx,cy+10),fill="#f0f9fc",width=5)
-    draw.text((108, 253), "Step° " + f"{step:g}", anchor="mm",
-              font=_font(17), fill="#f3f8fc", stroke_width=1, stroke_fill="#254250")
-    draw.line((108,285,108,350),fill="#effaff",width=4)
-    draw.line((108,285,108,350),fill="#263845",width=1)
-    y = round(350 - max(0,min(100,percent))*65/100)
-    draw.ellipse((99,y-9,117,y+9),fill="#132b34",outline="#dcecf4",width=2)
-    draw.ellipse((102,y-6,114,y+6),fill="#40ece0")
-    draw.text((108, 372), f"{percent}%", anchor="mm", font=_font(17),
-              fill="#f3f8fc", stroke_width=1, stroke_fill="#254250")
-    return picture
+def artwork(percent: int, step: float = 5) -> Image.Image:
+    """Render the approved compass, split zoom button and slim zoom slider."""
+    image = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    cx, cy = CENTER
+    draw.text((cx, 4), "N", fill="#123d49", font=_font(14),
+              anchor="mt", stroke_width=1, stroke_fill="#dff9f6")
+    draw.ellipse((cx-29,cy-29,cx+29,cy+29), fill=(19,34,44,243),
+                 outline=(174,207,218,240), width=2)
+    draw.ellipse((cx-10,cy-10,cx+10,cy+10),fill="#2c414b",
+                 outline="#658692",width=1)
+    for points in [
+        [(cx-5,cy-14),(cx,cy-22),(cx+5,cy-14)],
+        [(cx-5,cy+14),(cx,cy+22),(cx+5,cy+14)],
+        [(cx-14,cy-5),(cx-22,cy),(cx-14,cy+5)],
+        [(cx+14,cy-5),(cx+22,cy),(cx+14,cy+5)],
+    ]:
+        draw.line(points,fill="#f3fbff",width=2,joint="curve")
+    draw.ellipse((cx-3,cy-3,cx+3,cy+3),outline="#5eead4",width=2)
+
+    # A single compact pill avoids terminal-cell borders and clipped glyphs.
+    draw.rounded_rectangle((36,91,76,151),radius=10,fill=(19,34,44,245),
+                           outline=(173,205,217,235),width=2)
+    draw.line((38,121,74,121),fill="#617681",width=2)
+    draw.line((47,106,65,106),fill="#eaf7f9",width=3)
+    draw.line((56,97,56,115),fill="#eaf7f9",width=3)
+    draw.line((47,137,65,137),fill="#eaf7f9",width=3)
+
+    draw.line((ZOOM_X,SLIDER_TOP,ZOOM_X,SLIDER_BOTTOM),
+              fill="#173440",width=5)
+    y = round(SLIDER_BOTTOM - max(1,min(100,percent)) *
+              (SLIDER_BOTTOM-SLIDER_TOP) / 100)
+    draw.line((ZOOM_X,y,ZOOM_X,SLIDER_BOTTOM),fill="#2dbbb8",width=4)
+    draw.ellipse((ZOOM_X-7,y-7,ZOOM_X+7,y+7),
+                 fill="#153440",outline="#dff6f7",width=2)
+    draw.ellipse((ZOOM_X-4,y-4,ZOOM_X+4,y+4),fill="#5eead4")
+    draw.text((cx,204),f"{percent}%",font=_font(11),anchor="mm",
+              fill="#123d49",stroke_width=1,stroke_fill="#e4f8fa")
+    return image
 
 
-class StacNavGraphic(Vertical, can_focus=True):
-    """Single illustrated overlay: no opaque Textual buttons or input borders."""
+def compose(image: Image.Image, percent: int, step: float = 5) -> Image.Image:
+    """Draw controls in map pixels; keep the geographic image metadata."""
+    art = artwork(percent, step)
+    base = image.convert("RGBA")
+    if image.width < WIDTH+OFFSET[0] or image.height < HEIGHT+OFFSET[1]:
+        return image
+    base.alpha_composite(art,OFFSET)
+    result = base.convert("RGB")
+    result.info.update(image.info)
+    return result
 
-    DEFAULT_CSS = """
-    StacNavGraphic { layer: navigation; dock: left; width: 16; height: 15;
-        margin: 1 0 0 1; background: transparent; border: none; padding: 0; }
-    StacNavGraphic #stac-nav-image { width: 100%; height: 100%; background: transparent; }
-    """
 
-    def __init__(self, owner, **kwargs):
-        super().__init__(**kwargs)
-        self.owner = owner
-        self._pressed = None
-        self._last = None
+def hit_test(x: float, y: float):
+    """Return one navigation action, or None for transparent map pixels."""
+    x-=OFFSET[0]
+    y-=OFFSET[1]
+    cx,cy=CENTER
+    dx,dy=x-cx,y-cy
+    radius=(dx*dx+dy*dy)**.5
+    if radius <= 29:
+        if radius < 10:
+            return "fit"
+        if abs(dx)>abs(dy):
+            return "right" if dx>0 else "left"
+        return "down" if dy>0 else "up"
+    if 36 <= x <= 76 and 91 <= y <= 151:
+        return "plus" if y < 121 else "minus"
+    if 42 <= x <= 70 and SLIDER_TOP-6 <= y <= SLIDER_BOTTOM+6:
+        return "slider"
+    return None
 
-    def compose(self):
-        from .aws.app import TGPImage, SixelImage, native_backend
-        backend = native_backend()
-        kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
-        if kind is None:
-            yield Static("Map arrows: keyboard arrows, +/- to zoom", id="stac-nav-image")
-        else:
-            yield kind(artwork(self.owner.map_percent, self._step()), id="stac-nav-image")
 
-    def _step(self):
-        try:
-            from textual.widgets import Input
-            return float(self.owner.query_one("#stac-pan-step", Input).value)
-        except (ValueError, LookupError):
-            return 5.0
-
-    def on_mount(self):
-        self.set_interval(0.25, self.sync)
-
-    def sync(self):
-        state = (self.owner.map_percent, self._step())
-        if state == self._last:
-            return
-        self._last = state
-        frame = self.query_one("#stac-nav-image")
-        if hasattr(frame, "image"):
-            frame.image = artwork(*state)
-
-    def _point(self, event):
-        r = self.query_one("#stac-nav-image").content_region
-        if not r.width or not r.height:
-            return None
-        x = (event.screen_x-r.x)*WIDTH/r.width
-        y = (event.screen_y-r.y)*HEIGHT/r.height
-        return x, y
-
-    def _target(self, point):
-        if point is None:
-            return None
-        x,y = point
-        if 277 <= y <= 359 and 92 <= x <= 124:
-            return "slider"
-        if 239 <= y <= 270 and 55 <= x <= 160:
-            return "step"
-        for action,(cx,cy,radius) in BUTTONS.items():
-            if abs(x-cx)<=radius+2 and abs(y-cy)<=radius+2:
-                return action
-        return None
-
-    def _set_slider(self, point):
-        if point is not None:
-            y=max(285,min(350,point[1]))
-            self.owner.map_percent = max(1,min(100,round((350-y)*100/65)))
-            self.sync()
-
-    def on_mouse_down(self, event):
-        if event.button != 1:
-            return
-        point = self._point(event)
-        target = self._target(point)
-        if target is None:
-            return
-        event.stop()
-        self.focus()
-        self._pressed = target
-        if target == "slider":
-            self._initial = self.owner.map_percent
-            self.owner._remember()
-            self.capture_mouse()
-            self._set_slider(point)
-
-    def on_mouse_move(self, event):
-        if self._pressed == "slider":
-            event.stop()
-            self._set_slider(self._point(event))
-
-    def on_mouse_up(self, event):
-        target = self._pressed
-        if not target:
-            return
-        event.stop()
-        self._pressed = None
-        if target == "slider":
-            self.release_mouse()
-            self._set_slider(self._point(event))
-            if self.owner.map_percent != self._initial:
-                self.owner._refresh_map_view()
-        elif self._target(self._point(event)) == target:
-            if target == "step":
-                from textual.widgets import Input
-                field = self.owner.query_one("#stac-pan-step", Input)
-                field.value = str(int(self._step()) % 5 + 1)
-                self.sync()
-            else:
-                self.owner._remember()
-                self.owner._map_action(target)
-
-    def on_key(self, event):
-        actions = {"up":"up","down":"down","left":"left","right":"right",
-                   "+":"plus","-":"minus","f":"fit"}
-        action = actions.get(event.key)
-        if action:
-            event.stop()
-            event.prevent_default()
-            self.owner._remember()
-            self.owner._map_action(action)
+def slider_percent(y: float) -> int:
+    local = max(SLIDER_TOP,min(SLIDER_BOTTOM,y-OFFSET[1]))
+    return max(1,min(100,round(
+        (SLIDER_BOTTOM-local)*100/(SLIDER_BOTTOM-SLIDER_TOP))))
