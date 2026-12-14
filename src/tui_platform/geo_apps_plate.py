@@ -1,49 +1,76 @@
-"""Subtle, noninteractive geospatial plate for the Apps launcher.
+"""Full-color background painting for the Apps gallery.
 
-A terminal-native cartographic texture avoids image downloads or a graphics
-overlay that might intercept icon clicks. The icon grid renders above it.
+The image is drawn as the scrolling surface's own content, not an extra
+layout child. This prevents the wallpaper from pushing app icons off-screen.
+The half-block fallback reproduces the source image's actual colors; it is
+not a synthetic dotted or contour texture.
 """
 from __future__ import annotations
 
-import math
+import os
+from pathlib import Path
 
+from PIL import Image, ImageOps
 from rich.text import Text
-from textual.widgets import Static
+from rich.style import Style
+from textual.containers import VerticalScroll
 
 
-class GeoAppsPlate(Static):
+def wallpaper_path():
+    name = os.environ.get("TUI_APPS_BACKGROUND")
+    if name:
+        path = Path(name).expanduser()
+        return path if path.is_file() else None
+    for base in (Path.cwd(), Path(__file__).resolve().parents[2]):
+        path = base / "assets" / "apps-background.webp"
+        if path.is_file():
+            return path
+    return None
+
+
+class GeoAppsScroll(VerticalScroll):
+    """Render the user's exact image behind transparent, clickable icon tiles."""
+
     DEFAULT_CSS = """
-    GeoAppsPlate {
-        dock: top;
-        width: 100%;
-        height: 100%;
-        layer: cartography;
-        background: #0b1420;
-        color: #1d3442;
+    GeoAppsScroll {
+        height: 1fr;
+        min-height: 8;
+        overflow-x: hidden;
+        overflow-y: auto;
+        background: #071516;
     }
     """
 
-    def render(self) -> Text:
-        width = max(0, min(self.size.width, 240))
-        height = max(0, min(self.size.height, 100))
-        if not width or not height:
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._background_key = None
+        self._background_visual = None
+
+    def render(self):
+        path = wallpaper_path()
+        width = min(max(self.size.width, 0), 300)
+        height = min(max(self.size.height, 0), 120)
+        if path is None or width == 0 or height == 0:
             return Text("")
-        output = Text(no_wrap=True, overflow="crop")
-        for y in range(height):
-            for x in range(width):
-                # Gentle, deterministic pseudo-isolines, geographic graticule
-                # and scattered map vertices. Keep contrast low behind labels.
-                relief = (math.sin(x * 0.078 + math.sin(y * .095) * 1.5)
-                          + .65 * math.cos(y * .145 + x * .027)
-                          + .38 * math.sin((x + y) * .054))
-                isoline = abs(relief * 4 - round(relief * 4)) < .07
-                graticule = (x % 28 == 0 or y % 13 == 0)
-                if isoline:
-                    output.append("·", style="#2d5360")
-                elif graticule:
-                    output.append("·", style="#19313e")
-                else:
-                    output.append(" ", style="#0b1420")
-            if y + 1 < height:
-                output.append("\n")
-        return output
+        try:
+            state = (str(path), path.stat().st_mtime_ns, width, height)
+            if state == self._background_key:
+                return self._background_visual
+            with Image.open(path) as source:
+                image = ImageOps.fit(source.convert("RGB"), (width, height * 2),
+                                    method=Image.Resampling.LANCZOS)
+            pixels = image.load()
+            visual = Text(no_wrap=True, overflow="crop")
+            for y in range(height):
+                for x in range(width):
+                    top = pixels[x, y * 2]
+                    bottom = pixels[x, y * 2 + 1]
+                    visual.append("▀", style=Style(color=f"rgb({top[0]},{top[1]},{top[2]})",
+                                                   bgcolor=f"rgb({bottom[0]},{bottom[1]},{bottom[2]})"))
+                if y + 1 < height:
+                    visual.append("\n")
+            self._background_key = state
+            self._background_visual = visual
+            return visual
+        except (OSError, ValueError):
+            return Text("")
