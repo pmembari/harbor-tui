@@ -111,6 +111,7 @@ class HarborPane(Vertical):
             yield Static("Harbor / Projects", id="breadcrumb", markup=False)
             yield Static("Not connected — open Authentication above.", id="connection", markup=False)
             with Horizontal(classes="command-row"):
+                yield ChromiumControlStrip(self, group="harbor", id="chromium-harbor-controls")
                 yield Button("Back", id="harbor-back")
                 yield Button("Refresh", id="harbor-refresh")
                 yield Button("Platform operations", id="manage")
