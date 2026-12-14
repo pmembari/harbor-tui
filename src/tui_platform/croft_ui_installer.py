@@ -16,7 +16,7 @@ import tempfile
 import threading
 from urllib.request import urlopen
 
-UI_TAG = "croft-ui-v0.2.258-r2"
+UI_TAG = "croft-chromium-ui-v0.2.264-r1"
 UI_RELEASE = (
     "https://github.com/pmembari/tui-platform/releases/download/" + UI_TAG
 )
@@ -54,9 +54,15 @@ def ui_executable(environ=None) -> str | None:
     if env.get("TUI_PLATFORM_CROFT_UI_BIN"):
         return None
     home = Path(env.get("HOME") or Path.home())
-    previous = home / ".local" / "share" / "tui-platform" / "croft-ui" / "croft"
-    if previous.is_file() and os.access(previous, os.X_OK):
-        return str(previous)
+    root = home / ".local" / "share" / "tui-platform" / "croft-ui"
+    # Preserve the last successfully installed release when offline or while
+    # the new Rust build is pending; never overwrite a user-supplied Croft.
+    for previous in (
+        root / "croft-ui-v0.2.258-r2" / "croft",
+        root / "croft",
+    ):
+        if previous.is_file() and os.access(previous, os.X_OK):
+            return str(previous)
     return None
 
 
@@ -75,7 +81,7 @@ def install_ui(progress=None, environ=None) -> str:
         archive_path = None
         binary_path = None
         try:
-            notify("Checking custom Croft Extensions release…", 8)
+            notify("Checking Croft Chromium-style workbench release…", 8)
             with urlopen(prefix + "/SHA256SUMS", timeout=20) as response:
                 manifest = response.read(64 * 1024 + 1)
             if len(manifest) > 64 * 1024:
@@ -94,7 +100,7 @@ def install_ui(progress=None, environ=None) -> str:
                 dir=destination.parent, prefix=".croft-ui-archive-", delete=False,
             ) as staged:
                 archive_path = Path(staged.name)
-                notify("Downloading custom Croft Extensions UI…", 15)
+                notify("Downloading Croft native Chromium-style controls…", 15)
                 with urlopen(prefix + "/" + archive_name, timeout=60) as response:
                     total = 0
                     while True:
@@ -108,7 +114,7 @@ def install_ui(progress=None, environ=None) -> str:
                         staged.write(block)
             if checksum.hexdigest() != expected:
                 raise RuntimeError("Custom Croft release SHA-256 mismatch.")
-            notify("Installing verified Croft Extensions UI…", 90)
+            notify("Installing verified Croft icon workbench…", 90)
             with tarfile.open(archive_path, "r:gz") as archive:
                 name = "croft-x86_64-unknown-linux-musl/croft"
                 try:
@@ -135,7 +141,7 @@ def install_ui(progress=None, environ=None) -> str:
             binary_path.chmod(0o755)
             os.replace(binary_path, destination)
             binary_path = None
-            notify("Custom Croft Extensions UI installed.", 100)
+            notify("Croft icon workbench installed.", 100)
             return str(destination)
         finally:
             for path in (archive_path, binary_path):
