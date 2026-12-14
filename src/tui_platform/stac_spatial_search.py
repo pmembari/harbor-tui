@@ -123,3 +123,100 @@ async def geocode_place(query, *, client=None):
         label = str(item.get("display_name", query)).strip()[:130]
         return {"bbox": box, "label": label}
     raise ValueError("Place not found; try a different name or enter coordinates")
+
+# Mission launch is only a fallback when a STAC collection does not advertise
+# its actual temporal extent. Actual collection intervals take precedence.
+MISSION_LAUNCHES = {
+    "sentinel-1": "2014-04-03",
+    "sentinel-2": "2015-06-23",
+    "sentinel-3": "2016-02-16",
+    "sentinel-5p": "2017-10-13",
+    "sentinel-5": "2017-10-13",
+}
+
+
+def mission_start(collection_id):
+    label = str(collection_id or "").strip().lower().replace("_", "-")
+    for mission, launched in MISSION_LAUNCHES.items():
+        if label == mission or label.startswith(mission + "-"):
+            return launched
+    return None
+
+
+def collection_date_bounds(collection, *, today=None):
+    """Return (earliest, latest, source) ISO days from a STAC Collection.
+
+    A null interval end means that the catalog has no declared upper limit;
+    the UI caps such intervals at today's date. This is coverage *extent*,
+    not a guarantee of acquisitions on each intervening day.
+    """
+    if today is None:
+        today = date.today()
+    if not isinstance(collection, dict):
+        return None
+    temporal = (collection.get("extent") or {}).get("temporal") or {}
+    intervals = temporal.get("interval") or []
+    starts, ends = [], []
+    has_open_end = False
+    for interval in intervals:
+        if not isinstance(interval, (list, tuple)) or len(interval) != 2:
+            continue
+        begin, finish = interval
+        if begin:
+            try:
+                starts.append(date.fromisoformat(str(begin)[:10]))
+            except ValueError:
+                pass
+        if finish:
+            try:
+                ends.append(date.fromisoformat(str(finish)[:10]))
+            except ValueError:
+                pass
+        else:
+            has_open_end = True
+    if starts:
+        first = min(starts)
+        last = today if has_open_end or not ends else min(today, max(ends))
+        if first <= last:
+            return first.isoformat(), last.isoformat(), "STAC collection extent"
+    launched = mission_start(collection.get("id") or collection.get("collection"))
+    if launched and date.fromisoformat(launched) <= today:
+        return launched, today.isoformat(), "Mission launch fallback"
+    return None
+
+
+def calendar_date_bounds(collections, *, today=None):
+    """Combine selected collection extents; report source of the limits."""
+    if today is None:
+        today = date.today()
+    bounds = [collection_date_bounds(c, today=today) for c in collections]
+    bounds = [b for b in bounds if b]
+    if bounds:
+        first = min(b[0] for b in bounds)
+        last = max(b[1] for b in bounds)
+        source = ("STAC collection extent" if all(b[2] == "STAC collection extent" for b in bounds)
+                  else "STAC extent / mission fallback")
+        return {"min": first, "max": last, "source": source}
+    # Without a collection there is no evidence for a mission-specific limit.
+    return {"min": "1972-07-23", "max": today.isoformat(),
+            "source": "No collection extent: broad historical selection"}
+
+
+def parse_calendar_dates(mode, current):
+    """Convert existing STAC datetime forms to editable ISO calendar dates."""
+    current = str(current or "").strip()
+    if mode == "multiple":
+        parts = current.split(",")
+    elif mode == "range":
+        parts = current.split("/")
+    else:
+        parts = [current]
+    days = []
+    for part in parts:
+        token = part.strip()[:10]
+        try:
+            if token:
+                days.append(date.fromisoformat(token).isoformat())
+        except ValueError:
+            continue
+    return sorted(set(days))[:31]
