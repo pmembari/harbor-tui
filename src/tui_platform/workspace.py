@@ -374,7 +374,7 @@ class PlatformWorkspace(AwsBrowser):
             from .toolbar_icons import platform_button
             backend = native_backend()
             image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
-            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage"), ("stac", "STAC"), ("code", "Code")):
+            for name, title in (("harbor", "Harbor"), ("aws", "S3 Storage"), ("stac", "STAC"), ("code", "Apps")):
                 if image_type is not None:
                     yield image_type(platform_button(name, name == self.active_platform), id="icon-" + name + "-platform")
                 button = Button(title, id="stac-open" if name == "stac" else name + "-platform")
@@ -384,7 +384,6 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
-            yield Button("Apps ▾", id="desktop-manager")
             yield Button("Actions ▾", id="context-actions")
             yield Button("Information", id="workspace-info")
             yield Button("Authentication ▾", id="auth-toggle")
@@ -556,7 +555,7 @@ class PlatformWorkspace(AwsBrowser):
             icons = self.query("#icon-" + name + "-platform")
             if icons:
                 icons.first().image = platform_button(name, name == self.active_platform)
-        self.query_one("#title-platform", Static).update("Code / Development" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#title-platform", Static).update("Apps / Desktop Workspace" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Connected" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Not connected"
@@ -565,7 +564,7 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
         if code:
-            self.query_one("#connection-badge", Static).update("Local Code")
+            self.query_one("#connection-badge", Static).update("Local Apps")
         elif stac:
             self.query_one("#connection-badge", Static).update("STAC")
         else:
@@ -748,7 +747,7 @@ class PlatformWorkspace(AwsBrowser):
 
     async def on_button_pressed(self, event):
         name = event.button.id
-        if name == "desktop-manager":
+        if name in ("desktop-manager", "code-platform"):
             event.stop()
             self.switch_platform("code")
             await self._load_code()
@@ -775,9 +774,6 @@ class PlatformWorkspace(AwsBrowser):
             return
         if name == "shortcut-settings":
             self.push_screen(ShortcutSettings())
-            return
-        if name == "code-platform":
-            self.switch_platform("code")
             return
         if name == "code-install":
             self.run_worker(self._install_code(), group="code-install", exclusive=True)
