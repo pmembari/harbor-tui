@@ -82,17 +82,23 @@ def icon_thumbnail(icon, home=None):
 
 
 def placeholder(name, *, code_space=False):
-    image = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), "#1765a6" if code_space else "#263f59")
+    # The user's desktop icons should float above the dark geospatial plate:
+    # never paint an opaque tile or a decorative rounded rectangle behind them.
+    image = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((2, 2, 61, 61), radius=13,
-                           outline="#55cce9" if code_space else "#526e81", width=2)
     if code_space:
-        draw.line([(32, 13), (13, 30), (32, 49)], fill="#e1faff", width=7, joint="curve")
-        draw.line([(34, 14), (52, 22), (52, 43), (34, 50)], fill="#8be7fa", width=5, joint="curve")
+        # Distinct recognizable editor glyph, without a solid-color backing.
+        draw.polygon([(34, 9), (57, 17), (57, 47), (34, 55),
+                      (34, 43), (46, 37), (46, 27), (34, 21)],
+                     fill="#28a8e8")
+        draw.line([(31, 14), (11, 32), (31, 50)], fill="#b9eeff", width=8,
+                  joint="curve")
+        draw.line([(46, 18), (46, 46)], fill="#8de1ff", width=5)
     else:
         letters = "".join(word[:1] for word in name.split()[:2]).upper() or "A"
-        draw.text((32, 32), letters, anchor="mm", fill="#edfaff",
-                  font=ImageFont.load_default(size=24))
+        draw.text((32, 32), letters, anchor="mm", fill="#d8eff7",
+                  stroke_width=1, stroke_fill="#317187",
+                  font=ImageFont.load_default(size=26))
     return image
 
 
