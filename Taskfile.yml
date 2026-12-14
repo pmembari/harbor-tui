@@ -53,9 +53,9 @@ tasks:
       - docker build -t harbor-tui:local .
 
   docker:build:
-    desc: Build Kitty TUI and embedded code-server (INSTALL_CODE_SERVER=true by default)
+    desc: Build Rocky Linux Kitty TUI and embedded code-server (INSTALL_CODE_SERVER=true by default)
     cmds:
-      - docker build --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:9-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
     desc: Install TUI Platform as the Kitty Docker image
@@ -70,4 +70,4 @@ tasks:
   docker:rebuild:
     desc: Rebuild the image without cached layers
     cmds:
-      - docker build --no-cache --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux:9-minimal"}} --build-arg INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER | default "true"}} --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
