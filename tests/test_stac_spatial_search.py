@@ -106,6 +106,10 @@ def test_single_screen_calendar_and_search_controls_are_connected():
                 assert browser.query_one("#stac-url", Input).value.startswith("https://")
                 assert browser.query_one("#stac-search").display is False
                 browser.query_one("#stac-search").display = True
+                from tui_platform.chromium_controls import ChromiumControlStrip
+                search_strip = browser.query_one("#chromium-stac-search-controls", ChromiumControlStrip)
+                assert search_strip.group == "stac_search"
+                assert not search_strip.display  # Textual fallback in CI
                 calendar = browser.query_one(StacDateCalendar)
                 calendar.open("multiple", "2026-07-04,2026-07-10")
                 assert calendar.display
