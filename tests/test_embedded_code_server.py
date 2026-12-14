@@ -34,3 +34,18 @@ def test_container_installs_code_server_and_uses_unprivileged_user():
     assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in docker
     assert "INSTALL_CODE_SERVER={{.INSTALL_CODE_SERVER" in task
     assert '/workspace' in task
+
+
+def test_apps_chooses_vscode_before_launching_embedded_editor():
+    source = (Path(__file__).parents[1] / "src/tui_platform/workspace.py").read_text()
+    assert 'id="apps-vscode"' in source
+    assert 'if name == "apps-vscode":' in source
+    assert 'self.run_worker(self._load_code(), group="code-load", exclusive=True)' in source
+    assert 'if target == "code":\n            self.run_worker(self._load_code()' not in source
+    assert 'id="code-install"' not in source
+
+
+def test_vscode_selector_does_not_use_legacy_microsoft_devcontainer_as_gui():
+    docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
+    assert "ARG INSTALL_CODE_SERVER=true" in docker
+    assert "microsoft/vscode-devcontainers" not in docker
