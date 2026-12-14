@@ -9,7 +9,9 @@ RUN python3.12 -m pip wheel --no-cache-dir --wheel-dir /wheels . && \
     python3.12 -m venv /opt/venv && \
     /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' 'setuptools>=84.1.0' && \
     /opt/venv/bin/pip install --no-index --find-links=/wheels tui-platform && \
-    /opt/venv/bin/pip check && /opt/venv/bin/harbor-tui --help
+    /opt/venv/bin/pip check && /opt/venv/bin/harbor-tui --help && \
+    /opt/venv/bin/python -m pip uninstall --yes pip && \
+    /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('pip') is None, 'pip must not ship in runtime'"
 
 FROM ${ROCKY_IMAGE} AS runtime
 # Optional desktop tools; headless builds can disable them.
