@@ -217,7 +217,7 @@ class PlatformWorkspace(AwsBrowser):
     #title-platform { display: none; width: 0; }
     #auth-toggle { min-width: 7; }
     #connection-badge { display: none; width: 0; }
-    #workspace-main { height: 1fr; }
+    #workspace-main { height: 1fr; background: #151d25; }
     #auth-panel { display: none; height: auto; max-height: 65%; overflow-y: auto;
                   background: #202b36; border: round #5eead4; padding: 0 2 1 2; }
     #auth-title { color: #5eead4; height: 1; text-style: bold; }
@@ -231,7 +231,7 @@ class PlatformWorkspace(AwsBrowser):
     #auth-key-row, #auth-secret-row, #auth-token-row { display: none; }
     #code-holder { height: 1fr; display: none; }
     #harbor-holder { height: 1fr; display: none; }
-    Screen { layers: base foreground foreground2 foreground3; }
+    Screen { layers: base foreground foreground2 foreground3; background: #151d25; }
     #toolbar { height: auto; }
     #bottom-panel { min-height: 4; dock: bottom; }
     #explorer-body { min-height: 0; }
