@@ -20,6 +20,8 @@ To remediate the December 2026 code-server Node advisories, the Kitty image now 
 
 **Build-only pip removal:** Trivy can read `pip/_vendor/bom.cdx.json`, a third-party SBOM that declares old `setuptools` versions even when the virtual environment has newer packages. Both Dockerfiles now run `pip check` before uninstalling pip in the build stage; the runtime environment retains installed application libraries but not pip or its embedded SBOM. This is a package-removal fix rather than a CVE ignore rule. The existing scoped, expiring exception for VS Code's built-in Markdown extension is unchanged.
 
+**Docker graphical UI parity:** The Kitty Docker image runs the same Chromium-generated SVG action widgets as the native `kitty --hold tui-platform` session. Do not set `TUI_PLATFORM_CONTAINER=1` to disable those graphics: the earlier Docker-only fallback was removed. The build performs a real headless Chromium launch and PNG capture smoke check; if runtime rendering fails, Textual controls remain the accessible fallback. To reduce final-image size, only Playwright's headless Chromium shell is installed (`--only-shell`), while browser-based controls, STAC map rendering and the embedded code-server use that shell. Python `.pyc` and `__pycache__` artifacts and build-only pip caches are removed in the builder. Multi-stage builds keep npm, OS compiler/install tools, full Chromium and unpatched code-server layers out of the runtime image.
+
 For the Docker image rendered through your host Kitty terminal:
 
 ```bash
