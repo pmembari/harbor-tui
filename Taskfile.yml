@@ -2,7 +2,6 @@ version: '3'
 
 vars:
   DOCKER_IMAGE: 'tui-platform:kitty'
-  INSTALL_VSCODE: '{{.INSTALL_VSCODE | default "false"}}'
 
 tasks:
   default:
@@ -48,7 +47,7 @@ tasks:
   docker:build:
     desc: Build the Kitty/Chromium TUI Docker image (INSTALL_VSCODE=true includes latest stable VS Code)
     cmds:
-      - docker build --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
     desc: Install TUI Platform as the Kitty Docker image
@@ -63,4 +62,4 @@ tasks:
   docker:rebuild:
     desc: Rebuild the image without cached layers
     cmds:
-      - docker build --no-cache --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --no-cache --build-arg INSTALL_VSCODE={{.INSTALL_VSCODE | default "false"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
