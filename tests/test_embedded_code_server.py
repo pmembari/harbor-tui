@@ -100,3 +100,16 @@ def test_both_images_upgrade_venv_pip_beyond_reported_cves():
         docker = (root / filename).read_text()
         assert "pip install --no-cache-dir --upgrade 'pip>=26.2,<27'" in docker
         assert docker.index("pip install --no-cache-dir --upgrade 'pip>=26.2,<27'") < docker.index("ENTRYPOINT")
+
+
+def test_kitty_patches_reported_code_server_node_dependencies():
+    docker = (Path(__file__).parents[1] / "Dockerfile.kitty").read_text()
+    assert "AS patched-node" in docker
+    assert "'tar@8.1.8'" in docker
+    assert "'undici@7.30.5'" in docker
+    assert "'ws@8.23.2'" in docker
+    assert "'katex@0.18.2'" in docker
+    assert "COPY --from=patched-node" in docker
+    assert "ln -s \"/opt/secure-node/node_modules/$name\"" in docker
+    assert "code-server --version" in docker
+    assert "--ignore-unfixed" not in docker
