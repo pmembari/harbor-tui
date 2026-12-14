@@ -41,7 +41,7 @@ def test_preferences_and_shortcuts_merge_without_overwriting(tmp_path):
     assert all(item in bindings for item in KEYBINDINGS)
 
 
-def test_code_space_fullscreen_has_explicit_close():
+def test_code_space_navigation_returns_to_apps_without_terminating_editor():
     root = Path(__file__).parents[1]
     workspace = (root / "src/tui_platform/workspace.py").read_text()
     editor = (root / "src/tui_platform/code_server_view.py").read_text()
@@ -49,8 +49,9 @@ def test_code_space_fullscreen_has_explicit_close():
     assert 'add_class("code-space-fullscreen")' in workspace
     assert 'remove_class("code-space-fullscreen")' in workspace
     assert 'split.add_class("catalog-only")' in workspace
-    assert 'yield Button("Close Code Space", id="code-server-close"' in editor
-    assert 'self.app.close_code_space()' in editor
+    assert 'yield Button("Close Code Space", id="code-server-close"' not in editor
+    assert 'self.close_code_space()' in workspace
+    assert 'if split and split.first().has_class("code-space-fullscreen"):' in workspace
 
 
 def test_code_space_setup_does_not_bootstrap_unrelated_environments():
