@@ -1,0 +1,31 @@
+name: Croft Theme Marketplace
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - "src/tui_platform/croft_theme_marketplace.py"
+      - "src/tui_platform/croft_launcher.py"
+      - "src/tui_platform/workspace.py"
+      - "src/tui_platform/host_apps_widget.py"
+      - "tests/test_croft_theme_marketplace.py"
+      - "pyproject.toml"
+      - ".github/workflows/croft-themes.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  theme-marketplace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimal test dependencies
+        run: python -m pip install "pytest>=8,<10" "textual>=0.89,<9" 
+      - name: Check Python syntax
+        run: python -m compileall -q src/tui_platform/croft_theme_marketplace.py src/tui_platform/croft_launcher.py src/tui_platform/workspace.py src/tui_platform/host_apps_widget.py
+      - name: Test theme imports and widget
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q tests/test_croft_theme_marketplace.py
