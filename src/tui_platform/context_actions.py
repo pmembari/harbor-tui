@@ -4,6 +4,7 @@ from urllib.parse import urlsplit, urlunsplit
 from textual.containers import Vertical
 from textual.containers import VerticalScroll, Horizontal
 from textual.widgets import Button, Input, Static, Collapsible
+from .chromium_controls import ChromiumControlStrip
 
 def safe_url(value):
     p = urlsplit(str(value))
@@ -23,6 +24,7 @@ class ContextActions(Vertical):
         pane = app.harbor_pane
         with VerticalScroll():
             platform=app.active_platform
+            yield ChromiumControlStrip(self, group="context_" + platform, id="chromium-context-actions")
             yield Static({"aws":"S3 actions","harbor":"Harbor actions","stac":"STAC actions","code":"Apps actions"}[platform])
             if platform=="aws":
                 yield Static("S3 | " + ("Connected" if app.aws_connected else "Disconnected"))
