@@ -48,6 +48,8 @@ def test_switching_back_to_apps_preserves_embedded_code_server():
                     await app._load_code()
                     await pilot.pause()
                     view = app.query_one(EmbeddedCodeServer)
+                    assert app.query_one("#apps-split").has_class("code-space-fullscreen")
+                    assert not app.query_one("#apps-sidebar").display
                     from tui_platform.host_apps_widget import HostAppsCatalog
                     catalog = app.query_one(HostAppsCatalog)
                     assert not app.query(NativeDock)
@@ -57,4 +59,13 @@ def test_switching_back_to_apps_preserves_embedded_code_server():
                     await pilot.pause()
                     assert app.query_one(EmbeddedCodeServer) is view
                     assert app.query_one(HostAppsCatalog) is catalog
+                    app.close_code_space()
+                    await pilot.pause()
+                    assert app.query_one("#apps-split").has_class("catalog-only")
+                    assert not app.query_one("#code-editor-holder").display
+                    assert app.query_one(EmbeddedCodeServer) is view
+                    await app._load_code()
+                    await pilot.pause()
+                    assert app.query_one("#apps-split").has_class("code-space-fullscreen")
+                    assert app.query_one(EmbeddedCodeServer) is view
     asyncio.run(scenario())
