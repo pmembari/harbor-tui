@@ -706,7 +706,7 @@ class StacZoomSlider(Static):
         value = getattr(self, "value", 50)
         height = max(1, self.content_size.height - 2)
         thumb = round((100-value) * (height-1) / 99)
-        result = Text("Zoom\n", style="bold")
+        result = Text("Zoom\n", style="dim")
         for row in range(height):
             result.append("●" if row == thumb else "┃" if row > thumb else "│",
                           style="bold cyan" if row >= thumb else "dim")
@@ -807,13 +807,14 @@ class StacBrowser(Vertical):
     #stac-list-navigation Button { padding: 0; }
     #stac-page-label { width: 1fr; content-align: center middle; }
     #stac-map { width: 100%; height: 1fr; border: round #526777; overflow: hidden hidden; }
-    #stac-navigation { layer: navigation; dock: left; margin-top: 1; width: 21; height: auto; max-height: 100%; background: #202a34; }
+    #stac-navigation { layer: navigation; dock: left; margin-top: 1; width: 11; height: auto; max-height: 100%; background: #202a34; border: round #526575; margin-left: 1; }
     #stac-pan-label { height: 1; text-align: center; }
-    #stac-pan-step { height: 3; width: 100%; }
-    #stac-navigation Horizontal { height: 3; }
+    #stac-pan-step { height: 1; width: 100%; border: none; padding: 0; text-align: center; }
+    #stac-navigation Horizontal { height: 1; }
     #stac-navigation .compass-north { height: 1; content-align: center middle; color: #5eead4; }
-    #stac-navigation Input { height: 3; }
-    #stac-navigation Button { height: 3; min-width: 7; width: 1fr; padding: 0; }
+    #stac-navigation Input { height: 1; }
+    #stac-navigation Button { height: 1; min-width: 0; width: 1fr; padding: 0; border: none; background: #263238; }
+    #stac-navigation Button:hover { background: #40515a; color: #5eead4; }
     #stac-map-frame { layers: base navigation menus; height: 1fr; width: 100%; align: center middle; overflow: hidden hidden; }
     #stac-list-title { height: 1; color: #5eead4; }
     #stac-map-image { width: auto; height: auto; max-width: 100%; max-height: 100%; }
@@ -829,7 +830,7 @@ class StacBrowser(Vertical):
     StacHoverMenu Button:hover { background: #40515a; }
     StacHoverMenu.menu-open { width: 16; background: #263238; }
     #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
-    #stac-zoom-label { width: 100%; height: 10; content-align: center middle; text-align: center; }
+    #stac-zoom-label { width: 100%; height: 5; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: 16; max-height: 45%; }
     #stac-inspector { layer: foreground2; dock: right; width: 48%; min-width: 32; height: 100%; margin: 0 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
@@ -970,7 +971,7 @@ class StacBrowser(Vertical):
                                 with Horizontal():
                                     yield Button("−", id="stac-map-minus")
                                     yield Button("+", id="stac-map-plus")
-                                yield Static("Pan °", id="stac-pan-label")
+                                yield Static("Step°", id="stac-pan-label")
                                 yield Input(value="5", id="stac-pan-step", type="number")
                                 yield StacZoomSlider(id="stac-zoom-label")
 
