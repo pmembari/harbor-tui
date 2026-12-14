@@ -10,10 +10,12 @@ from tui_platform.chromium_controls import (
 )
 from tui_platform.stac_graphic import PAGE_HTML
 from tui_platform.workspace import PlatformWorkspace
+from tui_platform.context_actions import ContextActions
 
 
 def test_all_control_groups_are_local_svg_and_have_accessible_titles():
-    for group in ("top", "stac", "auth", "s3", "harbor"):
+    for group in ("top", "stac", "auth", "s3", "harbor", "stac_profiles",
+                  "context_aws", "context_harbor", "context_stac", "context_code"):
         html = render_html(group)
         assert "<script src=" not in html and "https://cdn" not in html
         assert 'role="toolbar"' in html
@@ -80,5 +82,24 @@ def test_chromium_renders_svg_and_hit_tests_real_buttons():
                 assert len(browser.contexts) == 1
             finally:
                 await browser.close()
+
+    asyncio.run(scenario())
+
+def test_contextual_chromium_strips_keep_native_secure_actions():
+    async def scenario():
+        with patch("tui_platform.aws.app.native_backend", return_value="classic"):
+            app = PlatformWorkspace()
+            async with app.run_test() as pilot:
+                app.switch_platform("stac")
+                app._open_context_actions()
+                await pilot.pause()
+                menu = app.query_one(ContextActions)
+                strip = menu.query_one("#chromium-context-actions", ChromiumControlStrip)
+                assert strip.group == "context_stac"
+                assert not strip.display
+                assert menu.query_one("#stac-assets", Button).display
+                strip._press_native("context-close")
+                await pilot.pause()
+                assert not app.query(ContextActions)
 
     asyncio.run(scenario())
