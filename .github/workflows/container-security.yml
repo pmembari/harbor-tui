@@ -41,6 +41,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build Rocky Linux 10.2 image
         run: docker build --pull --build-arg ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal -f "${{ matrix.dockerfile }}" -t "${{ matrix.image }}" .
+      - name: Smoke test embedded code-server HTTP workbench
+        if: matrix.name == 'kitty'
+        run: |
+          docker run --rm --entrypoint sh "${{ matrix.image }}" -ec '
+            code-server --bind-addr 127.0.0.1:18765 --auth none --disable-telemetry --disable-update-check /workspace >/tmp/code-server.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            i=0
+            until curl -fsS --max-time 3 http://127.0.0.1:18765/ -o /tmp/code-server-response.html; do
+              i=$((i + 1))
+              if [ "$i" -ge 30 ]; then cat /tmp/code-server.log; exit 1; fi
+              kill -0 "$pid" || { cat /tmp/code-server.log; exit 1; }
+              sleep 1
+            done
+            grep -Eiq "html|vscode|code-server" /tmp/code-server-response.html
+          '
       - name: Trivy strict zero-vulnerability gate (all severities)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
