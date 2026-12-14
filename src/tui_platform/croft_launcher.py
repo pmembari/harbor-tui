@@ -185,6 +185,103 @@ def croft_environment(environ=None) -> dict[str, str]:
     return env
 
 
+# The built-in Croft VS Code importer converts the original theme JSON into
+# a native palette. Download only when Code Space opens, and never replace a
+# user-selected theme after its first successful setup.
+CROFT_THEME_URL = (
+    "https://raw.githubusercontent.com/freeCodeCamp/"
+    "freecodecamp-dark-vscode-theme/main/themes/"
+    "freeCodeCamp%20Dark%20Theme-color-theme.json"
+)
+CROFT_THEME_ID = "freecodecamp-dark"
+CROFT_THEME_MAX_BYTES = 256 * 1024
+
+
+def configure_croft_theme(executable: str, environ=None) -> None:
+    """Import and select freeCodeCamp Dark without resetting Croft preferences.
+
+    Runs at Code Space launch, after the on-demand Croft installation.
+    Failures propagate so the user sees the setup problem instead of a
+    silently unchanged theme. An existing user selection is never overwritten.
+    """
+    import json
+    from urllib.request import Request
+
+    env = croft_environment(environ)
+    config_home = Path(env.get("XDG_CONFIG_HOME") or Path(env["HOME"]) / ".config")
+    config_file = config_home / "croft" / "config.json"
+    manifest_file = (
+        config_home / "croft" / "extensions"
+        / ("theme-" + CROFT_THEME_ID) / "extension.toml"
+    )
+
+    prefs = {}
+    if config_file.is_file():
+        try:
+            prefs = json.loads(config_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("Cannot read existing Croft settings safely.") from exc
+        if not isinstance(prefs, dict):
+            raise RuntimeError("Croft settings must be a JSON object.")
+
+    if not manifest_file.is_file():
+        # Keep the original JSON only briefly: Croft installs its generated
+        # extension.toml in the same persistent user config directory.
+        request = Request(
+            CROFT_THEME_URL,
+            headers={"User-Agent": "tui-platform-croft-theme/1.0"},
+        )
+        with urlopen(request, timeout=30) as response:
+            if response.geturl().split(":", 1)[0].lower() != "https":
+                raise RuntimeError("Croft theme download redirected outside HTTPS.")
+            data = response.read(CROFT_THEME_MAX_BYTES + 1)
+        if len(data) > CROFT_THEME_MAX_BYTES:
+            raise RuntimeError("Croft theme exceeds the download size limit.")
+        try:
+            source = json.loads(data)
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise RuntimeError("Croft theme is not valid JSON.") from exc
+        if not isinstance(source, dict) or not isinstance(source.get("colors"), dict):
+            raise RuntimeError("Downloaded Croft theme has no color palette.")
+
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="croft-theme-") as directory:
+            theme_file = Path(directory) / "freecodecamp-dark.json"
+            theme_file.write_bytes(data)
+            try:
+                completed = subprocess.run(
+                    [executable, "theme-import", str(theme_file), "--id", CROFT_THEME_ID],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, timeout=60, check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("Croft theme conversion timed out.") from exc
+            if completed.returncode:
+                raise RuntimeError(
+                    "Croft could not import freeCodeCamp Dark; "
+                    "please update your Croft installation."
+                )
+        if not manifest_file.is_file():
+            raise RuntimeError("Croft theme importer did not create its manifest.")
+
+    # Existing preferences belong to the user. Only set a default when
+    # no theme was previously selected; don't clobber any other setting.
+    if not prefs.get("theme"):
+        prefs["theme"] = CROFT_THEME_ID
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=config_file.parent,
+            prefix=".croft-config-", delete=False,
+        ) as staged:
+            staged_path = Path(staged.name)
+            json.dump(prefs, staged, indent=2)
+            staged.write("\\n")
+        try:
+            os.replace(staged_path, config_file)
+        finally:
+            staged_path.unlink(missing_ok=True)
+
+
 def launch_croft(workspace: Path | str,
                  suspend: Callable[[], ContextManager[None]]) -> int:
     """Run Croft on the original Kitty PTY and restore Textual when it exits."""
@@ -195,6 +292,7 @@ def launch_croft(workspace: Path | str,
     if executable is None:
         raise RuntimeError("Croft installation is unavailable. Retry from Code Space.")
     env = croft_environment()
+    configure_croft_theme(executable, env)
     with suspend():
         result = subprocess.run(
             [executable, str(root)], cwd=str(root), env=env, check=False,
