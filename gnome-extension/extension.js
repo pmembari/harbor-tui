@@ -22,7 +22,7 @@ export default class Dock extends Extension {
     sync() {
         if(!this.hostToken) return;
         const windows=global.get_window_actors().map(a=>a.meta_window);
-        const host=windows.find(w=>(w.get_title()||'').includes(this.hostToken));
+        const host=windows.find(w=>(w.get_title()||'').includes(this.hostToken)) || windows.find(w=>String(w.get_pid())===this.hostToken && /kitty/i.test(w.get_wm_class()||''));
         const ide=windows.find(w=>(w.get_title()||'').includes(this.ideToken));
         if(!ide) { this.status='IDE window not found'; return; }
         this.ide=ide;
