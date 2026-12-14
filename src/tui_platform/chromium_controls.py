@@ -435,9 +435,12 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         # Prefer the reliable, keyboard/mouse-accessible native controls for
         # container launches; host Kitty retains the Chromium SVG toolbar.
         if os.environ.get("TUI_PLATFORM_CONTAINER") == "1":
-            if self.display:
+            # Never start image-backed controls in the container; show native
+            # actions once without repeatedly changing Textual layout state.
+            if not getattr(self, "_container_controls_ready", False):
                 self.display = False
-            self._toggle_native(True)
+                self._toggle_native(True)
+                self._container_controls_ready = True
             return
         if self.started or native_backend() not in ("kitty", "sixel"):
             return
