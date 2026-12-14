@@ -160,10 +160,14 @@ class CDPFrameStream:
             self.session = None
 
 
-def decode_frame(encoded):
-    """Decode off the UI event loop. Return an RGB image and content digest."""
-    raw = base64.b64decode(encoded, validate=True)
+def decode_image(raw):
+    """Fully decode a screenshot off the event loop."""
     digest = hashlib.blake2b(raw, digest_size=16).digest()
     with Image.open(io.BytesIO(raw)) as opened:
         image = opened.convert("RGB")
     return image, digest
+
+
+def decode_frame(encoded):
+    """Decode a CDP screencast frame off the UI event loop."""
+    return decode_image(base64.b64decode(encoded, validate=True))
