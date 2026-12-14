@@ -76,7 +76,7 @@ class StacNavGraphic(Vertical, can_focus=True):
     """Single illustrated overlay: no opaque Textual buttons or input borders."""
 
     DEFAULT_CSS = """
-    StacNavGraphic { layer: navigation; dock: left; width: 16; height: 20;
+    StacNavGraphic { layer: navigation; dock: left; width: 16; height: 15;
         margin: 1 0 0 1; background: transparent; border: none; padding: 0; }
     StacNavGraphic #stac-nav-image { width: 100%; height: 100%; background: transparent; }
     """
@@ -129,6 +129,8 @@ class StacNavGraphic(Vertical, can_focus=True):
         x,y = point
         if 277 <= y <= 359 and 92 <= x <= 124:
             return "slider"
+        if 239 <= y <= 270 and 55 <= x <= 160:
+            return "step"
         for action,(cx,cy,radius) in BUTTONS.items():
             if abs(x-cx)<=radius+2 and abs(y-cy)<=radius+2:
                 return action
@@ -173,8 +175,14 @@ class StacNavGraphic(Vertical, can_focus=True):
             if self.owner.map_percent != self._initial:
                 self.owner._refresh_map_view()
         elif self._target(self._point(event)) == target:
-            self.owner._remember()
-            self.owner._map_action(target)
+            if target == "step":
+                from textual.widgets import Input
+                field = self.owner.query_one("#stac-pan-step", Input)
+                field.value = str(int(self._step()) % 5 + 1)
+                self.sync()
+            else:
+                self.owner._remember()
+                self.owner._map_action(target)
 
     def on_key(self, event):
         actions = {"up":"up","down":"down","left":"left","right":"right",
