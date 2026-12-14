@@ -1843,9 +1843,24 @@ class StacBrowser(Vertical):
         for i in range(start, min(start + size, len(self.rows))):
             row = self.rows[i]
             details = row.get("details") or {}
+            preview_url = None
+            if row["kind"] == "Item":
+                for name, asset in (details.get("assets") or {}).items():
+                    if not isinstance(asset, dict):
+                        continue
+                    roles = asset.get("roles") or []
+                    if ("thumbnail" not in roles and "overview" not in roles
+                            and name not in ("thumbnail", "preview")):
+                        continue
+                    try:
+                        preview_url = resolve_href(row["href"], asset.get("href", ""))
+                        break
+                    except ValueError:
+                        continue
             items.append({
                 "index": i, "id": str(details.get("id") or row["title"]),
                 "href": row["href"], "kind": row["kind"], "details": details,
+                "thumbnail": preview_url,
             })
         total = max(1, (len(self.rows) + size - 1) // size)
         selected = self.selected_index
