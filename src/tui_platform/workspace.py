@@ -641,8 +641,13 @@ class PlatformWorkspace(AwsBrowser):
         docks = holder.query(NativeDock)
         if docks:
             dock = docks.first()
-            if not dock.query(DesktopPicker):
+            # Returning to Apps must restore the existing attached application,
+            # not mount another picker and hide a running VS Code session.
+            if not dock.ready and not dock.query(DesktopPicker):
                 await dock.mount(DesktopPicker(dock))
+            elif dock.ready:
+                dock.last = None
+                dock.run_worker(dock.sync(), group="dock-return-sync", exclusive=True)
             return
         await holder.remove_children()
         await holder.mount(NativeDock(Path.cwd(), picker_only=True))
