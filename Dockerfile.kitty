@@ -6,11 +6,12 @@ ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
 # Install a self-contained, tested set of patched Node packages in a builder.
 FROM ${ROCKY_IMAGE} AS patched-node
 RUN microdnf -y install nodejs npm ca-certificates && microdnf clean all
-RUN mkdir -p /opt/secure-node && \
+RUN node -e "if(Number(process.versions.node.split('.')[0])<22)throw Error('Node.js >=22 required for patched tar')" && \
+    mkdir -p /opt/secure-node && \
     npm install --prefix /opt/secure-node --omit=dev --ignore-scripts \
       --no-audit --no-fund --save=false \
-      'katex@0.18.2' 'tar@8.0.2' 'undici@7.30.1' 'ws@8.23.0' && \
-    node -e "for(const [n,v] of Object.entries({katex:'0.18.2',tar:'8.0.2',undici:'7.30.1',ws:'8.23.0'})){const p=require('/opt/secure-node/node_modules/'+n+'/package.json');if(p.version!==v)throw Error(n+' '+p.version)}"
+      'katex@0.18.2' 'tar@8.1.8' 'undici@7.30.5' 'ws@8.23.2' && \
+    node -e "for(const [n,v] of Object.entries({katex:'0.18.2',tar:'8.1.8',undici:'7.30.5',ws:'8.23.2'})){const p=require('/opt/secure-node/node_modules/'+n+'/package.json');if(p.version!==v)throw Error(n+' '+p.version)}"
 
 FROM ${ROCKY_IMAGE}
 
