@@ -6,6 +6,8 @@ on:
     paths:
       - "scripts/patch-croft-extensions.py"
       - "src/tui_platform/croft_extension_marketplace.py"
+      - "src/tui_platform/croft_ui_installer.py"
+      - "src/tui_platform/croft_code_intelligence.py"
       - ".github/workflows/croft-native-extensions.yml"
   workflow_dispatch:
 
@@ -34,6 +36,7 @@ jobs:
         run: |
           grep -q TUI_PLATFORM_EXTENSIONS_V1 croft-src/src/widgets/extensions.rs
           grep -q marketplace_caption croft-src/src/widgets/extensions.rs
+          grep -q 'self.sidebar_width = 46' croft-src/src/app/workbench.rs
           python3 -m py_compile scripts/patch-croft-extensions.py src/tui_platform/croft_extension_marketplace.py
       - name: Configure pinned Rust toolchain
         working-directory: croft-src
@@ -82,10 +85,10 @@ jobs:
             echo "Newer develop commit exists; skip publishing an obsolete build."
             exit 0
           fi
-          tag="croft-ui-v0.2.258-r1"
+          tag="croft-ui-v0.2.258-r2"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-              --title "Croft native Extensions UI v0.2.258-r1" \
+              --title "Croft native Extensions UI v0.2.258-r2" \
               --notes "Custom Croft built from upstream v0.2.258 with native Extensions panel redesign and Marketplace metadata bridge. Linux x86_64."
           fi
           gh release upload "$tag" \
