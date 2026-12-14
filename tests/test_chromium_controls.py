@@ -14,7 +14,7 @@ from tui_platform.context_actions import ContextActions
 
 
 def test_all_control_groups_are_local_svg_and_have_accessible_titles():
-    for group in ("top", "stac", "auth", "s3", "harbor", "stac_profiles",
+    for group in ("top", "stac", "stac_search", "auth", "s3", "harbor", "stac_profiles",
                   "context_aws", "context_harbor", "context_stac", "context_code"):
         html = render_html(group)
         assert "<script src=" not in html and "https://cdn" not in html
