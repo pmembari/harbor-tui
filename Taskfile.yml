@@ -23,10 +23,9 @@ tasks:
     cmds:
       - python -m pip install -e '.[stac-gui]'
       - python -m playwright install chromium
-      - task: croft:install
 
   croft:install:
-    desc: Install the pinned Croft terminal IDE into the user bin directory
+    desc: Optional manual Croft install; Apps installs automatically on first click
     cmds:
       - sh scripts/install-croft.sh
 
@@ -63,9 +62,9 @@ tasks:
       - sh scripts/scan-image.sh harbor-tui:local
 
   docker:build:
-    desc: Build Rocky Linux 10.2 Kitty TUI with static Croft Code Space
+    desc: Build Rocky Linux 10.2 Kitty TUI; Croft installs on first Code Space click
     cmds:
-      - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg CROFT_VERSION={{.CROFT_VERSION | default "0.2.258"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --pull --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
 
   docker:install:
     desc: Build and verify Kitty image, then install the one-command Docker launcher
@@ -99,4 +98,4 @@ tasks:
   docker:rebuild:
     desc: Rebuild the image without cached layers
     cmds:
-      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} --build-arg CROFT_VERSION={{.CROFT_VERSION | default "0.2.258"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .
+      - docker build --no-cache --build-arg ROCKY_IMAGE={{.ROCKY_IMAGE | default "rockylinux/rockylinux:10.2-minimal"}} -f Dockerfile.kitty -t {{.DOCKER_IMAGE}} .

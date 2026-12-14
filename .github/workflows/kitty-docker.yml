@@ -20,10 +20,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Build Kitty image with static Croft
+      - name: Build Kitty image without preinstalling Croft
         run: docker build --file Dockerfile.kitty --tag tui-platform:kitty .
-      - name: Verify container entrypoint and Croft
+      - name: Verify no Croft or code-server is preinstalled
         run: |
           docker run --rm --entrypoint tui-platform tui-platform:kitty --help
-          docker run --rm --entrypoint croft tui-platform:kitty --version
-          docker run --rm --entrypoint /bin/sh tui-platform:kitty -ec '! command -v code-server'
+          docker run --rm --entrypoint /bin/sh tui-platform:kitty -ec '! command -v croft && ! command -v code-server'
+      - name: Verify Croft installer is available only through Code Space
+        run: |
+          docker run --rm --entrypoint /opt/venv/bin/python tui-platform:kitty -c 'from tui_platform.croft_launcher import install_croft, croft_executable; assert callable(install_croft); assert croft_executable() is None'

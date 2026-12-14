@@ -9,19 +9,22 @@ terminal. Croft is a Rust terminal-native IDE (Explorer, editor, Git, terminal
 and language-server support). Its default Code Space path contains **no browser
 screenshots, JPEG encoding, pipewire capture, Python frame loops or GPU requirement**.
 
-Install the TUI and the pinned Croft prebuilt release on Ubuntu:
+Install the TUI on Ubuntu (Croft itself is not installed yet):
 
 ```bash
 task install
 kitty --hold tui-platform
 ```
 
-`task install` also installs STAC's Chromium graphical dependencies. Croft's
-user-scoped binary is installed to `~/.local/bin/croft` using an upstream
-SHA256SUMS verification; no Rust toolchain, Node.js or VS Code is required.
-To install just Croft, use `task croft:install` (or install Croft directly
-from its upstream release). Croft version is pinned to **v0.2.258** unless
-`CROFT_VERSION` is set deliberately. Croft is MIT-licensed; see
+`task install` installs STAC's Chromium graphical dependencies, but **does
+not install Croft**. The first click on **Apps → Code Space** downloads
+the pinned Croft v0.2.258 archive into a user-writable directory, checks
+the upstream SHA256SUMS checksum, installs it atomically, and opens Croft.
+The Apps screen shows a download progress bar and **Retry installation**
+button if the network or verification fails. Subsequent clicks reuse
+the installed binary. No `sudo`, Rust, Node.js or VS Code is required.
+An optional `task croft:install` command remains for manual recovery.
+Croft is MIT-licensed; see
 <https://codeberg.org/vitali87/croft> and <https://github.com/vitali87/croft>.
 
 For Docker mode:
@@ -34,14 +37,19 @@ kitty --hold tui-platform
 
 Alternatively use `task docker:install` to build, run the strict Trivy
 security gate and install the Docker launcher. `task docker:run` launches
-from the repository. The Rocky Linux 10.2 image downloads the pinned
-`croft-<arch>-unknown-linux-musl.tar.gz`, verifies SHA256SUMS, and copies
-the static binary into the runtime. No code-server, VS Code, Rust toolchain,
-Node.js or npm is included for editing. Chromium remains for STAC rendering.
+from the repository. The Rocky Linux 10.2 image **does not contain Croft**.
+The first Code Space click downloads the pinned `croft-<arch>-unknown-linux-musl.tar.gz`
+and verifies SHA256SUMS using Python's standard library, then installs Croft
+into the existing persistent Docker editor volume. The executable survives
+container removal and image rebuilds; no extra Docker build is required to
+add Croft. No code-server, VS Code, Rust, Node.js or npm is included for editing.
+Chromium remains for STAC rendering.
 
 ### Code Space: same Kitty window
 
-Choose **Apps → Code Space**. Textual releases the terminal, then executes
+Choose **Apps → Code Space**. When missing, Croft is installed asynchronously
+with visible download progress and retry controls in Apps. After it is ready,
+Textual releases the terminal and executes
 `croft /workspace` in Docker or `croft <current-directory>` on the host.
 Croft owns **the same terminal window**, so keyboard input, pointer actions,
 selection and Kitty graphics reach the editor directly without translation.
@@ -51,11 +59,17 @@ The previous Apps screen returns automatically and the STAC/S3/Harbor state
 remains in memory. Croft manages its own editor sessions and hot-exit recovery.
 
 Docker mounts the launch directory at `/workspace` with the host UID/GID and
-stores Croft configuration/cache under a persistent Docker volume. Croft's
+stores Croft's binary, configuration and cache under the existing persistent
+Docker volume. Croft's
 terminal runs inside the container and sees installed CWL, rasterio and
 Transpiler-Mate tools. In host mode it runs the host's own environment.
 Only open trusted projects because editor tasks and integrated terminals can
 execute code.
+
+**Security:** The on-demand installer is bound to the pinned v0.2.258 release,
+limits download and executable sizes, verifies the archive SHA256 before
+extracting the sole Croft executable (without arbitrary archive paths), and
+uses an atomic rename. Interrupted downloads leave no executable to run.
 
 **Performance:** Croft paints terminal cells directly; FPS metrics from the
 old image-streaming backend do not apply. This integration avoids the

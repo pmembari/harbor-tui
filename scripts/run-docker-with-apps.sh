@@ -68,6 +68,7 @@ docker run --rm -it \
     -e TUI_PLATFORM_HOST_APPS_SNAPSHOT=/run/tui-platform/host-apps.json \
     -e TUI_PLATFORM_WORKSPACE=/workspace \
     -e TUI_PLATFORM_CROFT_HOME=/home/tui/.local/share/tui-platform/croft-home \
+    -e TUI_PLATFORM_CROFT_BIN=/home/tui/.local/share/tui-platform/bin/croft \
     -e TUI_PLATFORM_NATIVE_VSCODE_BRIDGE=/run/tui-platform/native-vscode/vscode.sock \
     -e TERM=xterm-kitty -e COLORTERM=truecolor \
     -e KITTY_WINDOW_ID -e TUI_PLATFORM_TERMINAL_READY=1 \

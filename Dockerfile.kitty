@@ -1,30 +1,6 @@
 # syntax=docker/dockerfile:1
-# Rocky Linux 10.2 minimal Kitty TUI; Croft runs natively in the same PTY.
+# Rocky Linux 10.2 minimal Kitty TUI; Croft installs on Code Space click.
 ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
-
-# Install a single pinned, statically linked upstream Croft release.
-# Verify the archive against the upstream published SHA256SUMS before extracting.
-# Rust, Node.js, npm and code-server are not needed in the runtime image.
-FROM ${ROCKY_IMAGE} AS croft-release
-ARG TARGETARCH
-ARG CROFT_VERSION=0.2.258
-RUN microdnf -y install curl ca-certificates tar gzip && microdnf clean all
-RUN set -eu; \
-    case "$TARGETARCH" in \
-      amd64) arch=x86_64 ;; \
-      arm64) arch=aarch64 ;; \
-      *) echo "Unsupported Croft architecture: $TARGETARCH" >&2; exit 2 ;; \
-    esac; \
-    file="croft-${arch}-unknown-linux-musl.tar.gz"; \
-    base="https://github.com/vitali87/croft/releases/download/v${CROFT_VERSION}"; \
-    curl -fsSLo /tmp/croft.tar.gz "$base/$file"; \
-    curl -fsSLo /tmp/SHA256SUMS "$base/SHA256SUMS"; \
-    sum="$(awk -v name="$file" '$2 == name || $2 == "*"name {print $1; exit}' /tmp/SHA256SUMS)"; \
-    test -n "$sum"; \
-    printf '%s  %s\n' "$sum" /tmp/croft.tar.gz | sha256sum -c -; \
-    tar -xzf /tmp/croft.tar.gz -C /tmp "croft-${arch}-unknown-linux-musl/croft"; \
-    install -m 755 "/tmp/croft-${arch}-unknown-linux-musl/croft" /usr/local/bin/croft; \
-    /usr/local/bin/croft --version
 
 # Build the Python environment outside the runtime image.  Rocky's system
 # python3-pip may bring older setuptools metadata into image layers; keeping
@@ -87,10 +63,8 @@ RUN /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_s
     /opt/venv/bin/python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); page=b.new_page(); page.set_content('<button>Beautiful TUI</button>'); assert page.locator('button').inner_text()=='Beautiful TUI'; assert page.screenshot(type='png').startswith(bytes.fromhex('89504e470d0a1a0a')); b.close(); p.stop()" && \
     tui-platform --help
 
-# Ship only Croft's static executable, not a Rust toolchain or browser editor.
-COPY --from=croft-release /usr/local/bin/croft /usr/local/bin/croft
-RUN croft --version
-
+# Croft is intentionally ABSENT from the image. Clicking Code Space downloads
+# the pinned archive into the existing persistent editor volume.
 RUN useradd --create-home --uid 1000 tui && \
     mkdir -p /workspace /home/tui/.local/share/tui-platform && \
     chown -R tui:tui /workspace /home/tui/.local
