@@ -45,7 +45,7 @@ def patch(root):
                         .bg(row_bg.unwrap_or(Color::Reset)));
             self.row_hits.push((y, vis_idx));''')
     text=one(text,'let pal = Palette::for_theme(cx.theme);\n\n        // Header caption.',
-             'let pal = Palette::for_theme(cx.theme);\n        self.refresh_marketplace_cache();\n        let marketplace_metadata = std::fs::read_to_string(marketplace_config_dir().join("extension_metadata.json")).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());\n\n        // Header caption.')
+             'let pal = Palette::for_theme(cx.theme);\n        ensure_native_marketplace_metadata();\n        self.refresh_marketplace_cache();\n        let marketplace_metadata = std::fs::read_to_string(marketplace_config_dir().join("extension_metadata.json")).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());\n\n        // Header caption.')
     text=one(text,'    caret_cell: Option<(u16, u16)>,\n}',
              '    caret_cell: Option<(u16, u16)>,\n    last_marketplace_query: String,\n}')
     text=one(text,'            caret_cell: None,\n        }\n    }',
@@ -123,6 +123,19 @@ def patch(root):
     helper=r'''
 static MARKETPLACE_SEARCH_GENERATION: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+static MARKETPLACE_SYNC_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn ensure_native_marketplace_metadata() {
+    MARKETPLACE_SYNC_STARTED.get_or_init(|| {
+        std::thread::spawn(|| {
+            let _ = std::process::Command::new("tui-platform-extensions")
+                .arg("--sync-native")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
+    });
+}
 
 fn marketplace_config_dir() -> std::path::PathBuf {
     if let Some(home) = std::env::var_os("XDG_CONFIG_HOME") {
