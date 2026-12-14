@@ -682,7 +682,11 @@ class PlatformWorkspace(AwsBrowser):
             # Theme import may download a VS Code JSON file: never block the UI.
             executable = croft_executable()
             if executable is not None:
-                await asyncio.to_thread(configure_croft_theme, executable)
+                try:
+                    await asyncio.to_thread(configure_croft_theme, executable)
+                except (OSError, RuntimeError, TimeoutError):
+                    # Theme servers must never prevent offline editing.
+                    self.notify("Croft theme setup unavailable; opening the editor with its existing theme.", severity="warning", timeout=7)
             self._croft_install_status("", state="idle")
             # Textual releases the alternate screen/input modes while Croft
             # receives the original tty, not a second GUI or screenshot stream.
