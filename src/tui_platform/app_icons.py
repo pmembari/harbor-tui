@@ -12,7 +12,7 @@ import subprocess
 
 from PIL import Image, ImageDraw, ImageFont
 
-ICON_SIZE = 64
+ICON_SIZE = 160
 MAX_ICON_BYTES = 400_000
 
 
@@ -109,7 +109,7 @@ def image_for_app(item):
             raw = base64.b64decode(encoded, validate=True)
             with Image.open(io.BytesIO(raw)) as im:
                 im.load()
-                if im.width <= 128 and im.height <= 128:
+                if im.width <= 256 and im.height <= 256:
                     return im.convert("RGBA").resize((ICON_SIZE, ICON_SIZE))
         except (ValueError, OSError, Image.DecompressionBombError):
             pass
