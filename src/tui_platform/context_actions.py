@@ -3,19 +3,20 @@ import json
 from urllib.parse import urlsplit, urlunsplit
 from textual.containers import Vertical
 from textual.containers import VerticalScroll, Horizontal
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, Static, Collapsible
 
 def safe_url(value):
     p = urlsplit(str(value))
     return urlunsplit((p.scheme, p.netloc.rsplit("@", 1)[-1], p.path, "", ""))
 
 class ContextActions(Vertical):
-    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; }"
+    DEFAULT_CSS = "ContextActions { layer: foreground3; dock: right; width: 58; max-width: 90%; height: auto; max-height: 85%; background: $surface; border: round #549eaa; padding: 1; } ContextActions > VerticalScroll { height: auto; max-height: 100%; } ContextActions Horizontal { height: 3; } ContextActions Button { border: round #435361; width: 100%; height: 3; } ContextActions Horizontal Button { width: 8; min-width: 8; margin: 0 0 0 1; } ContextActions .credential-card { height: auto; border: round #435361; padding: 0 1; margin: 1 0; } ContextActions Input { width: 1fr; } ContextActions Static { height: auto; } ContextActions #bucket-list { height: auto; } ContextActions Collapsible { height: auto; border: round #435361; }"
     def __init__(self, workspace):
         super().__init__()
         self.workspace = workspace
         self.secrets = {}
         self.reveal_timer = None
+        self.bucket_names = []
 
     def compose(self):
         app = self.workspace
@@ -31,7 +32,9 @@ class ContextActions(Vertical):
                 yield Static("URI: " + ("s3://" + app.bucket + "/" + app.prefix if app.bucket else "Not selected"), markup=False)
                 yield Button("Copy bucket information", id="s3-info", disabled=not bool(app.bucket))
                 yield Button("Copy current bucket / prefix URI", id="s3-uri", disabled=not bool(app.bucket))
-            yield Button("Manage AWS credentials", id="aws-creds", disabled=not app.aws_connected)
+            yield Button("Load available buckets", id="bucket-load", disabled=not app.aws_connected)
+            yield Input(placeholder="Search buckets", id="bucket-search")
+            yield Vertical(id="bucket-list")
             yield Static("Harbor | " + ("Connected" if pane and pane.harbor else "Disconnected"))
             yield Button("Copy registry / repository reference", id="harbor-ref", disabled=not bool(pane and pane.harbor))
             yield Button("Manage Harbor credentials", id="harbor-creds", disabled=not bool(pane and pane.credentials))
@@ -58,6 +61,19 @@ class ContextActions(Vertical):
         for i in range(3):
             self.query_one(f"#secret-card-{i}").display = False
             self.query_one(f"#secret-label-{i}").display = False
+
+    async def on_input_changed(self, event):
+        if event.input.id == "bucket-search":
+            await self.render_buckets()
+
+    async def render_buckets(self):
+        holder = self.query_one("#bucket-list", Vertical)
+        await holder.remove_children()
+        query = self.query_one("#bucket-search", Input).value.casefold()
+        for name in self.bucket_names:
+            if query not in name.casefold():
+                continue
+            await holder.mount(BucketCard(self.workspace, name))
 
     def status(self, value):
         self.query_one("#context-status", Static).update(value)
@@ -88,6 +104,8 @@ class ContextActions(Vertical):
         self.secrets.clear()
 
     async def on_button_pressed(self, event):
+        if isinstance(event.button.parent, BucketCard) or event.button.id is None:
+            return
         event.stop()
         key = event.button.id
         app = self.workspace
@@ -97,6 +115,24 @@ class ContextActions(Vertical):
                 self.secrets.clear()
                 self.remove()
                 app.query_one("#context-actions").focus()
+                return
+            if key == "bucket-load":
+                client = app.cloud.session.client("s3", endpoint_url=getattr(app.cloud, "endpoint", None) or None)
+                def names():
+                    result = []
+                    try:
+                        for page in client.get_paginator("list_buckets").paginate():
+                            result.extend(b["Name"] for b in page.get("Buckets", []))
+                    finally:
+                        client.close()
+                    return result
+                try:
+                    self.bucket_names = sorted(set(await asyncio.to_thread(names)))
+                    self.status(f"{len(self.bucket_names)} buckets available.")
+                except Exception:
+                    self.bucket_names = [app.bucket] if app.bucket else []
+                    self.status("Bucket listing unavailable; showing known bucket only.")
+                await self.render_buckets()
                 return
             if key == "aws-creds":
                 creds = await asyncio.to_thread(app.cloud.session.get_credentials)
@@ -154,3 +190,101 @@ class ContextActions(Vertical):
             self.status("Context copied.")
         except Exception:
             self.status("Action unavailable. Check the active connection or selection.")
+
+
+class BucketCard(Collapsible):
+    def __init__(self, workspace, name):
+        self.workspace = workspace
+        self.bucket_name = name
+        self.values = {}
+        self.timer = None
+        super().__init__(Static("s3://" + name + "/", markup=False),
+            Static("Permissions: not verified", id="bucket-details", markup=False),
+            Button("Inspect permissions / objects", id="inspect"),
+            Button("Copy bucket URI", id="uri"),
+            Collapsible(Static("Credentials belong to the active AWS identity, not this bucket."),
+                Button("Load credentials", id="load"),
+                *[Vertical(Static(label), Horizontal(Static("••••••••", id=f"value-{i}", markup=False),
+                    Button("Show", id=f"show-{i}", disabled=True), Button("Copy", id=f"clip-{i}", disabled=True)),
+                    classes="credential-card") for i,label in enumerate(("Access key ID","Secret access key","Session token"))],
+                title="Credentials", collapsed=True),
+            title=name, collapsed=True)
+
+    def mask(self):
+        for i in range(3):
+            self.query_one(f"#value-{i}", Static).update("••••••••" if self.values.get(i) else "Unavailable")
+            self.query_one(f"#show-{i}", Button).label = "Show"
+
+    def on_unmount(self):
+        if self.timer:
+            self.timer.stop()
+        self.values.clear()
+
+    def on_collapsible_collapsed(self, event):
+        self.mask()
+        self.values.clear()
+        for i in range(3):
+            self.query_one(f"#show-{i}", Button).disabled = True
+            self.query_one(f"#clip-{i}", Button).disabled = True
+
+    async def on_button_pressed(self, event):
+        key = event.button.id or ""
+        if key not in ("inspect","uri","load") and not key.startswith(("show-","clip-")):
+            return
+        event.stop()
+        app = self.workspace
+        try:
+            if key == "uri":
+                app.copy_to_clipboard("s3://" + self.bucket_name + "/")
+            elif key == "load":
+                def credentials():
+                    c = app.cloud.session.get_credentials().get_frozen_credentials()
+                    return {0:c.access_key,1:c.secret_key,2:c.token}
+                self.values = await asyncio.to_thread(credentials)
+                self.mask()
+                for i in range(3):
+                    for prefix in ("show","clip"):
+                        self.query_one(f"#{prefix}-{i}", Button).disabled = not bool(self.values.get(i))
+            elif key.startswith("show-"):
+                i = int(key[-1])
+                button = event.button
+                if button.label.plain == "Hide":
+                    self.mask()
+                else:
+                    self.mask()
+                    self.query_one(f"#value-{i}", Static).update(self.values[i])
+                    button.label = "Hide"
+                    if self.timer:
+                        self.timer.stop()
+                    self.timer = self.set_timer(15,self.mask)
+            elif key.startswith("clip-"):
+                app.copy_to_clipboard(self.values[int(key[-1])])
+            elif key == "inspect":
+                def inspect():
+                    client = app.cloud.session.client("s3", endpoint_url=getattr(app.cloud,"endpoint",None) or None)
+                    lines = ["Profile: " + str(getattr(app.cloud.session,"profile_name",None) or "default")]
+                    try:
+                        for label, method in (("Region","get_bucket_location"),("Versioning","get_bucket_versioning"),("Encryption","get_bucket_encryption"),("Public access block","get_public_access_block"),("List objects","list_objects_v2")):
+                            try:
+                                args = {"Bucket":self.bucket_name}
+                                if method == "list_objects_v2":
+                                    args.update(MaxKeys=10,Delimiter="/")
+                                data = getattr(client,method)(**args)
+                                if method == "list_objects_v2":
+                                    lines.append(label + ": Allowed (first 10 entries)")
+                                    lines.extend("  " + x["Key"] for x in data.get("Contents",[]))
+                                    lines.extend("  " + x["Prefix"] for x in data.get("CommonPrefixes",[]))
+                                elif method == "get_bucket_location":
+                                    lines.append(label + ": " + str(data.get("LocationConstraint") or "us-east-1"))
+                                else:
+                                    lines.append(label + ": " + json.dumps({k:v for k,v in data.items() if k != "ResponseMetadata"}))
+                            except Exception as exc:
+                                code = getattr(exc,"response",{}).get("Error",{}).get("Code","")
+                                lines.append(label + ": " + ("Denied" if code in ("AccessDenied","403","Forbidden") else "Not verified"))
+                        lines.append("Read / Write / Delete objects: Not verified")
+                        return "\n".join(lines)
+                    finally:
+                        client.close()
+                self.query_one("#bucket-details", Static).update(await asyncio.to_thread(inspect))
+        except Exception:
+            self.query_one("#bucket-details", Static).update("Action unavailable. Check connection.")
