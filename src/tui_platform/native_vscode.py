@@ -63,7 +63,7 @@ def request_host_vscode(socket_path):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(3.0)
             connection.connect(socket_path)
-            connection.sendall(b"OPEN\\n")
+            connection.sendall(b"OPEN\n")
             response = connection.recv(48).strip()
     except (OSError, TimeoutError) as exc:
         raise RuntimeError(
