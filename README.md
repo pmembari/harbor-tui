@@ -148,3 +148,50 @@ not include code from the external render-me project.
 ## GeoKit mapping
 
 Install `python -m pip install -e '.[raster]'` and double-click a GeoTIFF in S3 Storage. See the [GeoKit guide](docs/tutorials/geokit.md) for 2D/3D navigation, layer ordering, opacity, COG caching and geographic vectors. See [release history](CHANGELOG.md).
+
+
+## STAC spatial and temporal search (Kitty)
+
+The STAC endpoint has its own full-width address bar; paste an HTTPS catalog
+or API URL and press **Enter** or **Open**. Use **Search** to expand the
+separate filter panel:
+
+- Enter a city, country, region, or address and choose **Find place** to
+  geocode it using OpenStreetMap Nominatim (only on explicit request; no
+  authentication headers are sent to the geocoder).
+- Use **Draw AOI** on the geographic map, finish the polygon, then **Use AOI**.
+  When the STAC catalog advertises POST Item Search, the application sends an
+  exact GeoJSON `intersects` filter. Otherwise the GET search uses the AOI
+  bounding box and the panel warns that the result is approximate.
+- **Map extent** uses the visible geographic map bounds as a WGS84 bbox.
+- Choose a **single date**, **date range**, or up to **31 selected dates**
+  in the inline calendar. The calendar never opens a new application window.
+- Add a collection, cloud cover, or other supported STAC query parameters and
+  choose **Search STAC**. Search and map rendering remain asynchronous.
+  Multi-date searches merge the first response for each day, deduplicating
+  items by collection and ID; additional pagination is requested on demand.
+
+Search availability and supported query extensions depend on the selected
+STAC API; a static catalog without a search endpoint cannot perform Item Search.
+
+## VS Code docking in Apps (GNOME Wayland)
+
+VS Code remains a **native window** tracked and constrained to the measured
+Kitty Apps viewport by the local GNOME Shell extension; it is not embedded as
+an HTML iframe or a new unmanaged browser. To enable or update the dock:
+
+```bash
+sh gnome-extension/install.sh
+gnome-extensions list --enabled | grep tui-dock
+kitty --hold tui-platform
+```
+
+Open **Apps** and explicitly select the **Visual Studio Code** tile. The
+launcher resolves a locally installed VS Code program icon and uses a crisp
+offline ribbon icon when the system theme lacks it. Returning from another
+workspace restores the existing dock instead of replacing it with the Apps
+launcher. If the GNOME extension is unavailable, the program refuses to start
+an unmanaged VS Code window. If the VS Code minimum dimensions exceed the
+Kitty viewport, the extension hides the window and shows a docking error;
+enlarge Kitty and try again. On systems where GNOME has not discovered the
+extension, log out and back in once after installation.
