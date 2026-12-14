@@ -25,6 +25,7 @@ from textual.screen import ModalScreen
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree
+from .stac_graphic import StacGraphicInspector
 
 DEFAULT_CATALOG = "https://earth-search.aws.element84.com/v1"
 MAX_BYTES = 32 * 1024 * 1024
@@ -835,6 +836,12 @@ class StacBrowser(Vertical):
     #stac-foreground-title { height: 1; color: #94a3b8; text-style: bold; }
     #stac-inspector-close { width: 5; min-width: 3; }
     #stac-list-panel, #stac-info-panel, #stac-info-scroll { height: 1fr; }
+    #stac-list-panel.stac-graphic-active #stac-list-title,
+    #stac-list-panel.stac-graphic-active #stac-tables,
+    #stac-list-panel.stac-graphic-active #stac-pages,
+    #stac-list-panel.stac-graphic-active #stac-list-navigation,
+    #stac-list-panel.stac-graphic-active #stac-selection-actions { display: none; }
+    #stac-graphic { height: 1fr; width: 100%; }
     #stac-info-panel { display: none; }
     #stac-aoi-panel { display: none; height: 1fr; }
     #stac-aoi-scroll { height: 1fr; }
@@ -880,6 +887,7 @@ class StacBrowser(Vertical):
         self.map_center = [0, 0]
         self.inspected = {}
         self._undo_history = []
+        self._graphic_seen_urls = set()
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stac-dialog"):
@@ -984,6 +992,7 @@ class StacBrowser(Vertical):
                             yield Button("Fit map", id="stac-zoom-footprint")
                             yield Button("Sort nearby", id="stac-sort-nearby")
                             yield Button("Clear", id="stac-clear-selection")
+                        yield StacGraphicInspector(self, id="stac-graphic")
                     with Vertical(id="stac-info-panel"):
                         with Horizontal(id="stac-actions"):
                             yield Button("Back", id="stac-info-back")
@@ -1782,6 +1791,7 @@ class StacBrowser(Vertical):
         status.update("Results ready")
 
     def _show(self, url: str, document: dict) -> None:
+        self._graphic_seen_urls = {url}
         if getattr(self.app, "stac_raster_open", False):
             self.app.close_raster()
         self._undo_history.clear()
@@ -1825,6 +1835,120 @@ class StacBrowser(Vertical):
             if self.rows else "No browsable links or assets in this document."
         )
 
+    def graphic_payload(self):
+        """One-page, JSON-safe snapshot for the local Chromium surface."""
+        size = display_page_size(self.document)
+        start = self.page_index * size
+        items = []
+        for i in range(start, min(start + size, len(self.rows))):
+            row = self.rows[i]
+            details = row.get("details") or {}
+            items.append({
+                "index": i, "id": str(details.get("id") or row["title"]),
+                "href": row["href"], "kind": row["kind"], "details": details,
+            })
+        total = max(1, (len(self.rows) + size - 1) // size)
+        selected = self.selected_index
+        if selected is None or selected < start or selected >= start + size:
+            selected = items[0]["index"] if items else -1
+        return {
+            "items": items, "page": self.page_index + 1,
+            "pages": total, "more": bool(self.next_batch_url),
+            "selected": selected, "checked": list(self.selected_items),
+            "title": str(self.document.get("title") or self.document.get("id") or
+                         self.document.get("collection") or "STAC Explorer")[:90],
+            "subtitle": str(self.current_url.split("?")[0])[:100],
+            "notice": "Loading results..." if self.preload_running else "",
+        }
+
+    def _graphic_refresh(self):
+        views = self.query(StacGraphicInspector)
+        if views and views.first().is_mounted and views.first().page is not None:
+            self.run_worker(views.first().refresh_data(),
+                            group="stac-graphic-refresh", exclusive=True)
+
+    async def _graphic_page(self, number):
+        """Follow real STAC next links; cache visited pages in the current list."""
+        size = display_page_size(self.document)
+        page = max(1, int(number))
+        # Avoid an unbounded chain of remote HTTP requests after an accidental jump.
+        if page > max(1, (len(self.rows) + size - 1) // size) + 20:
+            self.query_one("#stac-status", Static).update(
+                "Page jump limited to 20 new pages at a time; repeat to continue.")
+            return
+        if self.preload_running:
+            return
+        self.preload_running = True
+        self._graphic_refresh()
+        try:
+            while page * size > len(self.rows) and self.next_batch_url:
+                url = self.next_batch_url
+                if url in self._graphic_seen_urls:
+                    self.next_batch_url = None
+                    break
+                self._graphic_seen_urls.add(url)
+                document = await fetch_stac(url, auth=self.auth)
+                fresh = catalog_rows(document, url)
+                if not fresh:
+                    self.next_batch_url = None
+                    break
+                self.rows.extend(fresh)
+                self.next_batch_url = next_batch_url(document, url)
+                self.query_one("#stac-status", Static).update(
+                    f"{len(self.rows)} items loaded; loading requested page {page}...")
+        except (ValueError, httpx.HTTPError) as exc:
+            self.query_one("#stac-status", Static).update(
+                "STAC pagination failed: " + type(exc).__name__)
+        finally:
+            self.preload_running = False
+        self.page_index = min(page-1, max(0, (len(self.rows)-1)//size))
+        self._show_page()
+        i = self.page_index * size
+        if i < len(self.rows):
+            self.selected_index = i
+            self.selected_href = self.rows[i]["href"]
+            self._inspect(self.rows[i]["details"])
+        self._graphic_refresh()
+
+    async def graphic_action(self, payload):
+        """Dispatch graphical mouse actions to the original STAC state machine."""
+        kind = payload.get("type")
+        if kind == "page":
+            try:
+                page = int(payload.get("page"))
+            except (TypeError, ValueError):
+                return
+            if page < 1:
+                return
+            await self._graphic_page(page)
+            return
+        if kind == "back":
+            self.action_back()
+            self._graphic_refresh()
+            return
+        if kind == "fit":
+            self._zoom_selection(include_preview=True,
+                                 preview_row=self.rows[self.selected_index]
+                                 if self.selected_index is not None and
+                                 self.selected_index < len(self.rows) else None)
+            return
+        index = payload.get("index", self.selected_index)
+        if index is None or not isinstance(index, int) or not (0 <= index < len(self.rows)):
+            return
+        row = self.rows[index]
+        if kind == "open":
+            self._open_row(row)
+        elif kind == "highlight":
+            self.selected_index = index
+            self.selected_href = row["href"]
+            self._inspect(row["details"])
+            if row["kind"] == "Item":
+                self._zoom_selection(include_preview=True, preview_row=row)
+        elif kind == "toggle":
+            self.selected_index = index
+            self._activate_row(row)
+        self._graphic_refresh()
+
     def _show_page(self):
         self._table_generation = getattr(self, "_table_generation", 0) + 1
         self.selected_index = None
@@ -1854,6 +1978,7 @@ class StacBrowser(Vertical):
         next_button = self.query_one("#stac-page-next", Button)
         next_button.disabled = self.page_index+1 >= pages and not self.next_batch_url
         next_button.label = "Next results" if self.page_index+1 >= pages and self.next_batch_url else "Next"
+        self._graphic_refresh()
 
     def _update_selection_marks(self):
         # Updating cells in place preserves the cursor and avoids synthetic
@@ -1870,6 +1995,7 @@ class StacBrowser(Vertical):
                 label = row["details"].get("id") or row["title"]
                 prefix = "✓ " if row["href"] in self.selected_items else "  "
                 table.update_cell_at(Coordinate(local, 0), prefix + str(label))
+        self._graphic_refresh()
 
     def _selected(self, event) -> dict | None:
         if event.data_table.id not in ("stac-table", "stac-table-right"):
@@ -1888,6 +2014,7 @@ class StacBrowser(Vertical):
         if row is not None:
             self.selected_href = row["href"]
             self._inspect(row["details"])
+            self._graphic_refresh()
             if row["kind"] == "Item":
                 self._zoom_selection(include_preview=True, preview_row=row)
 
