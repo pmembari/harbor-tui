@@ -6,7 +6,7 @@ from textual.containers import Vertical, Horizontal
 from textual.widgets import Static, Button
 
 class NativeDock(Vertical):
-    DEFAULT_CSS = "NativeDock { height: 1fr; min-height: 0; } NativeDock Horizontal { height: 3; } NativeDock #dock-status { height: 2; color: #9eb0bd; } NativeDock #dock-viewport { height: 1fr; width: 100%; min-height: 0; background: #151d25; }"
+    DEFAULT_CSS = "NativeDock { height: 1fr; min-height: 0; } NativeDock Horizontal { height: 3; } NativeDock .dock-app-icon { width: 5; height: 3; } NativeDock #dock-status { height: 2; color: #9eb0bd; } NativeDock #dock-viewport { height: 1fr; width: 100%; min-height: 0; background: #151d25; }"
     def __init__(self, root, executable="code", picker_only=False):
         super().__init__()
         self.root=root
@@ -24,6 +24,14 @@ class NativeDock(Vertical):
             yield Button("Back to Apps",id="dock-close")
             yield Button("Apps ▾",id="dock-apps")
             yield Button("VS Code runtimes",id="dock-runtimes")
+            from .aws.app import TGPImage, SixelImage, native_backend
+            from .desktop_apps import vscode_fallback_icon
+            backend = native_backend()
+            image_type = TGPImage if backend=="kitty" else SixelImage if backend=="sixel" else None
+            if image_type is not None:
+                yield image_type(vscode_fallback_icon(), classes="dock-app-icon")
+            else:
+                yield Static("VS", classes="dock-app-icon")
             yield Static("VS Code · Docked application", id="dock-heading")
         yield Static("Select an application",id="dock-status")
         yield Static("",id="dock-viewport")
