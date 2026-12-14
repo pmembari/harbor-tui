@@ -322,3 +322,31 @@ Inside Croft's integrated terminal, run `tui-platform-themes` for the same searc
 ### Native Croft Extensions panel (develop)
 
 The native Croft Extensions renderer is customized from pinned upstream v0.2.258 via `scripts/patch-croft-extensions.py` in the `Build Custom Croft Extensions UI` GitHub workflow. It uses three-line cards, compact settings actions instead of large toggles, Croft native-compatible Install actions, and Marketplace search results. The bridge `tui-platform-extensions --search python` reads **Microsoft VS Code Marketplace metadata only** (publisher, version, downloads, rating, icon URL) and writes an atomic cache under the Croft config directory. It does not execute or falsely activate VS Code extensions: unsupported items say so. This source patch requires the separately built custom Croft binary to affect the embedded Croft interface; stock upstream binaries will keep their old Extensions list. See the workflow status and custom release before switching the Code Space installer.
+
+### VS Code API compatibility, snippet import and IntelliSense diagnosis
+
+Code Space uses **Croft's own Rust workbench, LSP/DAP clients and completion
+popup**. The VS Code API reference guides compatibility but is not an
+executable extension host. The `tui-platform-vsix /path/to/extension.vsix`
+command **only inspects** a local VSIX package and reports which declarative
+contributions are compatible. With `--install-snippets`, compatible snippet
+documents are merged into Croft's native `snippets.json`, with existing user
+snippets taking precedence. VSIX JavaScript/TypeScript code is never executed
+or installed, and unsupported contribution types are explicitly reported.
+
+`tui-platform-code-health --language python` checks whether Croft's Python
+language extension is enabled and whether its language-server executables
+(`ty`, `basedpyright-langserver`, `ruff`) are available. This is a
+**readiness diagnostic**, not proof of an LSP connection. Croft provisions its
+managed servers lazily when opening an appropriate file. Run
+`tui-platform-code-health --prepare` to initialize default quick suggestions
+and document-word completions, without changing preferences the user already
+selected. Code Space applies these missing defaults automatically on click.
+Open a `.py` file, type a prefix or press **Ctrl+Space**. Check Croft's
+OUTPUT/LSP logs if completion still fails. In particular, a Marketplace
+extension being listed or enabled does not imply its LSP process started.
+
+**Compatibility limits:** the VS Code `vscode.window`, `vscode.languages`,
+`vscode.workspace` and `vscode.commands` namespaces are reference APIs;
+Croft does not implement a full Microsoft extension host or arbitrary VS Code
+webviews. The native Croft codebase remains the rendering authority.
