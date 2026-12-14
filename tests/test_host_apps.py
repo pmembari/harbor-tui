@@ -294,3 +294,13 @@ def test_icon_widget_uses_square_terminal_geometry():
     assert "align: center top;" in content
     assert "height: 6; width: 12; min-width: 12; max-width: 12;" in content
     assert "AppIconTile .app-image { height: 6; width: 100%;" not in content
+
+
+def test_icon_lookup_prefers_vector_and_high_resolution_assets():
+    from tui_platform.app_icons import icon_candidates
+    paths = list(icon_candidates("calculator", home="/tmp/icon-test"))
+    scalable = next(i for i, path in enumerate(paths)
+                    if "/scalable/apps/calculator.svg" in str(path))
+    tiny = next(i for i, path in enumerate(paths)
+                if "/32x32/apps/calculator.png" in str(path))
+    assert scalable < tiny
