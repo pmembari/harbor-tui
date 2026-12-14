@@ -565,7 +565,7 @@ class StacDateCalendar(Vertical):
     StacDateCalendar {
         display: none; dock: right; layer: calendars; overlay: screen;
         width: 55; max-width: 92%; height: 32; max-height: 85%;
-        margin: 4 2 0 0; padding: 0;
+        margin: 0 2 0 0; padding: 0;
         overflow: hidden; background: #19242e;
         border: round #405360;
     }
@@ -1759,6 +1759,12 @@ class StacBrowser(Vertical):
 
     def _open_acquisition_calendar(self):
         widget = self.query_one(StacDateCalendar)
+        # Anchor below the date input when space allows. Clamp to the viewport
+        # rather than changing search, map, or results panel dimensions.
+        date_field = self.query_one("#stac-datetime", Input).region
+        parent = self.query_one("#stac-dialog").region
+        preferred_y = max(0, date_field.y + date_field.height - parent.y)
+        widget.styles.offset = (0, max(0, min(preferred_y, parent.height - 33)))
         identifiers, collections = self._calendar_selected_collections()
         limits = calendar_date_bounds(collections)
         title = (", ".join(identifiers) if identifiers else
