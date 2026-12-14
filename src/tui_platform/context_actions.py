@@ -23,7 +23,14 @@ class ContextActions(Vertical):
         with VerticalScroll():
             yield Static("Cross-platform actions")
             yield Static("S3 | " + ("Connected" if app.aws_connected else "Disconnected"))
-            yield Button("Copy current bucket / prefix URI", id="s3-uri", disabled=not bool(app.bucket))
+            with Vertical(classes="credential-card"):
+                yield Static("Bucket information")
+                yield Static("Bucket: " + (app.bucket or "Not selected"), markup=False)
+                yield Static("Prefix: " + (app.prefix or "/"), markup=False)
+                yield Static("Region: " + (getattr(app.cloud.session, "region_name", None) or "Not specified"), markup=False)
+                yield Static("URI: " + ("s3://" + app.bucket + "/" + app.prefix if app.bucket else "Not selected"), markup=False)
+                yield Button("Copy bucket information", id="s3-info", disabled=not bool(app.bucket))
+                yield Button("Copy current bucket / prefix URI", id="s3-uri", disabled=not bool(app.bucket))
             yield Button("Manage AWS credentials", id="aws-creds", disabled=not app.aws_connected)
             yield Static("Harbor | " + ("Connected" if pane and pane.harbor else "Disconnected"))
             yield Button("Copy registry / repository reference", id="harbor-ref", disabled=not bool(pane and pane.harbor))
@@ -123,7 +130,9 @@ class ContextActions(Vertical):
                 app.copy_to_clipboard(self.secrets[int(key.split("-")[1])][1])
                 self.status("Copied explicitly. Clipboard may retain sensitive data.")
                 return
-            if key == "s3-uri":
+            if key == "s3-info":
+                value = json.dumps({"bucket": app.bucket, "prefix": app.prefix, "region": getattr(app.cloud.session, "region_name", None), "uri": "s3://" + app.bucket + "/" + app.prefix}, indent=2)
+            elif key == "s3-uri":
                 value = "s3://" + app.bucket + "/" + app.prefix
             elif key == "harbor-ref":
                 pane = app.harbor_pane
