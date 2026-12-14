@@ -1,0 +1,46 @@
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+const IFACE = '<node><interface name="org.tuiplatform.Dock"><method name="Attach"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="Visible"><arg type="b" direction="in"/></method><method name="Detach"/></interface></node>';
+export default class Dock extends Extension {
+    enable() {
+        this.visible = false;
+        this.bus = Gio.DBusExportedObject.wrapJSObject(IFACE,this);
+        this.bus.export(Gio.DBus.session,'/org/tuiplatform/Dock');
+        this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT,150,()=> {
+            try { this.sync(); } catch(e) { console.error(e); }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+    Attach(host, ide, x,y,w,h) {
+        this.hostToken=host; this.ideToken=ide; this.rect=[x,y,w,h]; this.visible=true;
+    }
+    Visible(value) { this.visible=value; }
+    Detach() { if(this.ide) this.ide.unminimize(); this.hostToken=null; this.ideToken=null; this.ide=null; }
+    sync() {
+        if(!this.hostToken) return;
+        const windows=global.get_window_actors().map(a=>a.meta_window);
+        const host=windows.find(w=>(w.get_title()||'').includes(this.hostToken));
+        const ide=windows.find(w=>(w.get_title()||'').includes(this.ideToken));
+        if(!ide) return;
+        this.ide=ide;
+        if(!host || host.minimized || !this.visible || host.get_workspace()!==global.workspace_manager.get_active_workspace()) {
+            if(!ide.minimized) ide.minimize();
+            return;
+        }
+        if(ide.minimized) ide.unminimize();
+        const r=host.get_frame_rect();
+        const [x,y,w,h]=this.rect;
+        const target=[r.x+Math.round(r.width*x/1000),r.y+Math.round(r.height*y/1000),Math.round(r.width*w/1000),Math.round(r.height*h/1000)];
+        const a=ide.get_frame_rect();
+        if(a.x!==target[0]||a.y!==target[1]||a.width!==target[2]||a.height!==target[3]) ide.move_resize_frame(false,...target);
+        if(global.display.focus_window===host) ide.raise();
+    }
+    disable() {
+        if(this.timer) GLib.source_remove(this.timer);
+        this.Detach();
+        this.bus?.unexport();
+        this.bus=null;
+    }
+}
