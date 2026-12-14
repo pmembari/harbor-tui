@@ -101,6 +101,9 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self._pause_task = None
         self._resize_task = None
         self._stream_failed = False
+        self._last_input_sent = 0.0
+        self._last_stream_frame = 0.0
+        self._watchdog_task = None
 
     def compose(self):
         from textual.containers import Horizontal
@@ -216,10 +219,11 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             await self.capture(force=True)
             # Input is handled by a separate ordered Playwright writer. Neither
             # keyboard nor mouse events wait for screenshot/frame delivery.
-            self._input_dispatcher = InputDispatcher(self.page, self.request_capture)
+            self._input_dispatcher = InputDispatcher(self.page, self._on_dispatched_input)
             self._frame_stream = CDPFrameStream(self.page, self._queue_frame)
             self._frame_task = asyncio.create_task(self._deliver_frames())
             await self._start_frame_stream()
+            self._watchdog_task = asyncio.create_task(self._watch_frame_stream())
             # Avoid competing for CPU/network with Chromium's initial load.
             # Extension setup runs only after the editor can be used.
             self.run_worker(
@@ -292,8 +296,29 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         if not self._editor_visible():
             self.pause_rendering()
             return
+        self._last_stream_frame = time.monotonic()
         self._latest_frame = encoded
         self._frame_ready.set()
+
+    def _on_dispatched_input(self):
+        self._last_input_sent = time.monotonic()
+        self.request_capture()
+
+    async def _watch_frame_stream(self):
+        """Fall back if this Chromium build acknowledges CDP but emits no paint."""
+        while self.page is not None:
+            await asyncio.sleep(.8)
+            stream = self._frame_stream
+            if (stream is None or not stream.started or self._stream_failed
+                    or not self._editor_visible() or not self._last_input_sent):
+                continue
+            if (self._last_stream_frame < self._last_input_sent
+                    and time.monotonic() - self._last_input_sent > .75):
+                self._stream_failed = True
+                await stream.stop()
+                from .runtime_logs import record
+                record("code-server", "CDP frames stalled; using screenshot fallback")
+                self.request_capture()
 
     async def _deliver_frames(self):
         """Keep decoding off the UI loop and limit costly terminal transfers."""
@@ -327,6 +352,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         if self._frame_stream is None:
             return
         if await self._frame_stream.start(*self.viewport):
+            self._last_stream_frame = time.monotonic()
             return
         # Older Chromium/headless builds may not support screencasting.
         # Retain the screenshot path instead of losing keyboard/display.
@@ -399,7 +425,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
     def request_capture(self):
         """Use CDP paint notifications, with a screenshot fallback if needed."""
         self._dirty_generation += 1
-        if self.page is None or not self._editor_visible():
+        if self.page is None or self._input_dispatcher is None or not self._editor_visible():
             return
         if self._frame_stream is not None and not self._stream_failed:
             if not self._frame_stream.started:
@@ -413,6 +439,8 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         # state afterward; don't spawn overlapping browser screenshots.
         while self.page is not None and self._editor_visible():
             await asyncio.sleep(.09)
+            if self._frame_stream is not None and self._frame_stream.started:
+                break
             generation = self._dirty_generation
             await self.capture(force=True)
             if generation == self._dirty_generation:
@@ -518,7 +546,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
 
     async def stop(self):
         for name in ("_capture_task", "_stream_task", "_pause_task",
-                     "_resize_task", "_frame_task"):
+                     "_resize_task", "_frame_task", "_watchdog_task"):
             task = getattr(self, name)
             if task is not None:
                 task.cancel()
