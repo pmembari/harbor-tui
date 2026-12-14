@@ -49,28 +49,29 @@ class AppIconTile(Vertical, can_focus=True):
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
-            yield kind(self.owner._chromium_icons.get(self.item["id"]) or image_for_app(self.item), classes="app-image")
+            yield kind(self.owner._chromium_icons.get(self.item["id"]) or image_for_app(self.item), classes="app-image app-click-target")
         else:
-            yield Static("▣", classes="app-image")
+            yield Static("▣", classes="app-image app-click-target")
         name = self.item["name"]
         if len(name) > 25:
             name = name[:22] + "…"
-        yield Static(name, classes="app-name", markup=False)
+        yield Static(name, classes="app-name app-click-target", markup=False)
+
+    def _activate(self):
+        # The complete tile is one action: icon, label, and empty tile space.
+        # Select first and launch exactly once for native and built-in apps.
+        self.owner.select(self.item)
+        if self.item["id"] != "__code_space__":
+            self.owner.launch_selected()
 
     def on_click(self, event: events.Click):
         event.stop()
-        self.owner.select(self.item)
-        # Match the Ubuntu app launcher: a single click opens an app.
-        # Code Space is already opened by select().
-        if self.item["id"] != "__code_space__":
-            self.owner.launch_selected()
+        self._activate()
 
     def on_key(self, event: events.Key):
         if event.key in ("enter", "space"):
             event.stop()
-            self.owner.select(self.item)
-            if self.item["id"] != "__code_space__":
-                self.owner.launch_selected()
+            self._activate()
 
 
 class HostAppsCatalog(Vertical):
