@@ -685,7 +685,10 @@ class PlatformWorkspace(AwsBrowser):
         holder.display = True
         views = holder.query(EmbeddedCodeServer)
         if views:
-            return  # Preserve editor and searchable host app catalog.
+            # The editor and its file watchers remain running while hidden.
+            # Only resume the image bridge when the user explicitly reopens it.
+            self.call_after_refresh(views.first().request_capture)
+            return
         await holder.remove_children()
         await holder.mount(EmbeddedCodeServer(Path.cwd()))
 
