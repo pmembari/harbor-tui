@@ -383,9 +383,7 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
             yield Button("Find", id="global-find")
-            yield Button("History", id="diagnostic-history")
-            yield Button("Shortcuts", id="shortcut-settings")
-            yield Button("Copy diagnostics", id="copy-diagnostics")
+            yield Button("Information", id="workspace-info")
             yield Button("Authentication ▾", id="auth-toggle")
         with VerticalScroll(id="auth-panel"):
             yield Static("Connection settings | credentials stay in memory only", id="auth-title")
@@ -446,7 +444,7 @@ class PlatformWorkspace(AwsBrowser):
                 yield Static("Code extension: optional syntax support and local execution.")
                 yield Button("Install Code", id="code-install")
             yield from bottom
-        yield Footer()
+        yield Static("Ready  ·  Information / Commands", id="compact-status")
 
     async def on_mount(self):
         main = self.query_one("#workspace-main")
@@ -454,6 +452,10 @@ class PlatformWorkspace(AwsBrowser):
         main.move_child(self.query_one("#bottom-panel"), after=self.query_one("#split-y"))
         self.harbor_pane = self.query_one(HarborPane)
         self._render_platform()
+        self.query_one("#bottom-panel").display = False
+        self.query_one("#split-y").display = False
+        self.set_interval(1, self._install_action_tooltips)
+        self._install_action_tooltips()
         self.set_interval(1, self._diagnostic_tick)
         self._diagnostic_tick("session")
         self.log_event("session", "opened", authentication_method="not_connected")
@@ -669,12 +671,75 @@ class PlatformWorkspace(AwsBrowser):
         if not isinstance(self.screen, FindPalette):
             self.push_screen(FindPalette(self, "global"))
 
+    def _install_action_tooltips(self):
+        descriptions = {
+            "workspace-info": "Open activity logs, diagnostics, history and keyboard shortcuts.",
+            "global-find": "Search text in the current workspace.",
+            "auth-toggle": "Configure authentication for the active platform.",
+            "panel-terminal": "Open the interactive command terminal.",
+            "panel-expand": "Expand the terminal to half the window or restore its height.",
+            "panel-hide": "Hide the bottom panel and reclaim workspace.",
+            "stac-open": "Open the STAC catalog and map workspace.",
+            "code-platform": "Open the Code workspace.",
+            "aws-platform": "Open S3 storage.",
+            "harbor-platform": "Open the Harbor registry.",
+        }
+        for widget in self.query(Button):
+            if not widget.tooltip:
+                widget.tooltip = descriptions.get(widget.id, str(widget.label))
+
+    def _open_information(self):
+        from textual.screen import ModalScreen
+        from textual.widgets import TextArea
+        app = self
+        class InformationScreen(ModalScreen):
+            CSS = "InformationScreen { align: center middle; } InformationScreen > Vertical { width: 90%; height: 85%; background: $surface; padding: 1; }"
+            def compose(self):
+                with Vertical():
+                    yield Static("Information | Activity and diagnostics")
+                    yield TextArea("", read_only=True, id="info-content")
+                    with Horizontal():
+                        yield Button("Activity", id="info-activity")
+                        yield Button("Diagnostics", id="info-diagnostics")
+                        yield Button("History", id="info-history")
+                        yield Button("Copy diagnostics", id="info-copy")
+                        yield Button("Shortcuts", id="info-shortcuts")
+                        yield Button("Commands", id="info-commands")
+                        yield Button("Close", id="info-close")
+            def on_mount(self):
+                self.refresh_content(False)
+            def refresh_content(self, diagnostics):
+                if diagnostics:
+                    data = {"ui": app._diagnostic_snapshot(), "events": getattr(app, "_diagnostic_events", [])}
+                else:
+                    data = [{k: e[k] for k in ("timestamp", "action", "outcome") if k in e} for e in app.activity]
+                self.query_one("#info-content", TextArea).load_text(json.dumps(data, indent=2))
+            def on_button_pressed(self, event):
+                event.stop()
+                key = event.button.id
+                if key in ("info-activity", "info-diagnostics"):
+                    self.refresh_content(key == "info-diagnostics")
+                elif key == "info-copy":
+                    app._copy_diagnostics()
+                else:
+                    self.dismiss()
+                    if key == "info-history":
+                        app.call_after_refresh(app._open_diagnostic_history)
+                    elif key == "info-shortcuts":
+                        app.call_after_refresh(lambda: app.push_screen(ShortcutSettings()))
+                    elif key == "info-commands":
+                        app.call_after_refresh(app.action_find_actions)
+        self.push_screen(InformationScreen())
+
     def action_find_actions(self):
         if not isinstance(self.screen, FindPalette):
             self.push_screen(FindPalette(self, "actions"))
 
     async def on_button_pressed(self, event):
         name = event.button.id
+        if name == "workspace-info":
+            self._open_information()
+            return
         if name == "shortcut-settings":
             self.push_screen(ShortcutSettings())
             return
