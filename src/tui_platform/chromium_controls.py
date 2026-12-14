@@ -99,6 +99,8 @@ def icon_for_action(control_id: str, label: str = "") -> str:
         "stac-aoi-tab": "map", "stac-preview-tab": "eye",
         "stac-page-prev": "arrow-left", "stac-page-next": "arrow-right",
         "stac-inspector-close": "close", "stac-menu-copy": "copy",
+        "dock-close": "arrow-left", "dock-apps": "grid",
+        "dock-runtimes": "container", "desktop-cancel": "arrow-left",
         "stac-map-2d": "map", "stac-map-3d": "globe",
         "stac-map-plus": "plus", "stac-map-minus": "minus",
     }
