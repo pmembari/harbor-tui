@@ -12,7 +12,7 @@ from .stac_thumbnails import candidates, public_url
 
 
 SOURCES = frozenset({"auto", "thumbnail", "overview", "renders", "rgb", "cog"})
-AUTH_MODES = frozenset({"inherit", "public", "bearer", "basic", "signed"})
+AUTH_MODES = frozenset({"inherit", "public", "bearer", "basic", "signed", "aws"})
 
 
 def selected_candidates(item: dict, item_url: str, source: str = "auto") -> list[dict]:
@@ -62,3 +62,32 @@ def explicit_headers(url: str, config: dict, secrets: dict) -> dict:
         pair = (secrets["username"] + ":" + secrets["password"]).encode("utf-8")
         return {"Authorization": "Basic " + base64.b64encode(pair).decode("ascii")}
     return {}
+
+
+def sign_declared_s3_assets(item: dict, profile: str = "") -> dict:
+    """Sign *only* S3 assets declared in a STAC Item, without changing source."""
+    from copy import deepcopy
+    from urllib.parse import unquote
+    import boto3
+
+    result = deepcopy(item)
+    client = None
+    for asset in (result.get("assets") or {}).values():
+        if not isinstance(asset, dict):
+            continue
+        href = asset.get("href")
+        if not isinstance(href, str) or not href.startswith("s3://"):
+            continue
+        address = urlsplit(href)
+        bucket, key = address.netloc, unquote(address.path.lstrip("/"))
+        if (not bucket or not key or address.username or address.password
+                or address.query or address.fragment):
+            continue
+        if client is None:
+            session = boto3.Session(profile_name=profile or None)
+            client = session.client("s3")
+        signed = client.generate_presigned_url(
+            "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=600)
+        if public_url(signed, signed):
+            asset["href"] = signed
+    return result
