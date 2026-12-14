@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from textual.containers import Vertical, Horizontal
 from textual.widgets import Button, Input, Static, TextArea
+from . import runtime_logs
 
 class InformationPanel(Vertical):
     DEFAULT_CSS = """
@@ -16,11 +17,11 @@ class InformationPanel(Vertical):
         self.workspace = workspace
         self.mode = "view"
     def compose(self):
-        yield Static("Information | sanitized activity")
+        yield Static("Information | runtime output & diagnostics")
         with Horizontal():
             for key in ("view","history","logs","diagnostics"):
                 yield Button(key.title(), id="information-"+key)
-        yield Input(placeholder="Filter events", id="information-search")
+        yield Input(placeholder="Filter messages", id="information-search")
         yield TextArea("", read_only=True, id="information-content")
         with Horizontal():
             yield Button("Copy view", id="information-copy")
@@ -45,14 +46,19 @@ class InformationPanel(Vertical):
             except OSError:
                 continue
         return {"view":app._diagnostic_snapshot(),"history":events,
-                "logs":[{k:e[k] for k in ("timestamp","action","outcome") if k in e} for e in app.activity],
+                "logs":runtime_logs.snapshot(),
                 "diagnostics":{"events":getattr(app,"_diagnostic_events",[]),"history_write_failed":bool(getattr(app,"_diagnostic_write_failed",False))}}
     def refresh_content(self):
         data = self.report()[self.mode]
         term = self.query_one("#information-search",Input).value.casefold()
         if term and isinstance(data,list):
             data = [e for e in data if term in json.dumps(e).casefold()]
-        self.query_one("#information-content",TextArea).load_text(json.dumps(data,indent=2))
+        if self.mode == "logs":
+            lines = [f"[{e['time']}] {e['source']}: {e['message']}" for e in data]
+            content = "\\n".join(lines) if lines else "No runtime stdout/stderr messages captured yet."
+        else:
+            content = json.dumps(data,indent=2)
+        self.query_one("#information-content",TextArea).load_text(content)
     def on_input_changed(self,event):
         if event.input.id=="information-search":
             self.refresh_content()
