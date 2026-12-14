@@ -1026,6 +1026,8 @@ class StacBrowser(Vertical):
                     yield Static("Search STAC by location, AOI, map extent and acquisition date",
                                  id="stac-search-caption")
                     yield Button("×", id="stac-search-close")
+                with Horizontal(id="stac-search-actions"):
+                    yield ChromiumControlStrip(self, group="stac_search", id="chromium-stac-search-controls")
                 with Horizontal():
                     yield Input(placeholder="Advertised STAC GET search endpoint", id="stac-search-url")
                     yield Input(placeholder="Collection IDs, comma separated", id="stac-collections")
