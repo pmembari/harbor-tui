@@ -118,3 +118,7 @@ not the complete original VS Code workbench. Its extension host, debugging,
 IntelliSense and full browser-dependent UI are still unported. Use the
 local `npm run build` path to exercise this milestone until an updated
 versioned release is published.
+
+## Command palette milestone
+
+F1 or Ctrl+P opens the native command palette using upstream VS Code command registry and fuzzy matching primitives. Only terminal-registered actions are available; language servers and extension activation remain unimplemented. Rebuild the local fork once to use these features.

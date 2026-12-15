@@ -255,6 +255,8 @@ def supported_features(info: dict) -> tuple[str, ...]:
         "fileExplorer": "Explorer",
         "recursiveExplorer": "Nested Explorer",
         "workspaceSearch": "Workspace Search",
+        "commandPalette": "Command Palette",
+        "wordInspection": "Word inspection",
         "gitStatus": "Git status",
     }
     return tuple(label for key, label in names.items()
