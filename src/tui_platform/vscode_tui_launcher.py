@@ -26,7 +26,7 @@ from urllib.request import Request, urlopen
 from .croft_launcher import croft_environment
 
 Progress = Callable[[str, int], None]
-RELEASE_TAG = "vscode-tui-v0.1.0"
+RELEASE_TAG = "vscode-tui-v0.1.1"
 RELEASE_BASE = "https://github.com/pmembari/vscode/releases/download/"
 ARCHIVE = "vscode-tui-node22.tar.gz"
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
