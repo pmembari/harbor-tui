@@ -33,3 +33,7 @@ The project is a **single-window Textual application**. Organize by feature resp
 ## Current migration state
 
 The feature package boundaries are now declared with lightweight `__init__.py` files. **Implementation files have deliberately not yet been moved.** This is a non-breaking first phase; the next phase is mechanical migration with import and behavior tests. Avoid interpreting the declared feature packages as completed module relocation.
+
+## Phase 2 — STAC helper relocation
+
+The pure query and spatial/date helper implementations now live in `stac/queries.py` and `stac/spatial_search.py`. The top-level modules `stac_queries.py` and `stac_spatial_search.py` are backwards-compatible import wrappers. Do not remove them while project imports or downstream clients still depend on the old paths. Remaining stateful STAC UI modules stay in their existing locations until tested migration.

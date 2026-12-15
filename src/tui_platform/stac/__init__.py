@@ -1,20 +1,8 @@
-"""Stac subsystem ownership and migration boundary.
+"""STAC feature package.
 
-The existing tui_platform.<module> imports remain stable while components
-are gradually moved behind this package boundary.
+New code should import from `tui_platform.stac.queries` and
+`tui_platform.stac.spatial_search`. Legacy top-level module paths remain
+available for existing callers. UI modules move incrementally.
 """
 
-__all__ = [
-    "stac_browser",
-    "stac_auth",
-    "stac_asset_access",
-    "stac_calendar_graphic",
-    "stac_graphic",
-    "stac_map",
-    "stac_nav_graphic",
-    "stac_preview_layer",
-    "stac_queries",
-    "stac_spatial_search",
-    "stac_thumbnails",
-    "stac_tiles"
-]
+__all__ = ["queries", "spatial_search"]
