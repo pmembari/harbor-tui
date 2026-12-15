@@ -205,6 +205,44 @@ def install_vscode_tui(progress: Progress | None = None, environ=None) -> list[s
         return _bundle_command(target, env)
 
 
+def runtime_info(command: list[str], *, timeout: float = 6.0) -> dict:
+    """Read the fork's versioned compatibility contract before terminal handoff.
+
+    This is a bounded, noninteractive probe. No Electron, code-server, or
+    extension service is started and no application is installed here.
+    """
+    import json
+
+    if len(command) < 2:
+        raise RuntimeError("VS Code TUI runtime command is incomplete.")
+    try:
+        result = subprocess.run(
+            [*command, "--runtime-info"],
+            capture_output=True, text=True, timeout=timeout, check=False,
+            env=_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("VS Code TUI compatibility check failed.") from exc
+    if result.returncode != 0 or len(result.stdout) > 8192:
+        raise RuntimeError(
+            "VS Code TUI runtime is missing the compatibility handshake. "
+            "Rebuild pmembari/vscode and install the matching release."
+        )
+    try:
+        info = json.loads(result.stdout)
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("VS Code TUI returned invalid runtime metadata.") from exc
+    if not isinstance(info, dict) or info.get("runtime") != "vscode-tui" or info.get("protocol") != 1:
+        raise RuntimeError("Incompatible VS Code TUI runtime protocol (expected 1).")
+    if info.get("rendering") != "terminal" or info.get("workspaceArgument") is not True:
+        raise RuntimeError("VS Code TUI is not compatible with Kitty workspace handoff.")
+    capabilities = info.get("capabilities")
+    if not isinstance(capabilities, dict) or capabilities.get("editor") is not True:
+        raise RuntimeError("VS Code TUI editor capability is unavailable.")
+    if any(capabilities.get(key) is not False for key in ("electron", "codeServer")):
+        raise RuntimeError("VS Code TUI runtime must not require Electron or code-server.")
+    return info
+
 def launch_vscode_tui(
     workspace: Path | str,
     suspend: Callable[[], ContextManager[None]],

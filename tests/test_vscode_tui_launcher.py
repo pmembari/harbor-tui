@@ -146,3 +146,40 @@ def test_workspace_routes_to_vscode_prebuilt_by_default():
     assert 'engine == "python"' in source
     assert 'engine != "rust"' in source
     assert "code-server" not in inspect.getsource(PlatformWorkspace._load_vscode_code)
+
+
+def test_runtime_info_accepts_fork_handshake():
+    import json
+    info = {
+        "runtime": "vscode-tui", "protocol": 1, "rendering": "terminal",
+        "workspaceArgument": True,
+        "capabilities": {"editor": True, "electron": False, "codeServer": False},
+    }
+    proc = subprocess.CompletedProcess([], 0, stdout=json.dumps(info), stderr="")
+    with patch.object(launcher.subprocess, "run", return_value=proc) as run:
+        assert launcher.runtime_info(["/usr/bin/node", "/opt/vscode-tui.mjs"]) == info
+    assert run.call_args.args[0][-1] == "--runtime-info"
+    assert run.call_args.kwargs["timeout"] <= 6
+
+
+def test_runtime_info_rejects_legacy_and_browser_runtime():
+    import json
+    good = {
+        "runtime": "vscode-tui", "protocol": 1, "rendering": "terminal",
+        "workspaceArgument": True,
+        "capabilities": {"editor": True, "electron": False, "codeServer": False},
+    }
+    for payload in ("not json", json.dumps({**good, "protocol": 2}),
+                    json.dumps({**good, "capabilities": {**good["capabilities"], "codeServer": True}})):
+        proc = subprocess.CompletedProcess([], 0, stdout=payload, stderr="")
+        with patch.object(launcher.subprocess, "run", return_value=proc):
+            with pytest.raises(RuntimeError):
+                launcher.runtime_info(["node", "vscode-tui.mjs"])
+
+
+def test_vscode_workspace_checks_runtime_before_terminal_handoff():
+    from tui_platform.workspace import PlatformWorkspace
+    import inspect
+    source = inspect.getsource(PlatformWorkspace._load_vscode_code)
+    assert "await asyncio.to_thread(runtime_info, command)" in source
+    assert source.index("await asyncio.to_thread(runtime_info, command)") < source.index("exit_code = launch_vscode_tui(")

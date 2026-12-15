@@ -723,6 +723,9 @@ class PlatformWorkspace(AwsBrowser):
                 command = await asyncio.to_thread(
                     install_vscode_tui, self._croft_download_progress
                 )
+            # Reject legacy/incompatible bundles before suspending Kitty.
+            from .vscode_tui_launcher import runtime_info
+            await asyncio.to_thread(runtime_info, command)
             self._croft_install_status("", state="idle")
             exit_code = launch_vscode_tui(root, suspend=self.suspend, command=command)
         except Exception as exc:
