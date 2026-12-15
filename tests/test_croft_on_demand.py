@@ -134,7 +134,9 @@ def test_no_automatic_croft_install_at_build_or_app_mount():
     assert "exclusive=False" in catalog
 
 
-def test_click_failure_shows_retry_and_success_hides_installer():
+def test_click_failure_shows_retry_and_success_hides_installer(monkeypatch):
+    # This test covers the legacy Rust fallback path, now explicitly opt-in.
+    monkeypatch.setenv("TUI_PLATFORM_CODE_SPACE_ENGINE", "rust")
     async def scenario():
         app = PlatformWorkspace()
         async with app.run_test() as pilot:

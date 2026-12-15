@@ -666,8 +666,54 @@ class PlatformWorkspace(AwsBrowser):
         """Safe update from the installer thread; never block Textual's event loop."""
         self.call_from_thread(self._croft_install_status, message, percent)
 
+    async def _load_python_code(self):
+        """Run the Python/Textual IDE directly in the same Kitty PTY.
+
+        The parent TUI stays mounted but is suspended until Code Space exits.
+        The Python IDE is installed on demand, not during startup or CI.
+        """
+        from .croft_python_launcher import (
+            install_python_croft, launch_python_croft, python_croft_command,
+        )
+        root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
+        self._croft_busy = True
+        if self.active_platform != "code":
+            self.switch_platform("code")
+        try:
+            command = python_croft_command()
+            if command is None:
+                self._croft_install_status("Installing Python Code Space with uv…", 5)
+                command = await asyncio.to_thread(
+                    install_python_croft, self._croft_download_progress
+                )
+            self._croft_install_status("", state="idle")
+            exit_code = launch_python_croft(
+                root, suspend=self.suspend, command=command
+            )
+        except Exception as exc:
+            message = str(exc) or type(exc).__name__
+            self._croft_install_status(f"Python Code Space failed: {message}", state="error")
+            self.log_event("croft-python", "failed")
+            return
+        finally:
+            self._croft_busy = False
+        if exit_code == 0:
+            self.notify("Returned from Python Code Space to Apps.", timeout=4)
+            self.log_event("croft-python", "closed")
+        else:
+            self.notify(
+                f"Python Code Space exited with status {exit_code}.",
+                severity="warning", timeout=9,
+            )
+            self.log_event("croft-python", "failed")
+
     async def _load_code(self):
-        """Install Croft on first click, then hand over the same Kitty terminal."""
+        """Native Python Croft is default; legacy Rust Croft is opt-in."""
+        engine = os.environ.get("TUI_PLATFORM_CODE_SPACE_ENGINE", "python").strip().lower()
+        if engine != "rust":
+            return await self._load_python_code()
+        # Explicit TUI_PLATFORM_CODE_SPACE_ENGINE=rust keeps the existing
+        # on-demand verified binary and original terminal handoff available.
         from .croft_launcher import croft_executable, install_croft, launch_croft, configure_croft_theme
         from .croft_ui_installer import install_ui, ui_up_to_date, supported_platform
         root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()

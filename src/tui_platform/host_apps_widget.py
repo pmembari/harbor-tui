@@ -194,7 +194,7 @@ class HostAppsCatalog(Vertical):
     @staticmethod
     def code_space():
         return {"id": "__code_space__", "name": "Code Space",
-                "description": "Croft native terminal IDE; direct keyboard and mouse", "category": "Development",
+                "description": "Python Croft IDE in same Kitty window; LSP, Git and terminal", "category": "Development",
                 "source": "Built in"}
 
     def _matches(self):

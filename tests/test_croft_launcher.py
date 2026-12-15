@@ -106,7 +106,7 @@ def test_install_script_verifies_archive_and_never_uses_curl_pipe_shell():
     assert "| sh" not in script
 
 
-def test_croft_default_is_native_terminal_takeover():
+def test_croft_legacy_launcher_remains_native_terminal_takeover():
     root = Path(__file__).parents[1]
     source = (root / "src/tui_platform/workspace.py").read_text()
     app = (root / "src/tui_platform/host_apps_widget.py").read_text()
