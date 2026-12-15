@@ -87,3 +87,19 @@ hatch run test:test -q tests/test_vscode_tui_launcher.py
 
 No automatic VS Code builds have been enabled. Releases from the fork are
 generated using an explicitly manually triggered workflow.
+
+## Separate built-in editors
+
+- **Croft** has built-in Apps ID `__code_space__` and uses the independent
+  Croft installer; it does not install or launch VS Code TUI.
+- **VS Code TUI** has built-in Apps ID `__vscode_tui__`, invokes the
+  `pmembari/vscode` precompiled terminal runtime, and checks its
+  `--runtime-info` identity before borrowing the same Kitty PTY.
+- **Visual Studio Code** continues to use the host's graphical desktop entry.
+  It is not replaced by the terminal adaptation.
+
+The terminal runtime must report `launcher.appId="__vscode_tui__"`
+with protocol 1. The installer uses a verified release when available;
+if GitHub has not published `vscode-tui-v0.1.1`, build the fork's TUI
+locally once and set `TUI_PLATFORM_VSCODE_ROOT` to the checkout.
+No code-server backend is required or installed by VS Code TUI.

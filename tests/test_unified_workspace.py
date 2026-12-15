@@ -107,7 +107,7 @@ def test_apps_navigation_preserves_catalog_after_croft_handoff():
             with patch("tui_platform.croft_launcher.croft_executable", return_value="/usr/bin/croft"), \
                  patch("tui_platform.croft_launcher.configure_croft_theme", return_value=None), \
                  patch("tui_platform.croft_launcher.launch_croft", return_value=0) as croft:
-                await app._load_code()
+                await app._load_code("rust")
                 assert croft.call_count == 1
             assert split.has_class("catalog-only")
             assert not app.query("#code-editor-holder")

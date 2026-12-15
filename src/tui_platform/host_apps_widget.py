@@ -19,6 +19,7 @@ from .geo_apps_plate import GeoAppsHero, GeoAppsScroll
 from .host_apps import list_applications, launch_host_application
 
 PAGE_SIZE = 24
+BUILTIN_EDITORS = frozenset({"__code_space__", "__vscode_tui__"})
 
 
 class AppIconTile(Vertical, can_focus=True):
@@ -73,7 +74,7 @@ class AppIconTile(Vertical, can_focus=True):
         # The complete tile is one action: icon, label, and empty tile space.
         # Select first and launch exactly once for native and built-in apps.
         self.owner.select(self.item)
-        if self.item["id"] != "__code_space__":
+        if self.item["id"] not in BUILTIN_EDITORS:
             self.owner.launch_selected()
 
     def on_click(self, event: events.Click):
@@ -146,7 +147,7 @@ class HostAppsCatalog(Vertical):
         yield Static("Discovering installed applications...", id="apps-catalog-status", markup=False)
         yield Static("", id="apps-croft-install-status", markup=False)
         yield ProgressBar(total=100, show_eta=False, show_percentage=True, id="apps-croft-progress")
-        yield Button("Retry Croft installation", id="apps-croft-retry", variant="primary")
+        yield Button("Retry editor installation", id="apps-croft-retry", variant="primary")
 
     def on_mount(self):
         self.query_one("#apps-croft-install-status").display = False
@@ -168,11 +169,15 @@ class HostAppsCatalog(Vertical):
         status.update(message)
         bar.display = state == "installing"
         retry.display = state == "error"
+        if state == "error":
+            self._retry_editor = self.selected_id if self.selected_id in BUILTIN_EDITORS else "__vscode_tui__"
+            retry.label = ("Retry VS Code TUI installation" if self._retry_editor == "__vscode_tui__"
+                           else "Retry Croft installation")
         if percent is not None and state == "installing":
             bar.update(progress=min(100, max(0, percent)))
 
     def refresh_catalog(self):
-        self.items = [self.code_space()]
+        self.items = [self.code_space(), self.vscode_tui()]
         self.page = 0
         self._schedule_render()
         self.run_worker(self._load_catalog(), group="apps-discovery", exclusive=True)
@@ -186,16 +191,24 @@ class HostAppsCatalog(Vertical):
             return
         if not self.is_mounted:
             return
-        self.items = [self.code_space(), *[app for app in applications
-                      if app.get("name", "").casefold() != "code space"]]
+        self.items = [self.code_space(), self.vscode_tui(), *[app for app in applications
+                      if app.get("name", "").casefold() not in {"code space", "croft", "vs code tui"}]]
         self.page = 0
         self._schedule_render()
 
     @staticmethod
     def code_space():
-        return {"id": "__code_space__", "name": "Code Space",
-                "description": "Prebuilt VS Code source-fork TUI; same Kitty window, no dev server", "category": "Development",
+        """Croft is its own native editor, never an alias for VS Code TUI."""
+        return {"id": "__code_space__", "name": "Croft",
+                "description": "Croft Code Space terminal editor (Ctrl+Q to return)", "category": "Development",
                 "source": "Built in"}
+
+    @staticmethod
+    def vscode_tui():
+        """Dedicated on-demand release from pmembari/vscode (not code-server)."""
+        return {"id": "__vscode_tui__", "name": "VS Code TUI",
+                "description": "VS Code fork: prebuilt terminal editor, same Kitty window",
+                "category": "Development", "source": "Built in"}
 
     def _matches(self):
         query = self._query
@@ -241,7 +254,7 @@ class HostAppsCatalog(Vertical):
         except NoMatches:
             return
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
-        can_open = self.selected_id == "__code_space__" or not in_docker
+        can_open = self.selected_id in BUILTIN_EDITORS or not in_docker
         launch.disabled = not can_open or not subset
         previous.disabled = self.page == 0
         following.disabled = self.page >= pages - 1
@@ -265,7 +278,7 @@ class HostAppsCatalog(Vertical):
 
     def select(self, item):
         self.selected_id = item["id"]
-        if item["id"] == "__code_space__":
+        if item["id"] in BUILTIN_EDITORS:
             self.launch_selected()
             return
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
@@ -277,7 +290,7 @@ class HostAppsCatalog(Vertical):
     def on_button_pressed(self, event: Button.Pressed):
         if event.button.id == "apps-croft-retry":
             event.stop()
-            self.selected_id = "__code_space__"
+            self.selected_id = getattr(self, "_retry_editor", "__vscode_tui__")
             self.launch_selected()
         elif event.button.id == "apps-themes":
             event.stop()
@@ -295,13 +308,17 @@ class HostAppsCatalog(Vertical):
             self._schedule_render()
 
     def launch_selected(self):
-        if self.selected_id == "__code_space__":
+        if self.selected_id in BUILTIN_EDITORS:
             if getattr(self.app, "_croft_busy", False):
                 return
-            # Set synchronously so repeated icon clicks cannot cancel an
-            # in-flight download or run multiple installers concurrently.
+            # Each built-in editor has an explicit independent runtime:
+            # Croft never downloads VS Code and VS Code TUI never launches Croft.
             self.app._croft_busy = True
-            self.app.run_worker(self.app._load_code(), group="code-load", exclusive=False)
+            if self.selected_id == "__vscode_tui__":
+                editor = self.app._load_vscode_code()
+            else:
+                editor = self.app._load_code("rust")
+            self.app.run_worker(editor, group="code-load", exclusive=False)
             return
         if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
             self.app.notify("Host apps are view-only inside Docker. Open native Kitty to launch them.",

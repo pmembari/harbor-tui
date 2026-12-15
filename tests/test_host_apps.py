@@ -78,8 +78,9 @@ def test_apps_use_searchable_icon_tiles_and_code_space_name():
     assert "yield Grid(id=\"apps-grid\")" in widget
     assert "self.owner.icon_for(self.item)" in widget
     assert 'placeholder="Search apps' in widget
-    assert '"name": "Code Space"' in widget
-    assert "Code Space runs Croft directly in this Kitty window" in workspace
+    assert '"name": "Croft"' in widget
+    assert '"name": "VS Code TUI"' in widget
+    assert "Croft and VS Code TUI are separate terminal editors" in workspace
     assert 'classes="catalog-only"' in workspace
     assert "code-space-fullscreen" not in workspace
 
@@ -342,3 +343,34 @@ def test_approved_planet_hero_does_not_replace_interactive_grid():
     chromium = (root / "src/tui_platform/chromium_app_icons.py").read_text()
     assert "launcher_image_for_app(item)" in chromium
     assert "self.owner.launch_selected()" in widget
+
+
+def test_separate_croft_and_vscode_tui_catalog_entries():
+    from tui_platform.host_apps_widget import BUILTIN_EDITORS, HostAppsCatalog
+    croft = HostAppsCatalog.code_space()
+    vscode = HostAppsCatalog.vscode_tui()
+    assert BUILTIN_EDITORS == {croft["id"], vscode["id"]}
+    assert croft["name"] == "Croft"
+    assert vscode["name"] == "VS Code TUI"
+    assert croft["id"] != vscode["id"]
+    assert "pmembari/vscode" in HostAppsCatalog.vscode_tui.__doc__
+
+
+def test_vscode_tui_icon_is_distinct_from_croft_and_is_transparent():
+    from tui_platform.app_icons import image_for_app, launcher_image_for_app
+    from tui_platform.host_apps_widget import HostAppsCatalog
+    croft = image_for_app(HostAppsCatalog.code_space())
+    vscode = image_for_app(HostAppsCatalog.vscode_tui())
+    assert croft.size == vscode.size == (160, 160)
+    assert croft.tobytes() != vscode.tobytes()
+    assert vscode.getpixel((0, 0))[3] == 0
+    assert launcher_image_for_app(HostAppsCatalog.vscode_tui()).size == (160, 160)
+
+
+def test_each_builtin_app_routes_to_its_own_launch_path():
+    import inspect
+    from tui_platform.host_apps_widget import HostAppsCatalog
+    source = inspect.getsource(HostAppsCatalog.launch_selected)
+    assert 'self.app._load_vscode_code()' in source
+    assert 'self.app._load_code("rust")' in source
+    assert "TUI_PLATFORM_HOST_APPS_SNAPSHOT" in source

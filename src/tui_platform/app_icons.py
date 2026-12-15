@@ -124,6 +124,29 @@ def placeholder(name, *, code_space=False):
     return normalize_icon(image)
 
 
+def vscode_tui_artwork():
+    """Recognizable blue VS Code ribbon with a terminal glyph.
+
+    Draw locally to work in Kitty, offline installations, and Docker without
+    downloading/embedding desktop VS Code assets.
+    """
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.polygon([(10, 14), (17, 8), (31, 23), (46, 8), (56, 13),
+                  (56, 51), (46, 56), (31, 41), (17, 56), (10, 50),
+                  (25, 32)], fill="#1e9be9")
+    draw.polygon([(46, 8), (56, 13), (56, 51), (46, 56)], fill="#0877bf")
+    draw.polygon([(17, 8), (31, 23), (25, 29), (10, 14)], fill="#4ab7f7")
+    draw.polygon([(10, 50), (25, 35), (31, 41), (17, 56)], fill="#4ab7f7")
+    draw.polygon([(46, 16), (46, 48), (32, 32)], fill="#0877bf")
+    # Terminal badge identifies this as the terminal port, not desktop VS Code.
+    draw.rounded_rectangle((29, 38, 63, 61), radius=5,
+                           fill="#10242c", outline="#67d8e9", width=2)
+    draw.line([(35, 44), (40, 49), (35, 54)], fill="#8feaff", width=2)
+    draw.line([(44, 54), (54, 54)], fill="#8feaff", width=2)
+    return normalize_icon(image)
+
+
 def image_for_app(item):
     encoded = item.get("icon_png", "")
     if isinstance(encoded, str) and 0 < len(encoded) < 100_000:
@@ -135,8 +158,10 @@ def image_for_app(item):
                     return normalize_icon(im)
         except (ValueError, OSError, Image.DecompressionBombError):
             pass
+    if item.get("id") == "__vscode_tui__":
+        return vscode_tui_artwork()
     if item.get("id") == "__code_space__":
-        return placeholder("Code Space", code_space=True)
+        return placeholder("Croft", code_space=True)
     return placeholder(str(item.get("name", "App")))
 
 

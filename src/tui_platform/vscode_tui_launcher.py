@@ -236,6 +236,9 @@ def runtime_info(command: list[str], *, timeout: float = 6.0) -> dict:
         raise RuntimeError("Incompatible VS Code TUI runtime protocol (expected 1).")
     if info.get("rendering") != "terminal" or info.get("workspaceArgument") is not True:
         raise RuntimeError("VS Code TUI is not compatible with Kitty workspace handoff.")
+    launcher = info.get("launcher")
+    if not isinstance(launcher, dict) or launcher.get("appId") != "__vscode_tui__":
+        raise RuntimeError("Runtime is not the dedicated VS Code TUI application.")
     capabilities = info.get("capabilities")
     if not isinstance(capabilities, dict) or capabilities.get("editor") is not True:
         raise RuntimeError("VS Code TUI editor capability is unavailable.")

@@ -466,7 +466,7 @@ class PlatformWorkspace(AwsBrowser):
                 with Horizontal(id="apps-split", classes="catalog-only"):
                     with Vertical(id="apps-sidebar"):
                         yield Static("Apps | Applications", id="apps-heading")
-                        yield Static("Code Space runs Croft directly in this Kitty window. Ctrl+Q returns to Apps.", id="apps-description")
+                        yield Static("Croft and VS Code TUI are separate terminal editors. Ctrl+Q returns to Apps.", id="apps-description")
                         yield HostAppsCatalog()
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
@@ -756,11 +756,11 @@ class PlatformWorkspace(AwsBrowser):
             )
             self.log_event("vscode-tui", "failed")
 
-    async def _load_code(self):
-        """Prebuilt VS Code TUI by default; Python and Rust Croft are opt-in."""
-        engine = os.environ.get(
+    async def _load_code(self, engine=None):
+        """Legacy launch dispatcher; Apps supplies an explicit editor choice."""
+        engine = (engine or os.environ.get(
             "TUI_PLATFORM_CODE_SPACE_ENGINE", "vscode"
-        ).strip().lower()
+        )).strip().lower()
         if engine in ("vscode", "vscode-tui"):
             return await self._load_vscode_code()
         if engine == "python":

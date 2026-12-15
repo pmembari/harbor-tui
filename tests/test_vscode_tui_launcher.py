@@ -153,6 +153,7 @@ def test_runtime_info_accepts_fork_handshake():
     info = {
         "runtime": "vscode-tui", "protocol": 1, "rendering": "terminal",
         "workspaceArgument": True,
+        "launcher": {"appId": "__vscode_tui__", "displayName": "VS Code TUI"},
         "capabilities": {"editor": True, "electron": False, "codeServer": False},
     }
     proc = subprocess.CompletedProcess([], 0, stdout=json.dumps(info), stderr="")
@@ -167,9 +168,11 @@ def test_runtime_info_rejects_legacy_and_browser_runtime():
     good = {
         "runtime": "vscode-tui", "protocol": 1, "rendering": "terminal",
         "workspaceArgument": True,
+        "launcher": {"appId": "__vscode_tui__", "displayName": "VS Code TUI"},
         "capabilities": {"editor": True, "electron": False, "codeServer": False},
     }
     for payload in ("not json", json.dumps({**good, "protocol": 2}),
+                    json.dumps({**good, "launcher": {"appId": "__code_space__"}}),
                     json.dumps({**good, "capabilities": {**good["capabilities"], "codeServer": True}})):
         proc = subprocess.CompletedProcess([], 0, stdout=payload, stderr="")
         with patch.object(launcher.subprocess, "run", return_value=proc):
