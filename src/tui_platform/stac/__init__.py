@@ -1,8 +1,7 @@
 """STAC feature package.
 
-New code should import from `tui_platform.stac.queries` and
-`tui_platform.stac.spatial_search`. Legacy top-level module paths remain
-available for existing callers. UI modules move incrementally.
+Network/catalog helpers and query/spatial operations are separated from the
+Textual browser. Existing top-level imports remain supported.
 """
 
-__all__ = ["queries", "spatial_search"]
+__all__ = ["catalog", "queries", "spatial_search"]

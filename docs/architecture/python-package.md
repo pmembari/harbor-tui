@@ -37,3 +37,7 @@ The feature package boundaries are now declared with lightweight `__init__.py` f
 ## Phase 2 — STAC helper relocation
 
 The pure query and spatial/date helper implementations now live in `stac/queries.py` and `stac/spatial_search.py`. The top-level modules `stac_queries.py` and `stac_spatial_search.py` are backwards-compatible import wrappers. Do not remove them while project imports or downstream clients still depend on the old paths. Remaining stateful STAC UI modules stay in their existing locations until tested migration.
+
+## Phase 3 — catalog service extraction
+
+`stac/catalog.py` now owns bounded STAC HTTP access, safe URL resolution, GET pagination, catalog row formatting and summary strings. `stac_browser.py` still exposes the same functions, constants, and Textual widget classes; legacy users can continue importing from that module. Keep STAC network/authentication protections intact, including redirect and byte limits. Regression tests in `tests/test_stac_catalog.py` check API identity, pagination, unsafe link rejection and POST redirect behavior. The remaining STAC browser UI classes and graphics widgets are not yet extracted.
