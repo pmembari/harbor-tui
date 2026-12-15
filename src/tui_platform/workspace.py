@@ -707,11 +707,56 @@ class PlatformWorkspace(AwsBrowser):
             )
             self.log_event("croft-python", "failed")
 
+    async def _load_vscode_code(self):
+        """Open a prebuilt VS Code source-fork TUI without startup compilation."""
+        from .vscode_tui_launcher import (
+            vscode_tui_command, install_vscode_tui, launch_vscode_tui,
+        )
+        root = Path(os.environ.get("TUI_PLATFORM_WORKSPACE") or Path.cwd()).resolve()
+        self._croft_busy = True
+        if self.active_platform != "code":
+            self.switch_platform("code")
+        try:
+            command = vscode_tui_command()
+            if command is None:
+                self._croft_install_status("Installing prebuilt VS Code TUI…", 5)
+                command = await asyncio.to_thread(
+                    install_vscode_tui, self._croft_download_progress
+                )
+            self._croft_install_status("", state="idle")
+            exit_code = launch_vscode_tui(root, suspend=self.suspend, command=command)
+        except Exception as exc:
+            self._croft_install_status(
+                f"VS Code TUI setup failed: {str(exc) or type(exc).__name__}",
+                state="error",
+            )
+            self.log_event("vscode-tui", "failed")
+            return
+        finally:
+            self._croft_busy = False
+        if exit_code == 0:
+            self.notify("Returned from VS Code TUI to Apps.", timeout=4)
+            self.log_event("vscode-tui", "closed")
+        else:
+            self.notify(
+                f"VS Code TUI exited with status {exit_code}.",
+                severity="warning", timeout=9,
+            )
+            self.log_event("vscode-tui", "failed")
+
     async def _load_code(self):
-        """Native Python Croft is default; legacy Rust Croft is opt-in."""
-        engine = os.environ.get("TUI_PLATFORM_CODE_SPACE_ENGINE", "python").strip().lower()
-        if engine != "rust":
+        """Prebuilt VS Code TUI by default; Python and Rust Croft are opt-in."""
+        engine = os.environ.get(
+            "TUI_PLATFORM_CODE_SPACE_ENGINE", "vscode"
+        ).strip().lower()
+        if engine in ("vscode", "vscode-tui"):
+            return await self._load_vscode_code()
+        if engine == "python":
             return await self._load_python_code()
+        if engine != "rust":
+            raise RuntimeError(
+                "Invalid TUI_PLATFORM_CODE_SPACE_ENGINE (vscode, python or rust)."
+            )
         # Explicit TUI_PLATFORM_CODE_SPACE_ENGINE=rust keeps the existing
         # on-demand verified binary and original terminal handoff available.
         from .croft_launcher import croft_executable, install_croft, launch_croft, configure_croft_theme
