@@ -159,7 +159,7 @@ def _extract_bundle(archive: bytes) -> bytes:
         raise RuntimeError("Invalid VS Code TUI release archive.") from exc
 
 
-def install_vscode_tui(progress: Progress | None = None, environ=None) -> list[str]:
+def install_vscode_tui(progress: Progress | None = None, environ=None, *, force: bool = False) -> list[str]:
     """Fetch one verified, precompiled runtime on first Code Space click.
 
     This method never compiles VS Code. No background updating or autoupdate.
@@ -168,7 +168,7 @@ def install_vscode_tui(progress: Progress | None = None, environ=None) -> list[s
     notify = progress or (lambda _message, _percent: None)
     with _INSTALL_LOCK:
         existing = vscode_tui_command(env)
-        if existing:
+        if existing and not force:
             notify("Prebuilt VS Code TUI ready", 100)
             return existing
         if _node_executable(env) is None:
