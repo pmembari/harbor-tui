@@ -4,7 +4,7 @@ from urllib.parse import urlsplit, urlunsplit
 from textual.containers import Vertical
 from textual.containers import VerticalScroll, Horizontal
 from textual.widgets import Button, Input, Static, Collapsible
-from .chromium_controls import ChromiumControlStrip
+from ..chromium_controls import ChromiumControlStrip
 
 def safe_url(value):
     p = urlsplit(str(value))
@@ -190,7 +190,7 @@ class ContextActions(Vertical):
                 pane = app.harbor_pane
                 value = safe_url(pane.harbor.url).rstrip("/") + "/" + "/".join(x for x in (pane.project, pane.repo) if x)
             elif key in ("stac-items", "stac-assets"):
-                from .stac_browser import StacBrowser
+                from ..stac_browser import StacBrowser
                 items = app.query_one(StacBrowser).selected_items
                 items = items.values() if isinstance(items, dict) else items
                 output = []

@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 
-from .croft_launcher import croft_environment
+from ..croft_launcher import croft_environment
 
 _LANGUAGE_TOOLS = {
     "python": ("ty", "ruff", "basedpyright-langserver"),

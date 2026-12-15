@@ -18,7 +18,7 @@ class BrowserView(Vertical):
     #browser-status { height: 1; }
     #browser-frame { width: 100%; height: 1fr; }
     """
-    from .shortcut_settings import load as _load_shortcuts
+    from ..shortcut_settings import load as _load_shortcuts
     BINDINGS = [(_load_shortcuts()["close_browser"],"close_browser","Close browser")]
     def __init__(self, url="https://example.com", password=None):
         super().__init__()
@@ -136,7 +136,7 @@ class BrowserView(Vertical):
             event.stop()
 
     async def on_key(self,event):
-        from .shortcut_settings import load
+        from ..shortcut_settings import load
         if event.key == load()["close_browser"]:
             event.stop()
             event.prevent_default()

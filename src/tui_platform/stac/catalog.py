@@ -82,14 +82,15 @@ async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None, client=
     raise ValueError("Too many STAC redirects")
 
 
-async def fetch_batch(url, auth=None, limit=BATCH_SIZE, on_progress=None):
+async def fetch_batch(url, auth=None, limit=BATCH_SIZE, on_progress=None, *, fetcher=None):
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
-        return await _fetch_batch(url, auth, limit, on_progress, client)
+        return await _fetch_batch(url, auth, limit, on_progress, client, fetcher=fetcher)
 
 
-async def _fetch_batch(url, auth, limit, on_progress, client):
+async def _fetch_batch(url, auth, limit, on_progress, client, *, fetcher=None):
     """Follow advertised GET pagination, retaining up to one batch."""
-    document = await fetch_stac(url, auth=auth, client=client)
+    fetcher = fetcher or fetch_stac
+    document = await fetcher(url, auth=auth, client=client)
     key = next((k for k in ("features", "collections") if isinstance(document.get(k), list)), None)
     if key is None:
         return document
@@ -116,7 +117,7 @@ async def _fetch_batch(url, auth, limit, on_progress, client):
             break
         seen.add(target)
         try:
-            following = await fetch_stac(target, auth=auth, client=client)
+            following = await fetcher(target, auth=auth, client=client)
         except (ValueError, httpx.HTTPError):
             break
         extra = following.get(key, [])

@@ -1,14 +1,12 @@
-"""Desktop subsystem ownership and migration boundary.
-
-The existing tui_platform.<module> imports remain stable while components
-are gradually moved behind this package boundary.
-"""
+"""Desktop feature package."""
 
 __all__ = [
     "app_icons",
+    "browser_view",
     "desktop_apps",
     "dock_cli",
     "host_apps",
     "host_apps_widget",
-    "native_dock"
+    "native_dock",
+    "shortcut_settings"
 ]

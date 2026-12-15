@@ -29,7 +29,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Select, Static
 
-from .croft_launcher import croft_environment, croft_executable
+from ..croft_launcher import croft_environment, croft_executable
 
 MARKETPLACE_API = "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery"
 OPEN_VSX_API = "https://open-vsx.org/api/-/search"

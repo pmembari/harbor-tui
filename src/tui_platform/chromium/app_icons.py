@@ -12,7 +12,7 @@ import io
 
 from PIL import Image
 
-from .app_icons import launcher_image_for_app
+from ..app_icons import launcher_image_for_app
 
 CSS_ICON_SIZE = 96
 DEVICE_SCALE = 2

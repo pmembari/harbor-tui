@@ -1,11 +1,6 @@
-"""Chromium subsystem ownership and migration boundary.
-
-The existing tui_platform.<module> imports remain stable while components
-are gradually moved behind this package boundary.
-"""
+"""Chromium feature package."""
 
 __all__ = [
-    "chromium_app_icons",
-    "chromium_controls",
-    "chromium_theme"
+    "app_icons",
+    "theme"
 ]

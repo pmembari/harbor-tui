@@ -23,7 +23,7 @@ from typing import Callable, ContextManager
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from .croft_launcher import croft_environment
+from ..croft_launcher import croft_environment
 
 Progress = Callable[[str, int], None]
 RELEASE_TAG = "vscode-tui-v0.1.1"
@@ -53,7 +53,7 @@ def _checkout(environ=None) -> Path | None:
     env = os.environ if environ is None else environ
     selected = env.get("TUI_PLATFORM_VSCODE_ROOT")
     candidates = ([Path(selected).expanduser()] if selected else [
-        Path(__file__).resolve().parents[3] / "vscode",
+        Path(__file__).resolve().parents[4] / "vscode",
         Path.cwd().parent / "vscode",
         Path.cwd() / "vscode",
     ])

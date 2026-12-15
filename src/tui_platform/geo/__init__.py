@@ -1,10 +1,6 @@
-"""Geo subsystem ownership and migration boundary.
-
-The existing tui_platform.<module> imports remain stable while components
-are gradually moved behind this package boundary.
-"""
+"""Geo feature package."""
 
 __all__ = [
-    "geo_operations",
-    "geo_apps_plate"
+    "apps_plate",
+    "operations"
 ]

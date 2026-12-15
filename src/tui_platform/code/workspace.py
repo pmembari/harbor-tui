@@ -485,7 +485,7 @@ class CodeWorkspace(Vertical):
             self.server_installing = False
 
     def launch_code_server(self):
-        from .browser_view import BrowserView
+        from ..browser_view import BrowserView
         import socket
         import secrets
         root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
@@ -552,14 +552,14 @@ class CodeWorkspace(Vertical):
         self.status("Launched "+backend+" in a separate window. Refresh files after external edits.")
 
     def open_native_dock(self):
-        from .native_dock import NativeDock
+        from ..native_dock import NativeDock
         root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
         self.open_foreground(NativeDock(root, str(self.query_one("#code-stream-ide", Select).value)))
 
     def open_foreground(self, view):
-        from .browser_view import BrowserView
-        from .ide_stream import IDEStream
-        from .native_dock import NativeDock
+        from ..browser_view import BrowserView
+        from ..ide_stream import IDEStream
+        from ..native_dock import NativeDock
         for child in list(self.children):
             if isinstance(child, (BrowserView, IDEStream, NativeDock)):
                 child.remove()
@@ -577,13 +577,13 @@ class CodeWorkspace(Vertical):
             if key == "code-dock":
                 self.open_native_dock()
             elif key == "code-browser":
-                from .browser_view import BrowserView
+                from ..browser_view import BrowserView
                 self.open_foreground(BrowserView())
             elif key == "code-resources":
-                from .resource_budget import ResourceBudget
+                from ..resource_budget import ResourceBudget
                 self.app.push_screen(ResourceBudget())
             elif key == "code-stream":
-                from .ide_stream import IDEStream
+                from ..ide_stream import IDEStream
                 root = Path(self.query_one("#code-root", Input).value).expanduser().resolve()
                 if not root.is_dir():
                     raise ValueError("Choose an existing project directory.")
@@ -634,7 +634,7 @@ class CodeWorkspace(Vertical):
                 self.query_one(DirectoryTree).reload()
                 self.status("Saved " + p.name)
             elif key in ("code-page","code-selected"):
-                from .stac_browser import StacBrowser
+                from ..stac_browser import StacBrowser
                 self.context = snapshot(self.app.query_one(StacBrowser), key=="code-selected")
                 self.status(str(len(self.context["features"]))+" STAC items in context.")
             elif key == "code-export":
@@ -667,7 +667,7 @@ class CodeWorkspace(Vertical):
             if not args or not shutil.which(args[0]):
                 self.status("Unsupported file or missing system runtime.")
                 return
-            from .resource_budget import scoped_command
+            from ..resource_budget import scoped_command
             args = scoped_command(args, "processing", p.parent)
             self.process = await asyncio.create_subprocess_exec(*args,cwd=p.parent,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
             while True:

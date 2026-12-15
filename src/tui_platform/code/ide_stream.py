@@ -65,7 +65,7 @@ class IDEStream(Vertical):
             env = dict(os.environ, DISPLAY=self.display_name, XDG_SESSION_TYPE="x11")
             env.pop("WAYLAND_DISPLAY", None)
             args = [self.executable, "--new-window", "--ozone-platform=x11", "--user-data-dir="+str(Path(self.temp.name)/"profile"), str(self.root)]
-            from .resource_budget import scoped_command
+            from ..resource_budget import scoped_command
             args = scoped_command(args, "ide", self.root)
             proc = await asyncio.create_subprocess_exec(*args, env=env, cwd=self.root, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             self.children_processes.append(proc)

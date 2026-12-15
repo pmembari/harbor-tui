@@ -4,7 +4,7 @@ import uuid
 from pathlib import Path
 from textual.containers import Vertical, Horizontal
 from textual.widgets import Static, Button
-from .chromium_controls import ChromiumControlStrip
+from ..chromium_controls import ChromiumControlStrip
 
 class NativeDock(Vertical):
     DEFAULT_CSS = "NativeDock { height: 1fr; min-height: 0; } NativeDock Horizontal { height: 3; } NativeDock .dock-app-icon { width: 5; height: 3; } NativeDock #dock-status { height: 2; color: #9eb0bd; } NativeDock #dock-viewport { height: 1fr; width: 100%; min-height: 0; background: #151d25; }"
@@ -26,8 +26,8 @@ class NativeDock(Vertical):
             yield Button("Back to Apps",id="dock-close")
             yield Button("Apps ▾",id="dock-apps")
             yield Button("VS Code runtimes",id="dock-runtimes")
-            from .aws.app import TGPImage, SixelImage, native_backend
-            from .desktop_apps import vscode_fallback_icon
+            from ..aws.app import TGPImage, SixelImage, native_backend
+            from ..desktop_apps import vscode_fallback_icon
             backend = native_backend()
             image_type = TGPImage if backend=="kitty" else SixelImage if backend=="sixel" else None
             if image_type is not None:
@@ -47,14 +47,14 @@ class NativeDock(Vertical):
             raise OSError("GNOME docking service timed out")
         if proc.returncode:
             message = err.decode(errors="replace").strip()
-            from .runtime_logs import record
+            from ..runtime_logs import record
             record("stderr:gnome-dock", message)
             raise OSError(message)
         return out.decode(errors="replace").strip()
     def on_mount(self):
         if self.picker_only:
             self.query_one("#dock-viewport").display=False
-            from .desktop_apps import DesktopPicker
+            from ..desktop_apps import DesktopPicker
             self.mount(DesktopPicker(self))
         else:
             self.run_worker(self.start())
@@ -108,9 +108,9 @@ class NativeDock(Vertical):
                 await self.call("Prepare", self.token)
             except OSError:
                 pass  # Older extension still supports title-based matching.
-            from .resource_budget import scoped_command
+            from ..resource_budget import scoped_command
             args=scoped_command([self.executable,"--new-window","--user-data-dir",str(profile),str(self.root)],"ide",self.root)
-            from .runtime_settings import runtime_env
+            from ..runtime_settings import runtime_env
             self.process=await asyncio.create_subprocess_exec(*args,env=runtime_env(),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             self.sessions["default"]=self.token
             self.ready=True
@@ -221,7 +221,7 @@ class NativeDock(Vertical):
         if key in self.sessions:
             self.token=self.sessions[key]
         elif app is not None:
-            from .resource_budget import scoped_command
+            from ..resource_budget import scoped_command
             name,args,wmclass,icon,desktop_id=app
             self.token="app:"+"|".join(filter(None,[desktop_id,wmclass,Path(args[0]).name]))
             try:
@@ -238,7 +238,7 @@ class NativeDock(Vertical):
     async def on_button_pressed(self,event):
         if event.button.id=="dock-runtimes":
             event.stop()
-            from .runtime_settings import RuntimeSettings
+            from ..runtime_settings import RuntimeSettings
             existing=self.query(RuntimeSettings)
             if existing:
                 await existing.first().remove()
@@ -247,7 +247,7 @@ class NativeDock(Vertical):
             return
         if event.button.id=="dock-apps":
             event.stop()
-            from .desktop_apps import DesktopPicker
+            from ..desktop_apps import DesktopPicker
             existing=self.query(DesktopPicker)
             if existing:
                 await existing.first().remove()
@@ -263,7 +263,7 @@ class NativeDock(Vertical):
                 await self.call("Visible","false")
             except OSError:
                 pass
-            from .desktop_apps import DesktopPicker
+            from ..desktop_apps import DesktopPicker
             if not self.query(DesktopPicker):
                 await self.mount(DesktopPicker(self))
     async def on_unmount(self):

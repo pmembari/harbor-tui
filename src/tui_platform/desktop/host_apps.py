@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from .app_icons import icon_thumbnail
+from ..app_icons import icon_thumbnail
 
 
 SNAPSHOT = Path("/run/tui-platform/host-apps.json")

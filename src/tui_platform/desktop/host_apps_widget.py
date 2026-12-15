@@ -14,9 +14,9 @@ from textual.app import ComposeResult
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Static, ProgressBar
 
-from .app_icons import launcher_image_for_app
-from .geo_apps_plate import GeoAppsHero, GeoAppsScroll
-from .host_apps import list_applications, launch_host_application
+from ..app_icons import launcher_image_for_app
+from ..geo_apps_plate import GeoAppsHero, GeoAppsScroll
+from ..host_apps import list_applications, launch_host_application
 
 PAGE_SIZE = 24
 BUILTIN_EDITORS = frozenset({"__code_space__", "__vscode_tui__"})
@@ -51,7 +51,7 @@ class AppIconTile(Vertical, can_focus=True):
         self.item = item
 
     def compose(self):
-        from .aws.app import TGPImage, SixelImage, native_backend
+        from ..aws.app import TGPImage, SixelImage, native_backend
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
@@ -294,7 +294,7 @@ class HostAppsCatalog(Vertical):
             self.launch_selected()
         elif event.button.id == "apps-themes":
             event.stop()
-            from .croft_theme_marketplace import ThemeMarketplaceScreen
+            from ..croft_theme_marketplace import ThemeMarketplaceScreen
             self.app.push_screen(ThemeMarketplaceScreen())
         elif event.button.id == "apps-refresh":
             event.stop()

@@ -25,9 +25,12 @@ from textual.screen import ModalScreen
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Input, Static, TextArea, Tree, Select
+from .chromium_controls import ChromiumControlStrip
 from .stac_graphic import StacGraphicInspector
 from .stac_spatial_search import (bbox_feature, bbox_string, date_filter,
-                                  geocode_place, grid_bbox, validate_bbox, zoom_for_bbox)
+                                  geocode_place, grid_bbox, validate_bbox, zoom_for_bbox,
+                                  calendar_date_bounds, parse_calendar_dates,
+                                  normalize_search_datetime, search_result_summary)
 from .stac.catalog import (DEFAULT_CATALOG, MAX_BYTES, MAX_ROWS, BATCH_SIZE, PAGE_SIZE,
                            COLUMN_ROWS, COLLECTION_PAGE_SIZE, display_page_size,
                            resolve_href, fetch_stac, fetch_batch, _fetch_batch,
@@ -41,6 +44,14 @@ from .stac.search_controller import StacSearchController
 from .stac.map_controller import StacMapController
 from .stac.preview_controller import StacPreviewController
 from .stac.results_controller import StacResultsController
+
+from .stac import catalog as _catalog_module
+
+async def fetch_batch(url, auth=None, limit=BATCH_SIZE, on_progress=None):
+    """Preserve patchable legacy fetch_stac during progressive pagination."""
+    return await _catalog_module.fetch_batch(
+        url, auth=auth, limit=limit, on_progress=on_progress, fetcher=fetch_stac)
+
 
 class StacBrowser(StacSearchController, StacMapController, StacPreviewController, StacResultsController, Vertical):
     """Minimal STAC explorer with explicit HTTP loading and no extra dependencies."""

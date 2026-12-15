@@ -15,7 +15,7 @@ import socket
 import time
 
 from PIL import Image
-from .code_space_transport import CDPFrameStream, InputDispatcher, decode_frame, decode_image
+from ..code_space_transport import CDPFrameStream, InputDispatcher, decode_frame, decode_image
 from textual import events
 from textual.containers import Vertical
 from textual.widgets import Button, Static
@@ -127,7 +127,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
 
     def compose(self):
         from textual.containers import Horizontal
-        from .aws.app import TGPImage, SixelImage, native_backend
+        from ..aws.app import TGPImage, SixelImage, native_backend
         with Horizontal(id="code-server-toolbar"):
             yield Static("Code Space | Connecting live editor...", id="code-server-state")
             yield Static("FPS: — / target " + str(self._target_fps), id="code-server-fps")
@@ -158,11 +158,11 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
     async def start(self):
         if self.started:
             return
-        from .aws.app import native_backend
+        from ..aws.app import native_backend
         if native_backend() not in ("kitty", "sixel"):
             self._status("Embedded code-server needs a Kitty/Sixel terminal")
             return
-        from .native_code_space import find_code_server, ensure_code_server
+        from ..native_code_space import find_code_server, ensure_code_server
         executable = find_code_server()
         if not executable:
             if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
@@ -183,14 +183,14 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         self.started = True
         self._status("Starting local Code Space editor...")
         try:
-            from .code_space_setup import configure_code_space, extensions_dir
+            from ..code_space_setup import configure_code_space, extensions_dir
             # Write settings and shortcuts synchronously, then start the editor
             # immediately. Extension downloads and three optional EO tools
             # must never delay the first editor frame.
             configure_code_space()
             self.port = local_port()
             env = dict(os.environ)
-            from .code_space_setup import code_space_tools_bin
+            from ..code_space_setup import code_space_tools_bin
             # The editor's integrated terminal and extension host must find
             # installed CWL/rasterio/Transpiler-Mate tools without pip in the
             # main application interpreter.
@@ -256,15 +256,15 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         except Exception as exc:
             self._error = type(exc).__name__ + ": " + str(exc)[:160]
             self._status("Embedded code-server failed: " + self._error)
-            from .runtime_logs import record
+            from ..runtime_logs import record
             record("stderr:code-server", self._error)
             await self.stop()
             self.started = False
 
     async def _setup_code_space(self, executable):
         """Install extensions and optional EO tools without blocking editor startup."""
-        from .code_space_setup import setup_code_space
-        from .runtime_logs import record
+        from ..code_space_setup import setup_code_space
+        from ..runtime_logs import record
         try:
             errors = await setup_code_space(executable)
             for error in errors:
@@ -285,7 +285,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
 
     async def _read_output(self, stream, source):
         """Drain both server pipes and expose their messages in Information > Logs."""
-        from .runtime_logs import record
+        from ..runtime_logs import record
         try:
             while stream:
                 line = await stream.readline()
@@ -346,7 +346,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                     and time.monotonic() - self._last_input_sent > .75):
                 self._stream_failed = True
                 await stream.stop()
-                from .runtime_logs import record
+                from ..runtime_logs import record
                 record("code-server", "CDP frames stalled; using screenshot fallback")
                 self.request_capture()
 
@@ -377,7 +377,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
                     self.last_frame = time.monotonic()
                     self._refresh_fps_status()
                 except Exception as exc:
-                    from .runtime_logs import record
+                    from ..runtime_logs import record
                     record("stderr:code-server-frames", type(exc).__name__)
         except asyncio.CancelledError:
             raise
@@ -408,7 +408,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
         # Older Chromium/headless builds may not support screencasting.
         # Retain the screenshot path instead of losing keyboard/display.
         self._stream_failed = True
-        from .runtime_logs import record
+        from ..runtime_logs import record
         record("code-server", "CDP screencast unavailable; using screenshot fallback")
         self.request_capture()
 
@@ -470,7 +470,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.last_frame = time.monotonic()
             self._refresh_fps_status()
         except Exception as exc:
-            from .runtime_logs import record
+            from ..runtime_logs import record
             record("stderr:code-server-capture", type(exc).__name__ + ": " + str(exc)[:120])
         finally:
             self.busy = False
@@ -590,7 +590,7 @@ class EmbeddedCodeServer(Vertical, can_focus=True):
             self.app.close_code_space()
             return
         if event.button.id == "code-server-native":
-            from .native_vscode import open_code_space
+            from ..native_vscode import open_code_space
             try:
                 result = await asyncio.to_thread(open_code_space, self.root)
             except RuntimeError as exc:

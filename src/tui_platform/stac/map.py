@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from .aws import maplibre_view
+from ..aws import maplibre_view
 
 
 def footprints(doc):
@@ -49,7 +49,7 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
     points = coordinates(data)
     try:
         if mode == "2D":
-            from .stac_tiles import render as render_tiles
+            from ..stac_tiles import render as render_tiles
             return render_tiles(data, zoom, bearing, center, size, fit, fraction, points)
         args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi, texture)
         return _cached_render(*args)

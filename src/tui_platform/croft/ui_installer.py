@@ -30,7 +30,7 @@ def supported_platform() -> bool:
 
 
 def ui_binary(environ=None) -> Path:
-    from .croft_launcher import croft_environment
+    from ..croft_launcher import croft_environment
     env = croft_environment(environ)
     override = env.get("TUI_PLATFORM_CROFT_UI_BIN")
     if override:
@@ -49,7 +49,7 @@ def ui_executable(environ=None) -> str | None:
     if ui_up_to_date(environ):
         return str(ui_binary(environ))
     # Preserve v1 when a v2 release is unavailable or the machine is offline.
-    from .croft_launcher import croft_environment
+    from ..croft_launcher import croft_environment
     env = croft_environment(environ)
     if env.get("TUI_PLATFORM_CROFT_UI_BIN"):
         return None

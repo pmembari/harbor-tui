@@ -17,7 +17,7 @@ from textual import events
 from textual.containers import Vertical
 from textual.widgets import Static
 
-from .chromium_controls import svg_icon
+from ..chromium_controls import svg_icon
 
 HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <style>
@@ -303,7 +303,7 @@ class ChromiumCalendarSurface(Vertical, can_focus=True):
         self._pending_state = None
 
     def compose(self):
-        from .aws.app import TGPImage, SixelImage, native_backend
+        from ..aws.app import TGPImage, SixelImage, native_backend
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
@@ -315,7 +315,7 @@ class ChromiumCalendarSurface(Vertical, can_focus=True):
         self.set_interval(.20, self.capture)
 
     def ensure_started(self):
-        from .aws.app import native_backend
+        from ..aws.app import native_backend
         if self._started or native_backend() not in ("kitty", "sixel"):
             return
         self._started = True

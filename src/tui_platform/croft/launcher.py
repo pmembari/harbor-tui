@@ -37,7 +37,7 @@ def _install_path(environ=None) -> Path:
 
 def croft_executable() -> str | None:
     """Prefer the independently verified customized Croft Extensions build."""
-    from .croft_ui_installer import ui_executable
+    from ..croft_ui_installer import ui_executable
     customized = ui_executable()
     if customized:
         return customized

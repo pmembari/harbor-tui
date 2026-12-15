@@ -16,8 +16,8 @@ from textual import events
 from textual.containers import Vertical
 from textual.widgets import Static
 
-from .chromium_theme import CHROMIUM_CSS
-from .chromium_controls import markup_for_icons
+from ..chromium_theme import CHROMIUM_CSS
+from ..chromium_controls import markup_for_icons
 
 
 PAGE_HTML = r"""<!doctype html>
@@ -384,7 +384,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self._pressed_point = None
 
     def compose(self):
-        from .aws.app import TGPImage, SixelImage, native_backend
+        from ..aws.app import TGPImage, SixelImage, native_backend
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
@@ -399,7 +399,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         """Start Chromium on first STAC result, not at application startup."""
         if self.started or not self.is_mounted:
             return
-        from .aws.app import native_backend
+        from ..aws.app import native_backend
         if native_backend() not in ("kitty", "sixel"):
             return  # Keep the existing native Textual inspector.
         self.started = True
@@ -442,8 +442,8 @@ class StacGraphicInspector(Vertical, can_focus=True):
         row = self.owner.rows[index]
         if row.get("kind") != "Item" or row.get("href") != href:
             return None
-        from .stac_thumbnails import thumbnail_data_uri
-        from .stac_asset_access import selected_candidates
+        from ..stac_thumbnails import thumbnail_data_uri
+        from ..stac_asset_access import selected_candidates
         try:
             details = await self.owner.preview_asset_item(row.get("details") or {})
         except Exception:

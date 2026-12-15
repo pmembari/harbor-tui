@@ -120,7 +120,7 @@ class AppTile(Vertical, can_focus=True):
         self.label,self.icon,self.index=label,icon,index
         self.tooltip=label
     def compose(self):
-        from .aws.app import TGPImage,SixelImage,native_backend
+        from ..aws.app import TGPImage,SixelImage,native_backend
         backend=native_backend()
         kind=TGPImage if backend=="kitty" else SixelImage if backend=="sixel" else None
         if kind:
@@ -167,7 +167,7 @@ class DesktopPicker(VerticalScroll):
         with Grid(id="desktop-grid"):
             yield AppTile("Visual Studio Code","visual-studio-code",-1,True)
 
-        from .chromium_controls import ChromiumControlStrip
+        from ..chromium_controls import ChromiumControlStrip
         yield ChromiumControlStrip(self, group="auto", id="chromium-desktop-actions", classes="chromium-auto-row")
         yield Button("Back",id="desktop-cancel")
     def on_mount(self):

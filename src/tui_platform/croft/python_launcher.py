@@ -19,7 +19,7 @@ import sys
 import threading
 from typing import Callable, ContextManager
 
-from .croft_launcher import croft_environment
+from ..croft_launcher import croft_environment
 
 Progress = Callable[[str, int], None]
 INSTALL_SOURCE = "git+https://github.com/pmembari/croft.git"
@@ -53,7 +53,7 @@ def _local_source(env=None) -> Path | None:
         candidates = [Path(explicit).expanduser()]
     else:
         candidates = [
-            Path(__file__).resolve().parents[3] / "croft",
+            Path(__file__).resolve().parents[4] / "croft",
             Path.cwd().parent / "croft",
             Path.cwd() / "croft",
         ]

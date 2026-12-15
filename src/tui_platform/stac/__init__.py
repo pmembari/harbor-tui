@@ -1,7 +1,24 @@
-"""STAC feature package.
+"""Stac feature package."""
 
-Network/catalog helpers and query/spatial operations are separated from the
-Textual browser. Existing top-level imports remain supported.
-"""
-
-__all__ = ["catalog", "queries", "spatial_search", "calendar", "profiles", "controls", "tooltips", "search_controller", "map_controller", "preview_controller", "results_controller"]
+__all__ = [
+    "asset_access",
+    "auth",
+    "calendar",
+    "calendar_graphic",
+    "catalog",
+    "controls",
+    "graphic",
+    "map",
+    "map_controller",
+    "nav_graphic",
+    "preview_controller",
+    "preview_layer",
+    "profiles",
+    "queries",
+    "results_controller",
+    "search_controller",
+    "spatial_search",
+    "thumbnails",
+    "tiles",
+    "tooltips"
+]

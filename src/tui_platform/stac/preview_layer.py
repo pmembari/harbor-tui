@@ -12,8 +12,8 @@ import math
 
 from PIL import Image
 
-from .stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch, _colorize, _asset, _is_cog
-from .stac_asset_access import selected_candidates
+from ..stac_thumbnails import SIZE, _classification_colors, _statistics_bounds, _stretch, _colorize, _asset, _is_cog
+from ..stac_asset_access import selected_candidates
 
 
 def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = "auto",
@@ -126,7 +126,7 @@ def composite_2d(base: Image.Image, layer: dict, center, zoom: float,
     from rasterio.enums import Resampling
     from rasterio.warp import reproject
 
-    from .stac_tiles import mercator
+    from ..stac_tiles import mercator
     if not layer or "png" not in layer:
         return base
     w, h = base.size

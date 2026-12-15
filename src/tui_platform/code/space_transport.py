@@ -79,7 +79,7 @@ class InputDispatcher:
                 raise
             except Exception as exc:
                 # A transient browser RPC must not permanently disable typing.
-                from .runtime_logs import record
+                from ..runtime_logs import record
                 record("stderr:code-server-input", type(exc).__name__)
 
     async def close(self):

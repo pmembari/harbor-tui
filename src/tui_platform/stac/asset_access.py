@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 from urllib.parse import urlsplit
 
-from .stac_thumbnails import candidates, public_url
+from ..stac_thumbnails import candidates, public_url
 
 
 SOURCES = frozenset({"auto", "thumbnail", "overview", "renders", "rgb", "cog"})
