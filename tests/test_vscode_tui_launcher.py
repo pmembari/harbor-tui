@@ -199,8 +199,8 @@ def test_force_install_bypasses_cached_runtime(tmp_path, monkeypatch):
         return (f"{digest}  vscode-tui-node22.tar.gz\n".encode()
                 if url.endswith("/SHA256SUMS") else archive)
 
-    with patch.object(launcher, "_checkout", return_value=None), \\
-         patch.object(launcher, "_node_executable", return_value="/usr/bin/node"), \\
+    with patch.object(launcher, "_checkout", return_value=None), \
+         patch.object(launcher, "_node_executable", return_value="/usr/bin/node"), \
          patch.object(launcher, "_download", side_effect=download):
         command = launcher.install_vscode_tui()
         assert launcher.install_vscode_tui(force=True) == command

@@ -13,8 +13,8 @@ class StacHoverMenu(Vertical):
         self._close_timer = None
 
     def compose(self):
-        from .aws.app import TGPImage, SixelImage, native_backend
-        from .toolbar_icons import toolbar_icon
+        from ..aws.app import TGPImage, SixelImage, native_backend
+        from ..toolbar_icons import toolbar_icon
         backend = native_backend()
         image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         name = {"◈": "view", "⬠": "aoi", "▤": "items", "⚒": "tools"}.get(self.menu_label)

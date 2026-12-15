@@ -1,0 +1,383 @@
+"""STAC inline map navigation and footprint rendering controller."""
+from __future__ import annotations
+import asyncio
+import math
+import sys
+from textual.widgets import Input, Static, TextArea, DataTable
+from .calendar import StacDateCalendar
+from .controls import StacZoomSlider
+from .spatial_search import bbox_feature
+
+class StacMapController:
+    """Mixin implemented by the unified STAC browser; no separate app or window."""
+
+    def _map_action(self, action):
+        panel = self.query_one("#stac-map")
+        if action == "toggle":
+            panel.display = not panel.display
+            if not panel.display:
+                return
+            self.call_after_refresh(self._map_action, "fit")
+            return
+        elif action == "draw":
+            if self.aoi_drawing:
+                from ..geo_operations import drawn_multipolygon
+                try:
+                    drawn_multipolygon(self.aoi_polygons + [self.aoi_points])
+                except ValueError as exc:
+                    self.query_one("#stac-status", Static).update(str(exc))
+                    return
+                self.aoi_polygons.append(self.aoi_points)
+                self.aoi_points = []
+            else:
+                self.aoi_points = []
+            self.aoi_drawing = not self.aoi_drawing
+            self.query_one("#stac-map-draw", Button).label = "Finish" if self.aoi_drawing else "Draw AOI"
+        elif action == "undo":
+            if self.aoi_points:
+                self.aoi_points.pop()
+            elif self.aoi_polygons and not self.aoi_drawing:
+                self.aoi_polygons.pop()
+        elif action == "clear":
+            self.aoi_points.clear()
+            self.aoi_polygons.clear()
+        elif action in ("2d","3d"):
+            self.map_mode = action.upper()
+        elif action == "plus":
+            self.map_percent = min(100,self.map_percent+10)
+        elif action == "minus":
+            self.map_percent = max(1,self.map_percent-10)
+        elif action == "pitch":
+            self.map_pitch = {30:45,45:55,55:70,70:30}.get(self.map_pitch,55)
+        elif action == "height":
+            self.map_height = {1:2,2:4,4:1}.get(self.map_height,2)
+        elif action == "rotate":
+            self.map_bearing = (self.map_bearing+30)%360
+        elif action == "fit":
+            self.map_center = [0,0]
+            self.map_zoom = 1
+            self.map_fit = True
+            self.map_percent = 100
+            box = self.map_doc.get("bbox")
+            if not box:
+                boxes = self.map_doc.get("extent",{}).get("spatial",{}).get("bbox",[])
+                box = boxes[0] if boxes else None
+            if box and len(box)==4:
+                import math
+                a,b,c,d = box
+                self.map_center = [(a+c)/2,(b+d)/2]
+                self.map_zoom = max(0,min(18,math.log2(180/max(abs(c-a),abs(d-b),0.001))))
+        elif action in ("left","right","up","down"):
+            step = 60/(2**self.map_zoom)
+            if self.map_mode == "2D":
+                try:
+                    step = float(self.query_one("#stac-pan-step", Input).value)
+                    if not 0 < step <= 5:
+                        raise ValueError()
+                except ValueError:
+                    self.query_one("#stac-status", Static).update("Pan step must be greater than 0 and at most 5 degrees.")
+                    return
+            self.map_center[0] = (self.map_center[0]+step*({"left":-1,"right":1}.get(action,0))+180)%360-180
+            self.map_center[1] = max(-85.05112878,min(85.05112878,self.map_center[1]+step*({"down":-1,"up":1}.get(action,0))))
+        if action in ("draw", "undo", "clear"):
+            self._paint_aoi()
+            return
+        if action not in ("fit", "plus", "minus", "2d", "3d", "rotate", "pitch", "height", "draw", "undo", "clear"):
+            self.map_fit = False
+        self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
+        if panel.display:
+            self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+
+    def on_mouse_scroll_up(self, event):
+        self._wheel_zoom(event, 1)
+
+    def on_mouse_scroll_down(self, event):
+        self._wheel_zoom(event, -1)
+
+    def _map_controls_contain(self, event):
+        # Never route overlay clicks, scrolls or AOI vertices to the map beneath.
+        controls = (
+            self.query_one("#stac-inspector"),
+            self.query_one("#stac-map-controls"),
+            self.query_one("#stac-search"),
+            self.query_one(StacProfiles),
+            self.query_one(StacDateCalendar),
+        )
+        return any(
+            control.display and control.visible
+            and control.region.contains(event.screen_x, event.screen_y)
+            for control in controls
+        )
+
+    def _wheel_zoom(self, event, steps):
+        if (self.map_mode != "2D" and not event.ctrl) or not self.query_one("#stac-map").display:
+            return
+        widget = self.query_one("#stac-map-image")
+        if self._map_controls_contain(event) or self._nav_hit(event):
+            return
+        if not widget.region.contains(event.screen_x, event.screen_y):
+            return
+        event.stop()
+        self._remember()
+        self.map_percent = max(1, min(100, self.map_percent + 10 * steps))
+        self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
+        timer = getattr(self, "_wheel_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._wheel_timer = self.set_timer(.20, self._refresh_map_view)
+
+    def on_mouse_down(self, event):
+        if event.button != 1:
+            return
+        popup = self.query_one(StacDateCalendar)
+        if popup.display:
+            if not popup.region.contains(event.screen_x, event.screen_y):
+                popup.display = False
+            event.stop()
+            return
+        if self._map_controls_contain(event):
+            return
+        hit = self._nav_hit(event)
+        if hit:
+            event.stop()
+            self._nav_pressed = hit[0]
+            if hit[0] == "slider":
+                from ..stac_nav_graphic import slider_percent
+                self._remember()
+                self._nav_dragging = True
+                self.capture_mouse()
+                self.map_percent = slider_percent(hit[1])
+                self._paint_aoi()
+            return
+        if self.aoi_drawing:
+            return
+        widget = self.query_one("#stac-map-image")
+        if self._map_controls_contain(event):
+            return
+        if not widget.region.contains(event.screen_x, event.screen_y):
+            return
+        self._map_drag = (event.screen_x, event.screen_y)
+        self.capture_mouse()
+        event.stop()
+
+    def on_mouse_up(self, event):
+        selected = getattr(self, "_nav_pressed", None)
+        if selected and event.button == 1:
+            self._nav_pressed = None
+            event.stop()
+            if selected == "slider":
+                self._nav_dragging = False
+                self.release_mouse()
+                from ..stac_nav_graphic import slider_percent
+                y = self._nav_hit_slider_y(event)
+                if y is not None:
+                    self.map_percent = slider_percent(y)
+                self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
+                self._refresh_map_view()
+            elif self._nav_hit(event) and self._nav_hit(event)[0] == selected:
+                self._remember()
+                self._map_action(selected)
+            return
+        start = getattr(self, "_map_drag", None)
+        if start is None or event.button != 1:
+            return
+        self._map_drag = None
+        self.release_mouse()
+        widget = self.query_one("#stac-map-image")
+        dx, dy = event.screen_x-start[0], event.screen_y-start[1]
+        if not (dx or dy):
+            return
+        self._remember()
+        grid = getattr(self, "aoi_grid", None)
+        if grid:
+            x = max(0,min(100,round(50-100*dx/max(1,widget.region.width))))
+            y = max(0,min(100,round(50-100*dy/max(1,widget.region.height))))
+            point = grid[y][x]
+            if point:
+                self.map_center = list(point)
+        else:
+            step = 360 / (2**self.map_zoom)
+            self.map_center = [(self.map_center[0]-dx*step/max(1,widget.region.width)+180)%360-180,
+                               max(-85,min(85,self.map_center[1]+dy*step/max(1,widget.region.height)))]
+        self.map_fit = False
+        self._refresh_map_view()
+        event.stop()
+
+    def _paint_aoi(self):
+        base = getattr(self, "_map_base_image", None)
+        grid = getattr(self, "aoi_grid", None)
+        if base is None:
+            return
+        from PIL import ImageDraw
+        image = base.copy()
+        for ring in (self.aoi_polygons + [self.aoi_points]) if grid else []:
+            pixels = []
+            for lon, lat in ring:
+                def distance(entry):
+                    x,y,p = entry
+                    return ((p[0]-lon+180)%360-180)**2 + (p[1]-lat)**2
+                candidates = ((x,y,p) for y,row in enumerate(grid) for x,p in enumerate(row) if p is not None)
+                nearest = min(candidates, key=distance, default=None)
+                if nearest:
+                    x,y,_ = nearest
+                    pixels.append((x*(image.width-1)/100,y*(image.height-1)/100))
+            draw = ImageDraw.Draw(image, "RGBA")
+            if len(pixels)>=3:
+                draw.polygon(pixels, fill=(255,179,71,45), outline=(255,179,71,255), width=3)
+            elif len(pixels)==2:
+                draw.line(pixels, fill=(255,179,71,255), width=3)
+            for x,y in pixels:
+                draw.ellipse((x-4,y-4,x+4,y+4), fill=(255,179,71,255))
+        from ..stac_nav_graphic import compose as compose_navigation
+        self.query_one("#stac-map-image").image = compose_navigation(
+            image, self.map_percent)
+
+    def _nav_hit(self, event):
+        """Hit-test the exact compass pixels drawn over the map image."""
+        widget = self.query_one("#stac-map-image")
+        region = widget.region
+        image = getattr(self, "_map_base_image", None)
+        if (image is None or region.width <= 0 or region.height <= 0 or
+                not region.contains(event.screen_x, event.screen_y)):
+            return None
+        from ..stac_nav_graphic import hit_test
+        x = (event.screen_x - region.x + .5)*image.width/region.width
+        y = (event.screen_y - region.y + .5)*image.height/region.height
+        action = hit_test(x,y)
+        return (action, y) if action else None
+
+    def on_mouse_move(self, event):
+        if getattr(self,"_nav_dragging",False):
+            hit_y = self._nav_hit_slider_y(event)
+            if hit_y is not None:
+                from ..stac_nav_graphic import slider_percent
+                self.map_percent = slider_percent(hit_y)
+                self._paint_aoi()
+            event.stop()
+
+    def _nav_hit_slider_y(self, event):
+        widget = self.query_one("#stac-map-image")
+        image = getattr(self, "_map_base_image", None)
+        if image is None or widget.region.height <= 0:
+            return None
+        return (event.screen_y - widget.region.y + .5)*image.height/widget.region.height
+
+    def on_click(self, event):
+        popup = self.query_one(StacDateCalendar)
+        if popup.display:
+            return
+        if not self.aoi_drawing:
+            return
+        widget = self.query_one("#stac-map-image")
+        region = widget.region
+        if self._map_controls_contain(event) or self._nav_hit(event):
+            return
+        if not region.contains(event.screen_x, event.screen_y):
+            return
+        grid = getattr(self, "aoi_grid", None)
+        if not grid:
+            self.query_one("#stac-status", Static).update("AOI requires a live 2D satellite map.")
+            return
+        x = min(100, max(0, round(100*(event.screen_x-region.x+0.5)/region.width)))
+        y = min(100, max(0, round(100*(event.screen_y-region.y+0.5)/region.height)))
+        point = grid[y][x]
+        if point is not None:
+            self._remember()
+            self.aoi_points.append(point)
+            event.stop()
+            self._paint_aoi()
+
+    def on_key(self, event):
+        if event.key == "escape":
+            event.stop()
+            self.action_cancel_workspace()
+            return
+        if event.key == "ctrl+z" and not isinstance(self.app.focused, (Input, TextArea)):
+            event.stop()
+            self.action_undo_workspace()
+            return
+        if not self.query_one("#stac-map").display or isinstance(self.app.focused, (Input, TextArea, DataTable)):
+            return
+        action = {"left":"left","right":"right","up":"up","down":"down",
+                  "plus":"plus","minus":"minus","ctrl+home":"fit"}.get(event.key)
+        if action:
+            event.stop()
+            self._remember()
+            self._map_action(action)
+
+    def on_resize(self, event):
+        if self.is_mounted and self.display and self.query_one("#stac-map").display:
+            timer = getattr(self, "_resize_map_timer", None)
+            if timer is not None:
+                timer.stop()
+            self._resize_map_timer = self.set_timer(.25, self._refresh_map_view)
+
+    def _refresh_map_view(self):
+        if self.display and self.query_one("#stac-map").display:
+            self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+
+    async def _render_map(self):
+        widget = self.query_one("#stac-map-image")
+        if not hasattr(widget,"image"):
+            return
+        status = self.query_one("#stac-status", Static)
+        status.update("Loading map · local cache first…")
+        try:
+            from ..stac_map import footprints, render
+            frame = self.query_one("#stac-map-frame")
+            w, h = frame.content_size.width, frame.content_size.height
+            if w < 4 or h < 3:
+                return
+            ratio = 0.5
+            try:
+                import fcntl, termios, struct
+                rows, cols, pxw, pxh = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\x00"*8))
+                if rows and cols and pxw and pxh:
+                    ratio = (pxw/cols)/(pxh/rows)
+            except (OSError, ValueError, ImportError):
+                pass
+            scale = min(16, 1200/max(1,w*ratio), 900/h)
+            size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
+            source = self.map_doc
+            geometry = footprints(source)
+            if self._search_area_bbox is not None:
+                # The selected spatial filter is geographic, not a satellite asset.
+                geometry = {**geometry, "features": [*geometry["features"],
+                            bbox_feature(self._search_area_bbox)]}
+            layer = self._preview_layer
+            texture = None
+            if self.map_mode == "3D" and layer is not None:
+                from ..stac_preview_layer import terrain_texture
+                texture = await asyncio.to_thread(terrain_texture, layer)
+                texture["opacity"] = layer.get("opacity", 0.8)
+            image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [], texture)
+            if self.map_doc is not source or self._preview_layer is not layer:
+                return
+            layer = self._preview_layer
+            if (self.map_mode == "2D" and layer is not None and
+                    image.info.get("camera_center") is not None):
+                from ..stac_preview_layer import composite_2d
+                image = await asyncio.to_thread(
+                    composite_2d, image, layer, image.info["camera_center"],
+                    image.info["camera_zoom"], self.map_bearing, self.map_percent / 100,
+                    layer.get("opacity", 0.8))
+                if self.map_doc is not source or self._preview_layer is not layer:
+                    return
+            aspect = image.width / max(1,image.height)
+            fit_w = min(w,max(1,int(h*aspect/ratio)))
+            fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
+            # The map image always occupies the same viewport.  Re-fitting
+            # geographic bounds changes the camera, never the pane geometry.
+            widget.styles.width = w
+            widget.styles.height = h
+            if image.info.get("camera_center") is not None:
+                self.map_center = image.info["camera_center"]
+                self.map_zoom = image.info["camera_zoom"]
+                self.map_fit = False
+            self._map_base_image = image
+            self.aoi_grid = image.info.get("aoi_grid")
+            self._paint_aoi()
+            status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints: {len(geometry['features'])} · {self.map_mode} · {self.map_percent}%")
+        except Exception as exc:
+            status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
+
