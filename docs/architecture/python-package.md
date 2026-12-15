@@ -1,0 +1,35 @@
+# Python package architecture
+
+The project is a **single-window Textual application**. Organize by feature responsibility, not by widget type. Existing public imports and CLI entry points stay stable while the internals are migrated incrementally.
+
+| Package | Responsibility | Current legacy modules |
+| --- | --- | --- |
+| `aws/` | S3 explorer, raster workflows, cloud services and terrain | Already grouped; split `aws/app.py` by UI section in a separate tested change |
+| `harbor/` | Harbor registry API, authentication and explorer | Already grouped |
+| `stac/` | STAC search, spatial queries, previews, overlays, catalog browser | `stac_*.py` |
+| `code/` | Code Space, embedded Chromium transport, native IDE and VS Code bridge | `code_*.py`, `ide_stream.py`, `native_code_space.py`, `native_vscode.py`, `vscode_tui_launcher.py` |
+| `croft/` | Croft runtime, extensions, marketplace and VS Code compatibility | `croft_*.py` |
+| `chromium/` | Reusable compact Chromium-inspired widgets and theme | `chromium_*.py` |
+| `desktop/` | Apps launcher, icon assets, host app integration and docking | `app_icons.py`, `desktop_apps.py`, `dock_cli.py`, `host_apps*.py`, `native_dock.py` |
+| `geo/` | Geometry transformations and geospatial app UI | `geo_*.py` |
+| `shared/` | Runtime logs, preferences, shortcuts, clipboard, action palette and UI utilities | Cross-feature modules |
+
+## Stability rules
+
+1. Preserve `tui_platform.cli:main`, `tui_platform.harbor.cli:main`, `tui_platform.croft_*:main`, and the imports explicitly exercised in `tests/test_package_structure.py`.
+2. Avoid heavy imports in the new package `__init__.py` modules. Importing a package must not open browser windows or initialize external services.
+3. Move **one feature at a time**. Update internal relative imports; keep the old module as a compatibility re-export only when import identity and monkeypatching behavior are proven safe.
+4. Keep credentials session-only and redacted. Keep the existing single-window overlay policy defined in `AGENTS.md`.
+5. Do not mix runtime processes, browser transport, data services and Textual widgets in the same new module.
+6. Verify each migration with `python -m compileall -q src/tui_platform`, `pytest -q`, and packaging / CLI smoke tests.
+
+## Recommended next migrations
+
+- **STAC first:** move pure `stac_queries`, `stac_spatial_search` and asset access helpers into `stac/`, then preview widgets, then split `stac_browser.py` by search, result table, calendar and map controllers.
+- **Code Space second:** separate runtime setup / transport from IDE widget composition. Avoid changing frame buffering or mouse/keyboard dispatch while relocating.
+- **AWS third:** split `aws/app.py` into login, explorer, preview and operation controllers, with explicit state ownership. This is a riskier change because the integrated workspace subclasses its UI.
+- **Workspace last:** reduce `workspace.py` to lifecycle, navigation and state coordination, delegating Harbor pane, STAC pane and Code Space pane to feature controllers.
+
+## Current migration state
+
+The feature package boundaries are now declared with lightweight `__init__.py` files. **Implementation files have deliberately not yet been moved.** This is a non-breaking first phase; the next phase is mechanical migration with import and behavior tests. Avoid interpreting the declared feature packages as completed module relocation.
