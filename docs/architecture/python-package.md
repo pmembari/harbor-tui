@@ -41,3 +41,7 @@ The pure query and spatial/date helper implementations now live in `stac/queries
 ## Phase 3 — catalog service extraction
 
 `stac/catalog.py` now owns bounded STAC HTTP access, safe URL resolution, GET pagination, catalog row formatting and summary strings. `stac_browser.py` still exposes the same functions, constants, and Textual widget classes; legacy users can continue importing from that module. Keep STAC network/authentication protections intact, including redirect and byte limits. Regression tests in `tests/test_stac_catalog.py` check API identity, pagination, unsafe link rejection and POST redirect behavior. The remaining STAC browser UI classes and graphics widgets are not yet extracted.
+
+## Phase 4 — inline STAC component extraction
+
+`stac/calendar.py` now owns the acquisition calendar popover; `stac/profiles.py` owns the authentication profile form; `stac/controls.py` owns menu, table and zoom widgets; and `stac/tooltips.py` owns the contextual help registry. The original widget classes and tooltips are imported in `stac_browser.py` to preserve the established public module API. Widgets look up the browser class lazily where necessary to avoid circular dependencies. These are still inline Textual widgets, not independent windows or screens. The main stateful `StacBrowser` class remains in the legacy module for an independent, more thoroughly tested extraction.
