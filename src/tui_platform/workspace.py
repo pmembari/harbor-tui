@@ -725,7 +725,16 @@ class PlatformWorkspace(AwsBrowser):
                 )
             # Reject legacy/incompatible bundles before suspending Kitty.
             from .vscode_tui_launcher import runtime_info
-            await asyncio.to_thread(runtime_info, command)
+            try:
+                await asyncio.to_thread(runtime_info, command)
+            except RuntimeError:
+                # A cached pre-contract bundle must be replaced with a
+                # verified release, never rebuilt or silently launched.
+                self._croft_install_status("Updating incompatible VS Code TUI runtime…", 5)
+                command = await asyncio.to_thread(
+                    install_vscode_tui, self._croft_download_progress, force=True
+                )
+                await asyncio.to_thread(runtime_info, command)
             self._croft_install_status("", state="idle")
             exit_code = launch_vscode_tui(root, suspend=self.suspend, command=command)
         except Exception as exc:
