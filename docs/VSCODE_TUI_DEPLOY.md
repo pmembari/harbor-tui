@@ -103,3 +103,18 @@ with protocol 1. The installer uses a verified release when available;
 if GitHub has not published `vscode-tui-v0.1.1`, build the fork's TUI
 locally once and set `TUI_PLATFORM_VSCODE_ROOT` to the checkout.
 No code-server backend is required or installed by VS Code TUI.
+
+## Native Explorer and Search milestone
+
+The VS Code fork's next TUI milestone includes a real nested file Explorer
+and bounded workspace text search. In the terminal editor:
+
+- Ctrl+O: Explorer. Enter navigates folders or opens files; Backspace goes up.
+- Ctrl+F: find text across workspace files; Enter opens a result at its line.
+- Ctrl+G: Git status, Ctrl+S: save, Ctrl+Q: return to TUI Platform.
+
+The original VS Code piece-tree text model is reused for editing. This is
+not the complete original VS Code workbench. Its extension host, debugging,
+IntelliSense and full browser-dependent UI are still unported. Use the
+local `npm run build` path to exercise this milestone until an updated
+versioned release is published.

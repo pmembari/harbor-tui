@@ -206,3 +206,17 @@ def test_force_install_bypasses_cached_runtime(tmp_path, monkeypatch):
         assert launcher.install_vscode_tui(force=True) == command
     assert len(downloads) == 4
     assert Path(command[1]).read_bytes() == b"console.log('replacement');"
+
+
+def test_capability_summary_excludes_unimplemented_workbench_services():
+    info = {"capabilities": {
+        "editor": True, "fileExplorer": True, "recursiveExplorer": True,
+        "workspaceSearch": True, "gitStatus": True,
+        "extensionHost": False, "debugger": False, "electron": False,
+    }}
+    names = launcher.supported_features(info)
+    assert "Nested Explorer" in names
+    assert "Workspace Search" in names
+    assert "Git status" in names
+    assert "extensionHost" not in launcher.feature_summary(info)
+    assert "debugger" not in launcher.feature_summary(info)

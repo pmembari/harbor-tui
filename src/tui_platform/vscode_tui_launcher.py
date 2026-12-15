@@ -246,6 +246,27 @@ def runtime_info(command: list[str], *, timeout: float = 6.0) -> dict:
         raise RuntimeError("VS Code TUI runtime must not require Electron or code-server.")
     return info
 
+
+def supported_features(info: dict) -> tuple[str, ...]:
+    """Describe only features that a compatible fork actually advertises."""
+    capabilities = info.get("capabilities") or {}
+    names = {
+        "editor": "VS Code text model",
+        "fileExplorer": "Explorer",
+        "recursiveExplorer": "Nested Explorer",
+        "workspaceSearch": "Workspace Search",
+        "gitStatus": "Git status",
+    }
+    return tuple(label for key, label in names.items()
+                 if capabilities.get(key) is True)
+
+
+def feature_summary(info: dict) -> str:
+    """Short, truthful UI summary; never imply an extension host is ready."""
+    features = supported_features(info)
+    return "VS Code TUI: " + (", ".join(features) if features else "basic runtime")
+
+
 def launch_vscode_tui(
     workspace: Path | str,
     suspend: Callable[[], ContextManager[None]],
