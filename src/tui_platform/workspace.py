@@ -26,7 +26,7 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, DataTable, Header, Input, RichLog, Select, Static
+from textual.widgets import Button, DataTable, Header, Input, RichLog, Select, Static, TextArea, Tree
 
 from .aws import history
 from .aws.app import AwsBrowser, TGPImage, SixelImage, native_backend
@@ -42,6 +42,8 @@ from .chromium_controls import ChromiumControlStrip
 from .host_apps_widget import HostAppsCatalog
 from .desktop.app_view import AppView
 from .desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
+from .shared.clipboard import copy_text, paste_text
+from .harbor.support import plain
 
 
 def icon_platform(name):
@@ -248,6 +250,8 @@ class PlatformWorkspace(AwsBrowser):
     """ + TEXTUAL_CSS
     BINDINGS = [
         *AwsBrowser.BINDINGS,
+        Binding("ctrl+c", "copy_selection", "Copy", show=False, priority=True),
+        Binding("ctrl+v", "paste_selection", "Paste", show=False, priority=True),
         Binding(load_shortcuts()["find_text"], "find_text", "Find", priority=True),
         Binding(load_shortcuts()["find_global"], "find_global", "Find all", priority=True),
         Binding(load_shortcuts()["find_actions"], "find_actions", "Actions", priority=True),
@@ -271,6 +275,7 @@ class PlatformWorkspace(AwsBrowser):
             initial_bucket="", auth_method="disconnected",
         )
         super().__init__(self._offline_cloud)
+        self._clipboard_paste_lock = asyncio.Lock()
         self.active_platform = initial_platform if initial_platform in ("aws", "harbor") else "aws"
         self.aws_connected = False
         self.registry = registry
@@ -644,8 +649,81 @@ class PlatformWorkspace(AwsBrowser):
         # Do not let shell-wide priority bindings steal Ctrl+F/Ctrl+S/etc.
         # when the actual desktop editor owns keyboard focus.
         if isinstance(self.focused, NativeVscodeSurface) and self.focused.active:
-            return False
+            return action in ("copy_selection", "paste_selection")
         return super().check_action(action, parameters)
+
+    @staticmethod
+    def _clipboard_sensitive(widget):
+        # Masked inputs must never expose their value, even through a screen
+        # selection. The IDs cover credentials temporarily revealed in place.
+        import re
+        return isinstance(widget, Input) and (
+            widget.password or bool(re.search(
+                r"(?i)(password|secret|token|credential|api[-_]?key|auth-key)",
+                widget.id or "",
+            ))
+        )
+
+    def action_copy_selection(self):
+        target = self.focused
+        if isinstance(target, NativeVscodeSurface) and target.active:
+            target.copy_shortcut()
+            return
+        if self._clipboard_sensitive(target):
+            self.notify("Credential fields cannot be copied.", severity="warning")
+            return
+        value = None
+        if isinstance(target, (Input, TextArea)):
+            value = target.selected_text
+            if not value and isinstance(target, Input):
+                value = target.value
+            elif not value and isinstance(target, TextArea) and target.read_only:
+                value = target.text
+        else:
+            # Textual supports selection across rendered widgets on recent
+            # releases. Guard every selected widget before exporting it.
+            selections = getattr(self.screen, "selections", {})
+            if any(self._clipboard_sensitive(widget) for widget in selections):
+                return
+            get_selection = getattr(self.screen, "get_selected_text", None)
+            if get_selection:
+                value = get_selection()
+            if not value and isinstance(target, DataTable) and target.row_count:
+                try:
+                    if target.cursor_type == "row":
+                        value = "\t".join(plain(cell) for cell in target.get_row_at(target.cursor_row))
+                    else:
+                        value = plain(target.get_cell_at(target.cursor_coordinate))
+                except Exception:
+                    pass
+            elif not value and isinstance(target, Tree) and target.cursor_node:
+                value = plain(target.cursor_node.label)
+        if value:
+            copy_text(self, value)
+
+    def action_paste_selection(self):
+        target = self.focused
+        if not isinstance(target, (Input, TextArea, NativeVscodeSurface)):
+            return
+        if isinstance(target, TextArea) and target.read_only:
+            return
+        # Do not await a desktop selection owner on Textual's message pump.
+        self.run_worker(self._paste_selection(target), group="clipboard-paste",
+                        exit_on_error=False)
+
+    async def _paste_selection(self, target):
+        async with self._clipboard_paste_lock:
+            if target is not self.focused:
+                return
+            value = await paste_text(self)
+            if target is not self.focused or not target.is_attached:
+                return
+            if isinstance(target, NativeVscodeSurface):
+                # If both host and session clipboards are unavailable, preserve
+                # native Ctrl+V (the private editor may own a selection).
+                target.paste_shortcut(value)
+            elif value:
+                target.post_message(events.Paste(value))
 
     def open_microsoft_vscode(self):
         """Explicit native Microsoft desktop tile action; never auto-launch."""

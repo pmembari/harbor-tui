@@ -30,7 +30,8 @@ from textual.screen import ModalScreen
 from textual import events
 from textual.widgets import Collapsible, Button, DataTable, Footer, Header, Input, Static, RichLog
 
-from ..harbor.support import native_copy, redact, save_report, clipboard_status, plain
+from ..harbor.support import redact, clipboard_status, plain
+from ..shared.clipboard import copy_text
 
 from .service import Cloud, check_endpoint, printable, profiles
 from . import history
@@ -2577,13 +2578,8 @@ class AwsBrowser(App):
 
     def _copy(self, text):
         safe = redact(text)
-        path = save_report(safe)
-        provider = native_copy(safe)
-        if provider:
-            self.notify("Copied via " + provider + " | Backup: " + path)
-        else:
-            self.copy_to_clipboard(safe)
-            self.notify("Clipboard unverified. Report: " + path, severity="warning", timeout=15)
+        copy_text(self, safe)
+        self.notify("Clipboard request sent to Kitty.")
 
     def action_copy_view(self):
         self._copy(self._export())

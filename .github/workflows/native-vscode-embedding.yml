@@ -9,6 +9,8 @@ on:
       - 'tests/test_native_vscode_embedding.py'
       - 'tests/test_vscode_dependencies.py'
       - 'tests/test_runtime_logs.py'
+      - 'tests/test_clipboard.py'
+      - 'src/tui_platform/shared/clipboard.py'
       - 'tests/kitty_native_smoke.py'
       - 'tests/kitty_tile_repaint_smoke.py'
       - 'src/tui_platform/shared/runtime_logs.py'
@@ -45,7 +47,7 @@ jobs:
       - name: Native editor input, file write, and transport benchmark
         env:
           TUI_NATIVE_VSCODE_LIVE: '1'
-        run: pytest -q -s tests/test_native_vscode_embedding.py tests/test_runtime_logs.py tests/test_vscode_dependencies.py
+        run: pytest -q -s tests/test_native_vscode_embedding.py tests/test_runtime_logs.py tests/test_vscode_dependencies.py tests/test_clipboard.py
       - name: Real Kitty window and shared-memory presentation
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'

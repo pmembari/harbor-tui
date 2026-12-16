@@ -89,7 +89,7 @@ async def synthetic_benchmark(path, iterations=240):
             writer.write(struct.pack(">HH", width, height) + bytes(16) +
                          struct.pack(">I", 4) + b"test")
             assert (await reader.readexactly(20))[0] == 0
-            assert (await reader.readexactly(16))[0] == 2
+            assert (await reader.readexactly(20))[0] == 2
             assert (await reader.readexactly(10))[0] == 3
             writer.write(struct.pack(">BBHHHHHi", 0, 0, 1, 0, 0, width, height, 0) + full)
             await writer.drain()
@@ -386,6 +386,32 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
                     break
                 await asyncio.sleep(.1)
             assert "native-editor-save" in target.read_text(), "real native editor did not save fixture"
+            # Measure real bulk UTF-8 paste-to-file and native copy round trip.
+            from tui_platform.desktop.vscode_rfb import CLIP_UTF8, CLIP_PROVIDE
+            assert client.clip_flags & CLIP_UTF8 and client.clip_flags & CLIP_PROVIDE
+            payload = "clipboard café 日本語 🌍"
+            paste_started = time.perf_counter()
+            client.chord([KEYS["enter"]])
+            client.paste(payload)
+            client.chord([MODIFIERS["ctrl"], ord("v")])
+            client.chord([MODIFIERS["ctrl"], ord("s")])
+            for _ in range(50):
+                if payload in target.read_text():
+                    break
+                await asyncio.sleep(.1)
+            assert payload in target.read_text()
+            print("LIVE clipboard paste-to-file ms:", round((time.perf_counter()-paste_started)*1000, 1))
+            copied = []
+            client.clipboard = copied.append
+            client.chord([MODIFIERS["ctrl"], ord("a")])
+            copy_started = time.perf_counter()
+            client.chord([MODIFIERS["ctrl"], ord("c")])
+            for _ in range(100):
+                if any(payload in value for value in copied):
+                    break
+                await asyncio.sleep(.025)
+            assert any(payload in value for value in copied)
+            print("LIVE native clipboard copy ms:", round((time.perf_counter()-copy_started)*1000, 1))
             samples = list(client.input_latencies_ms)
             assert samples
             print("LIVE MICROSOFT VS CODE:", {"duration_s": round(time.perf_counter()-started, 2),

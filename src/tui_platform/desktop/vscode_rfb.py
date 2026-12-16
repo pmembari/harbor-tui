@@ -13,10 +13,20 @@ from pathlib import Path
 import secrets
 import struct
 import time
+import zlib
 
 MAX_WIDTH = 4096
 MAX_HEIGHT = 4096
 MAX_CLIPBOARD = 1024 * 1024
+# RFB Extended Clipboard pseudo-encoding and UTF-8 action flags.
+CLIP_ENCODING = -1063131698  # 0xc0a1e5ce signed
+CLIP_UTF8 = 1
+CLIP_CAPS = 1 << 24
+CLIP_REQUEST = 1 << 25
+CLIP_PEEK = 1 << 26
+CLIP_NOTIFY = 1 << 27
+CLIP_PROVIDE = 1 << 28
+CLIP_ACTIONS = CLIP_CAPS | CLIP_REQUEST | CLIP_PEEK | CLIP_NOTIFY | CLIP_PROVIDE
 
 
 def checked_size(width, height):
@@ -76,6 +86,8 @@ class RfbClient:
         self.input_latencies_ms = deque(maxlen=240)
         self.last_input = None
         self.clipboard = None
+        self.clip_flags = 0
+        self._outgoing_clipboard = None
 
     @classmethod
     async def connect(cls, path):
@@ -112,7 +124,7 @@ class RfbClient:
         # 32-bit little endian red, green, blue, unused; no compression.
         self.writer.write(struct.pack(">BBBBBBBBHHHBBBxxx", 0, 0, 0, 0,
                                       32, 24, 0, 1, 255, 255, 255, 0, 8, 16))
-        self.writer.write(struct.pack(">BBHiii", 2, 0, 3, 0, -308, -223))
+        self.writer.write(struct.pack(">BBHiiii", 2, 0, 4, 0, -308, -223, CLIP_ENCODING))
         await self.writer.drain()
 
     def request(self, incremental=True):
@@ -136,12 +148,21 @@ class RfbClient:
             if kind == 2:  # bell
                 continue
             if kind == 3:  # native clipboard
-                size = struct.unpack(">I", (await self.read(7))[3:])[0]
-                if size > MAX_CLIPBOARD:
-                    raise RuntimeError("Native clipboard exceeds the transport limit")
-                value = (await self.read(size)).decode("latin-1")
-                if self.clipboard:
-                    self.clipboard(value)
+                size = struct.unpack(">i", (await self.read(7))[3:])[0]
+                # Consume the complete message even when it is too large,
+                # rather than crashing the editor or losing RFB alignment.
+                if abs(size) > MAX_CLIPBOARD + 4096:
+                    remaining = abs(size)
+                    while remaining:
+                        n = min(remaining, 65536)
+                        await self.read(n)
+                        remaining -= n
+                    continue
+                payload = await self.read(abs(size))
+                if size < 0:
+                    self._extended_clipboard(payload)
+                elif len(payload) <= MAX_CLIPBOARD and self.clipboard:
+                    self.clipboard(payload.decode("latin-1"))
                 continue
             if kind != 0:
                 raise RuntimeError("Unsupported private display message")
@@ -204,9 +225,67 @@ class RfbClient:
         self.last_input = time.perf_counter()
         self.writer.write(struct.pack(">BBHH", 5, mask, x, y))
 
+    def _clip_message(self, flags, data=b""):
+        body = struct.pack(">I", flags) + data
+        self.writer.write(struct.pack(">Bxxxi", 6, -len(body)) + body)
+
+    def _provide_clipboard(self):
+        if self._outgoing_clipboard is not None:
+            self._clip_message(CLIP_PROVIDE | CLIP_UTF8, self._outgoing_clipboard)
+
+    def _extended_clipboard(self, payload):
+        if len(payload) < 4:
+            return
+        flags = struct.unpack_from(">I", payload)[0]
+        action = flags & 0xff000000
+        if action & CLIP_CAPS:
+            self.clip_flags = flags
+            # Ask the server to send small copies immediately; larger copies
+            # still use Notify/Request. Advertise only supported text format.
+            self._clip_message(CLIP_ACTIONS | CLIP_UTF8,
+                               struct.pack(">I", MAX_CLIPBOARD))
+        elif action == CLIP_NOTIFY:
+            self._outgoing_clipboard = None
+            if flags & CLIP_UTF8 and self.clip_flags & CLIP_REQUEST:
+                self._clip_message(CLIP_REQUEST | CLIP_UTF8)
+        elif action == CLIP_REQUEST:
+            if flags & CLIP_UTF8:
+                self._provide_clipboard()
+        elif action == CLIP_PEEK:
+            self._clip_message(CLIP_NOTIFY | (CLIP_UTF8 if self._outgoing_clipboard is not None else 0))
+        elif action == CLIP_PROVIDE and flags & CLIP_UTF8:
+            try:
+                # The only format we negotiated is UTF-8. Bound decompression,
+                # even for a highly compressible clipboard payload.
+                raw = zlib.decompressobj().decompress(payload[4:], MAX_CLIPBOARD + 5)
+                if len(raw) < 4:
+                    return
+                size = struct.unpack_from(">I", raw)[0]
+                if not 0 < size <= MAX_CLIPBOARD or len(raw) != size + 4:
+                    return
+                value = raw[4:].removesuffix(b"\0").decode("utf-8").replace("\r\n", "\n")
+            except (UnicodeError, zlib.error):
+                return
+            self._outgoing_clipboard = None
+            if self.clipboard:
+                self.clipboard(value)
+
     def paste(self, text):
-        # Base RFB clipboard is Latin-1. Unicode text is forwarded directly
-        # as Unicode keysyms by the view, rather than silently corrupting it.
+        if (self.clip_flags & (CLIP_NOTIFY | CLIP_PROVIDE | CLIP_UTF8)
+                == CLIP_NOTIFY | CLIP_PROVIDE | CLIP_UTF8):
+            # One clipboard payload, not a series of simulated keystrokes.
+            data = (text.replace("\r\n", "\n").replace("\n", "\r\n") + "\0").encode("utf-8")
+            if len(data) > MAX_CLIPBOARD:
+                raise RuntimeError("Clipboard exceeds the transport limit")
+            raw = struct.pack(">I", len(data)) + data
+            compressor = zlib.compressobj(1)
+            self._outgoing_clipboard = compressor.compress(raw) + compressor.flush(zlib.Z_SYNC_FLUSH)
+            # Notify first so the server establishes clipboard ownership, then
+            # provide immediately before the queued native Ctrl+V key event.
+            self._clip_message(CLIP_NOTIFY | CLIP_UTF8)
+            self._provide_clipboard()
+            return
+        # Compatibility with older private displays.
         data = text.encode("latin-1")
         if len(data) > MAX_CLIPBOARD:
             raise RuntimeError("Clipboard exceeds the transport limit")

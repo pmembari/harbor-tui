@@ -144,9 +144,5 @@ class CopyableInput(Input):
         value = self.value[start:end] if start != end else self.value
         if not value:
             return
-        provider = native_copy(value)
-        if provider:
-            self.app.notify("Field copied to clipboard.")
-        else:
-            self.app.copy_to_clipboard(value)
-            self.app.notify("Field sent to terminal clipboard (unverified).")
+        from ..shared.clipboard import copy_text
+        copy_text(self.app, value)

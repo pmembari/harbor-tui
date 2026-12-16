@@ -319,22 +319,37 @@ class NativeVscodeSurface(Static, can_focus=True):
             self._user_interacted = True
             self.session.client.chord(keysyms(event.key, event.character))
 
-    def on_paste(self, event: events.Paste):
+    def copy_shortcut(self):
+        if self.accepting_input:
+            self._user_interacted = True
+            self.session.client.chord([MODIFIERS["ctrl"], ord("c")])
+
+    def paste_shortcut(self, text):
         if not self.accepting_input:
             return
-        event.stop()
         self._user_interacted = True
+        if text is None:
+            self.session.client.chord([MODIFIERS["ctrl"], ord("v")])
+            return
+        if not text:
+            return
         try:
-            self.session.client.paste(event.text)
+            self.session.client.paste(text)
         except UnicodeEncodeError:
             # Preserve Unicode, including non-Latin-1 text, using keysyms.
-            for char in event.text[:65536]:
+            for char in text[:65536]:
                 self.session.client.chord([unicode_keysym(char)] if char.isprintable()
                                           else [KEYS["enter"]] if char == "\n" else [KEYS["tab"]] if char == "\t" else [])
         except RuntimeError as exc:
             self.status(str(exc))
         else:
             self.session.client.chord([MODIFIERS["ctrl"], ord("v")])
+
+    def on_paste(self, event: events.Paste):
+        if not self.accepting_input:
+            return
+        event.stop()
+        self.paste_shortcut(event.text)
 
     def point(self, event):
         region = self.content_region
