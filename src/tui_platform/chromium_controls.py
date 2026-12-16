@@ -192,6 +192,12 @@ BUTTON_SETS = {
         ("jira-open", "Open Jira", "folder", "primary"),
         ("jira-stop", "Stop Jira", "close", "utility"),
     ),
+    "jira_auth": (
+        ("jira-auth-test", "Test connection", "shield", "utility"),
+        ("jira-auth-connect", "Connect", "check", "primary"),
+        ("jira-auth-disconnect", "Disconnect", "close", "utility"),
+        ("jira-auth-close", "Close", "close", "utility"),
+    ),
     "context_jira": (
         ("context-close", "Close", "close", "utility"),
     ),
@@ -349,7 +355,7 @@ window.toolbarSet=next=>{
  const status=document.getElementById("status");
  if(status){
   const label={aws:"S3",harbor:"Harbor",stac:"STAC",code:"Apps",jira:"Jira"}[state.active]||"Workspace";
-  status.textContent=label+((state.active==="code"||state.active==="jira")?" · Local":state.active==="stac"?" · Catalog":state.connected?" · Connected":" · Offline");
+  status.textContent=label+(state.active==="code"?" · Local":state.active==="stac"?" · Catalog":state.connected?" · Connected":" · Offline");
  }
  window.toolbarDirty=true;
 };
@@ -701,4 +707,5 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
 
     async def on_unmount(self):
         await self._close_browser()
+
 

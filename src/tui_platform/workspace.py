@@ -43,6 +43,7 @@ from .host_apps_widget import HostAppsCatalog
 from .desktop.app_view import AppView
 from .desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
 from .desktop.jira_view import JiraPane, JiraTerminal
+from .desktop.jira_auth_panel import JiraAuthPanel
 from .shared.clipboard import copy_text, paste_text
 from .harbor.support import plain
 
@@ -459,6 +460,7 @@ class PlatformWorkspace(AwsBrowser):
                 yield Button("SSO login", id="auth-sso")
                 yield Button("Close", id="auth-close")
             yield Static("", id="auth-feedback", markup=False)
+        yield JiraAuthPanel(self)
         with Vertical(id="workspace-main"):
             # Compose each section inside its intended parent. Textual's
             # context-managed containers are not yielded by super().compose().
@@ -569,7 +571,7 @@ class PlatformWorkspace(AwsBrowser):
         stac = self.active_platform == "stac"
         code = self.active_platform == "code"
         jira = self.active_platform == "jira"
-        self.query_one("#auth-toggle", Button).disabled = code or jira
+        self.query_one("#auth-toggle", Button).disabled = code
         self.query_one("#jira-platform", Button).set_class(jira, "active")
         self.query_one("#context-actions", Button).tooltip = "Actions for " + {"code":"Apps","aws":"S3","stac":"STAC","harbor":"Harbor","jira":"Jira"}[self.active_platform]
         self.query_one("#code-platform", Button).set_class(code, "active")
@@ -602,20 +604,23 @@ class PlatformWorkspace(AwsBrowser):
         )
         from .stac_browser import StacProfiles
         profiles = self.query(StacProfiles)
-        auth_open = bool(profiles and profiles.first().display) if stac else bool(self.query_one("#auth-panel").display)
+        auth_open = (bool(profiles and profiles.first().display) if stac else
+                     self.query_one(JiraAuthPanel).display if jira else
+                     bool(self.query_one("#auth-panel").display))
         self.query_one("#auth-toggle", Button).label = "Auth ▴" if auth_open else "Auth ▾"
         self.query_one("#auth-toggle", Button).set_class(auth_open, "menu-open")
         from .context_actions import ContextActions
         self.query_one("#chromium-toolbar", ChromiumControlStrip).update_state(
             active=self.active_platform, auth=auth_open,
             actions=bool(self.query(ContextActions)),
-            connected=(bool(self.harbor_pane and self.harbor_pane.harbor) if harbor else self.aws_connected),
-            disabled=["auth-toggle"] if code or jira else [])
+            connected=(bool(self.query_one(JiraPane).credentials) if jira else
+                       bool(self.harbor_pane and self.harbor_pane.harbor) if harbor else self.aws_connected),
+            disabled=["auth-toggle"] if code else [])
 
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
         if jira:
-            self.query_one("#connection-badge", Static).update("Jira")
+            self.query_one("#connection-badge", Static).update("Jira · Authenticated" if self.query_one(JiraPane).credentials else "Jira · Not connected")
         elif code:
             self.query_one("#connection-badge", Static).update("Local Apps")
         elif stac:
@@ -760,6 +765,7 @@ class PlatformWorkspace(AwsBrowser):
                 panel.display = False
                 panel.remove()
         self.active_platform = target
+        self.query_one(JiraAuthPanel).hide()
         self.query_one("#auth-panel").display = False
         from .stac_browser import StacProfiles
         profiles = self.query(StacProfiles)
@@ -953,8 +959,35 @@ class PlatformWorkspace(AwsBrowser):
     def action_jira_platform(self):
         self.switch_platform("jira")
 
+    def open_jira_auth(self):
+        if self.active_platform != "jira":
+            return
+        from .context_actions import ContextActions
+        for panel in self.query(ContextActions):
+            panel.remove()
+        self.query_one("#auth-panel").display = False
+        self.query_one(JiraAuthPanel).show()
+        self._render_platform()
+
+    def close_jira_auth(self, *, cancel=True):
+        self.query_one(JiraAuthPanel).hide(cancel=cancel)
+        self._render_platform()
+        if self.active_platform == "jira":
+            terminal = self.query_one(JiraTerminal)
+            if terminal.running:
+                terminal.focus()
+            else:
+                button = self.query_one("#auth-toggle", Button)
+                (button if button.parent.display else self.query_one("#chromium-toolbar")).focus()
+
     def action_toggle_auth(self):
-        if self.active_platform in ("code", "jira"):
+        if self.active_platform == "code":
+            return
+        if self.active_platform == "jira":
+            if self.query_one(JiraAuthPanel).display:
+                self.close_jira_auth()
+            else:
+                self.open_jira_auth()
             return
         from .context_actions import ContextActions
         for panel in self.query(ContextActions):
@@ -999,6 +1032,7 @@ class PlatformWorkspace(AwsBrowser):
 
     def _open_context_actions(self):
         from .context_actions import ContextActions
+        self.query_one(JiraAuthPanel).hide()
         self.query_one("#auth-panel").display = False
         from .stac_browser import StacProfiles
         profiles = self.query(StacProfiles)
@@ -1376,4 +1410,5 @@ class PlatformWorkspace(AwsBrowser):
                                title="❯ " + name, border_style="cyan"))
         except Exception as exc:
             output.write(Panel("Request failed: " + type(exc).__name__, title="❯ " + name, border_style="yellow"))
+
 

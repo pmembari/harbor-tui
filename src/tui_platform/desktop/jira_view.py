@@ -21,6 +21,7 @@ from textual.widgets import Button, Static
 
 from ..chromium_controls import ChromiumControlStrip
 from .jira_pty import JIRATUI_VERSION, PtySession, config_path, data_root, executable
+from .jira_auth import JiraCredentials, SessionConfig
 
 KEYS = {
     "enter": "\r", "tab": "\t", "shift+tab": "\x1b[Z", "escape": "\x1b",
@@ -310,6 +311,9 @@ class JiraPane(Vertical):
         self.busy = False
         self.installer = None
         self.active = False
+        self.credentials: JiraCredentials | None = None
+        self._session_config: SessionConfig | None = None
+        self._allow_legacy = True
 
     def compose(self):
         with Horizontal():
@@ -318,7 +322,7 @@ class JiraPane(Vertical):
             yield Button("Configure Jira", id="jira-configure")
             yield Button("Open Jira", id="jira-open", variant="primary")
             yield Button("Stop Jira", id="jira-stop")
-        yield Static("JiraTUI · Install once, configure your Jira connection, then open.", id="jira-status", markup=False)
+        yield Static("JiraTUI · Authenticate using the top Authentication button; install once to open Jira.", id="jira-status", markup=False)
         yield JiraTerminal()
 
     def on_mount(self):
@@ -328,10 +332,13 @@ class JiraPane(Vertical):
         running = self.query_one(JiraTerminal).running
         ready = executable() is not None
         for name, disabled in (("install", ready or self.busy or running),
-                               ("configure", not ready or self.busy or running),
+                               ("configure", self.busy),
                                ("open", not ready or self.busy or running),
                                ("stop", not running or self.busy)):
             self.query_one("#jira-" + name, Button).disabled = disabled
+        panels = self.app.query("#jira-auth-panel")
+        if panels and panels.first().is_mounted and panels.first().display:
+            panels.first()._buttons()
 
     def status(self, value):
         self.query_one("#jira-status", Static).update(value)
@@ -340,7 +347,48 @@ class JiraPane(Vertical):
         self.active = value
         self.query_one(JiraTerminal).set_active(value)
 
+    @property
+    def terminal_running(self):
+        return self.query_one(JiraTerminal).running
+
+    def accept_credentials(self, credentials):
+        if self.busy or self.terminal_running:
+            return False
+        self.credentials = credentials
+        self._allow_legacy = False
+        self.status("Authenticated. Open Jira." if executable() else "Authenticated. Install JiraTUI to open Jira.")
+        self._buttons()
+        return True
+
+    def open_authenticated(self):
+        if self.credentials and executable() and not self.busy and not self.terminal_running:
+            self._start_action("jira-open")
+
+    async def disconnect(self):
+        # Clear the parent credential reference even if the child has to be stopped.
+        self.busy = True
+        self.credentials = None
+        self._allow_legacy = False
+        self._buttons()
+        try:
+            await self.query_one(JiraTerminal).stop()
+            self._cleanup_session_config()
+            self.status("Disconnected. Use Authentication to sign in.")
+        finally:
+            self.busy = False
+            self._buttons()
+
+    def _cleanup_session_config(self):
+        if self._session_config:
+            self._session_config.close()
+            self._session_config = None
+
+    async def on_unmount(self):
+        self.credentials = None
+        self._cleanup_session_config()
+
     def session_exited(self, code):
+        self._cleanup_session_config()
         from ..shared import runtime_logs
         runtime_logs.record("Jira", f"JiraTUI exited (status {code})", level="INFO" if code == 0 else "WARNING")
         self.status(f"JiraTUI exited (status {code}). Open Jira or Configure Jira to continue.")
@@ -351,10 +399,18 @@ class JiraPane(Vertical):
         if key not in {"jira-install", "jira-configure", "jira-open", "jira-stop"}:
             return
         event.stop()
+        if key == "jira-configure":
+            self.app.open_jira_auth()
+            return
         if self.busy:
             return
         if key == "jira-stop":
             self.run_worker(self.query_one(JiraTerminal).stop(), group="jira-stop", exclusive=True, exit_on_error=False)
+            return
+        self._start_action(key)
+
+    def _start_action(self, key):
+        if self.busy:
             return
         self.busy = True
         self._buttons()
@@ -397,7 +453,7 @@ class JiraPane(Vertical):
             return
         if executable() is None:
             raise RuntimeError("JiraTUI entry point missing")
-        self.status("JiraTUI installed. Configure your Jira connection, then open Jira.")
+        self.status("JiraTUI installed. Open Jira." if self.credentials else "JiraTUI installed. Use Authentication to sign in.")
 
     async def _perform(self, key):
         try:
@@ -409,28 +465,33 @@ class JiraPane(Vertical):
                 self.status("Install JiraTUI first.")
                 return
             config = config_path()
-            config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            configuring = key == "jira-configure"
-            if not configuring and not config.is_file():
-                self.status("Configure Jira first to create your private JiraTUI configuration.")
+            if not self.credentials and (not self._allow_legacy or not config.is_file()):
+                self.status("Use Authentication to sign in before opening Jira.")
+                self.app.open_jira_auth()
                 return
-            if config.is_file():
-                config.chmod(0o600)
             env = dict(os.environ)
             for name in ("KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "TERM_PROGRAM", "TEXTUAL", "TEXTUAL_DEBUG", "TEXTUAL_DRIVER", "DISPLAY", "WAYLAND_DISPLAY"):
                 env.pop(name, None)
-            env.update(TERM="xterm-256color", COLORTERM="truecolor",
-                       JIRA_TUI_CONFIG_FILE=str(config), BROWSER="/bin/false")
-            args = ["configure", "create", "--output-file", str(config)] if configuring else ["ui"]
-            self.status("Jira configuration · save and exit to return." if configuring else "JiraTUI · local terminal session")
-            await self.query_one(JiraTerminal).launch([command, *args], env, configuring)
+            env.update(TERM="xterm-256color", COLORTERM="truecolor", BROWSER="/bin/false")
+            if self.credentials:
+                self._cleanup_session_config()
+                self._session_config = SessionConfig()
+                env.update(self._session_config.environment(self.credentials))
+            else:
+                config.chmod(0o600)
+                env["JIRA_TUI_CONFIG_FILE"] = str(config)
+            self.status("JiraTUI · local terminal session")
+            await self.query_one(JiraTerminal).launch([command, "ui"], env)
             from ..shared import runtime_logs
-            runtime_logs.record("Jira", "Started local JiraTUI configuration" if configuring else "Started local JiraTUI session")
+            runtime_logs.record("Jira", "Started local JiraTUI session")
         except Exception as exc:
+            if not self.terminal_running:
+                self._cleanup_session_config()
             from ..shared import runtime_logs
             runtime_logs.record("Jira", f"Jira operation failed ({type(exc).__name__})", level="ERROR")
-            self.status(f"Jira operation failed ({type(exc).__name__}). Check Python/uv and retry.")
+            self.status(f"Jira operation failed ({type(exc).__name__}). Check the Jira session or installation and retry.")
         finally:
             self.busy = False
             if self.is_attached:
                 self._buttons()
+
