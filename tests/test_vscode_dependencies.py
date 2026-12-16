@@ -74,7 +74,8 @@ def test_install_extracts_only_into_user_directory(tmp_path, monkeypatch):
     assert Path(installed.server).is_file()
     assert progress[-1] == 100
     assert all("sudo" not in args and ("install" not in args or "--simulate" in args) for args, _ in calls)
-    assert not list(base.glob(".install-*"))
+    assert not [path for path in base.glob(".install-*") if path.is_dir()]
+    assert (base / ".install-lock").is_file()  # persistent lock identity prevents races
     assert asyncio.run(deps.install_renderer(force_local=True)) == installed  # reuse
 
 
