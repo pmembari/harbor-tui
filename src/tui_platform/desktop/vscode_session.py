@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -178,6 +179,130 @@ def process_identity(pid):
         return None
 
 
+@dataclass(frozen=True)
+class ProcessBirth:
+    start_ticks: int
+    own_user: bool
+    session_leader: bool
+    name: str
+
+
+def process_birth(pid):
+    """Kernel metadata remains readable even when Electron hides its argv."""
+    proc = Path("/proc") / str(pid)
+    try:
+        raw = (proc / "stat").read_text()
+        name, fields = raw.rsplit(")", 1)
+        fields = fields.split()
+        uid_line = next(line for line in (proc / "status").read_text().splitlines() if line.startswith("Uid:"))
+        uids = [int(value) for value in uid_line.split()[1:]]
+        return ProcessBirth(int(fields[19]), uids[:2] == [os.getuid(), os.getuid()],
+                            int(fields[2]) == pid and int(fields[3]) == pid,
+                            name.split("(", 1)[1])
+    except (OSError, ValueError, IndexError, StopIteration, OverflowError):
+        return None
+
+
+def boot_identity():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def remember_owner(profile, code, pid):
+    birth = process_birth(pid)
+    if not birth or not birth.own_user or not birth.session_leader:
+        return
+    record = {"pid": pid, "start_ticks": birth.start_ticks, "boot": boot_identity(),
+              "profile": str(profile.resolve()), "code": str(code.resolve()), "uid": os.getuid()}
+    # A private, atomically replaced marker records only our own subprocess,
+    # never credentials, argv, or environment. It survives a TUI crash.
+    fd, filename = tempfile.mkstemp(prefix=".tui-owner-", dir=profile)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(record, stream)
+        os.replace(filename, profile / ".tui-platform-owner.json")
+    finally:
+        if os.path.exists(filename):
+            os.unlink(filename)
+
+
+def confirmed_launch_record(pid, profile, code, birth):
+    if not birth or not birth.own_user or not birth.session_leader:
+        return False
+    marker = profile / ".tui-platform-owner.json"
+    try:
+        fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                return False
+            record = json.loads(stream.read(4096))
+        return record == {"pid": pid, "start_ticks": birth.start_ticks, "boot": boot_identity(),
+                          "profile": str(profile.resolve()), "code": str(code.resolve()), "uid": os.getuid()}
+    except (OSError, ValueError):
+        return False
+
+
+def legacy_profile_peer(pid, profile, birth):
+    """Verify an earlier launcher via the exact profile socket and SO_PEERCRED.
+
+    Older releases did not write an ownership marker, and Electron may erase
+    argv. Only the matching main IPC socket, recorded PID, same UID, and a
+    private-session leader qualify. No application protocol data is sent.
+    """
+    if not birth or not birth.own_user or not birth.session_leader or birth.name.casefold() != "code":
+        return False
+    if not hasattr(socket, "SO_PEERCRED"):
+        return False
+    try:
+        if code_lock_pid(profile) != pid:
+            return False
+    except (OSError, RuntimeError):
+        return False
+    scope = hashlib.sha256(os.fsencode(str(profile.resolve()))).hexdigest()[:8]
+    prefix = f"vscode-{scope}-"
+    roots = {Path(f"/run/user/{os.getuid()}"), profile.resolve()}
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        roots.add(Path(os.environ["XDG_RUNTIME_DIR"]).resolve())
+    candidates = set()
+    for root in roots:
+        try:
+            candidates.update(root.glob(f"{prefix}*-main.sock"))
+        except OSError:
+            pass
+    # Discover only matching socket names from the kernel's socket table,
+    # including private runtime directories of earlier embedded sessions.
+    try:
+        with Path("/proc/net/unix").open() as stream:
+            for index, line in enumerate(stream):
+                if index > 20000:
+                    break
+                parts = line.rstrip().split(maxsplit=7)
+                if len(parts) != 8 or not parts[7].startswith("/"):
+                    continue
+                path = Path(parts[7])
+                private = path.parent.name == "runtime" and path.parent.parent.name.startswith("tui-code-")
+                if path.name.startswith(prefix) and path.name.endswith("-main.sock") and (private or path.parent in roots):
+                    candidates.add(path)
+                elif path.parent == profile.resolve() and path.name.endswith("-main.sock"):
+                    candidates.add(path)
+    except OSError:
+        pass
+    for path in candidates:
+        try:
+            info = path.stat()
+            if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+                continue
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.settimeout(.1)
+                peer.connect(str(path))
+                actual_pid, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if actual_pid == pid and uid == os.getuid():
+                    return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def explicit_data_dir(args):
     """Recognize only one unambiguous absolute --user-data-dir argument."""
     values = []
@@ -200,33 +325,36 @@ def lock_owner_state(pid, profile, code):
     """Return stale, embedded, busy or unknown without sending any signal."""
     if not pid_alive(pid):
         return "stale"
+    birth = process_birth(pid)
     identity = process_identity(pid)
-    if identity is None or not identity.own_user:
-        return "unknown"
-    if identity.executable != code.resolve() and identity.executable.name != "code":
-        return "stale"
-    actual_profile = explicit_data_dir(identity.args)
-    # A running Code process with a different explicit profile, or an
-    # Electron helper rather than the main process, cannot own this lock.
-    if actual_profile is not None and actual_profile != profile.resolve():
-        return "stale"
-    if any(arg.startswith("--type=") for arg in identity.args[1:]):
-        return "stale"
-    # Only the verified executable + exact AppView profile + flags and
-    # process group/session created by _spawn qualify for a stop action.
-    marker_flags = {"--ozone-platform=x11", "--new-window", "--skip-welcome", "--skip-release-notes"}
-    if (identity.executable == code.resolve() and actual_profile == profile.resolve()
-            and identity.session_leader and marker_flags.issubset(identity.args)
-            and hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")):
+    can_pin = hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")
+    if can_pin and confirmed_launch_record(pid, profile, code, birth):
         return "embedded"
-    return "busy" if actual_profile == profile.resolve() else "unknown"
-
+    if identity is not None and identity.own_user:
+        if identity.executable != code.resolve() and identity.executable.name != "code":
+            return "stale"
+        actual_profile = explicit_data_dir(identity.args)
+        if actual_profile is not None and actual_profile != profile.resolve():
+            return "stale"
+        if any(arg.startswith("--type=") for arg in identity.args[1:]):
+            return "stale"
+        marker_flags = {"--ozone-platform=x11", "--new-window", "--skip-welcome", "--skip-release-notes"}
+        if (can_pin and identity.executable == code.resolve() and actual_profile == profile.resolve()
+                and identity.session_leader and marker_flags.issubset(identity.args)):
+            return "embedded"
+        if actual_profile == profile.resolve():
+            if can_pin and legacy_profile_peer(pid, profile, birth):
+                return "embedded"
+            return "busy"
+    if can_pin and legacy_profile_peer(pid, profile, birth):
+        return "embedded"
+    return "unknown"
 
 class ProfileBusy(RuntimeError):
     def __init__(self, profile, pid, state, start_ticks=None):
         self.profile, self.pid = profile, pid
-        identity = process_identity(pid) if state == "embedded" and start_ticks is None else None
-        self.start_ticks = start_ticks if start_ticks is not None else (identity.start_ticks if identity else None)
+        birth = process_birth(pid) if state == "embedded" and start_ticks is None else None
+        self.start_ticks = start_ticks if start_ticks is not None else (birth.start_ticks if birth else None)
         self.can_stop = state == "embedded" and bool(self.start_ticks)
         if self.can_stop:
             message = f"An existing process owns the embedded profile (PID {pid}). Stop the old embedded editor or open a recovery profile."
@@ -282,9 +410,9 @@ async def stop_old_embedded_editor(profile, expected_pid, expected_start=None, *
             check_profile_owner(profile, code)
             return
         def same_owner():
-            identity = process_identity(expected_pid)
-            return (identity is not None and expected_start is not None
-                    and identity.start_ticks == expected_start
+            birth = process_birth(expected_pid)
+            return (birth is not None and expected_start is not None
+                    and birth.start_ticks == expected_start
                     and lock_owner_state(expected_pid, profile, code) == "embedded")
         if live_owners != {expected_pid} or not same_owner():
             raise RuntimeError("The profile owner changed or cannot be verified. No process was stopped; reopen to inspect again.")
@@ -531,6 +659,10 @@ class NativeVscodeSession:
             editor_env = software_editor_environment(env) if software else env
             self.editor = await self._spawn("Microsoft Code", *args, cwd=str(workspace), env=editor_env)
             self.editor_started = time.monotonic()
+            try:
+                remember_owner(profile, code, self.editor.pid)
+            except (OSError, ValueError):
+                runtime_logs.record("vscode-native", "Could not record embedded process ownership; legacy verification remains available", level="WARNING")
             return self
         except BaseException:
             await self.close()

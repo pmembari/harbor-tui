@@ -297,7 +297,7 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
         pytest.skip("requires installed Microsoft VS Code and private Xvnc display")
     import json
     from tui_platform.desktop.vscode_session import (NativeVscodeSession, microsoft_code,
-        lock_owner_state, process_identity, stop_old_embedded_editor)
+        lock_owner_state, process_birth, remember_owner, stop_old_embedded_editor)
     from tui_platform.desktop.vscode_view import KEYS, MODIFIERS
     from tui_platform.shared import runtime_logs
     # Reproduce an invalid parent bus and IDE's inherited CLI routing data.
@@ -341,6 +341,11 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
             assert any(item.is_socket() for item in private_runtime.glob("*-main.sock"))
             assert (profile / "code.lock").read_text().strip() == str(session.editor.pid)
             assert lock_owner_state(session.editor.pid, profile, microsoft_code()) == "embedded"
+            # Legacy releases had no owner marker: confirm real socket peer
+            # credentials identify the same Code process even with hidden argv.
+            (profile / ".tui-platform-owner.json").unlink()
+            assert lock_owner_state(session.editor.pid, profile, microsoft_code()) == "embedded"
+            remember_owner(profile, microsoft_code(), session.editor.pid)
             # A second AppView cannot stop a live editor whose TUI owns the flock.
             with pytest.raises(RuntimeError, match="Another TUI session"):
                 await stop_old_embedded_editor(profile, session.editor.pid)
@@ -406,7 +411,7 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
             pid = restarted.editor.pid
             restarted.profile_lock.close()
             restarted.profile_lock = None
-            await stop_old_embedded_editor(profile, pid, process_identity(pid).start_ticks)
+            await stop_old_embedded_editor(profile, pid, process_birth(pid).start_ticks)
             assert not (profile / "code.lock").exists()
             assert "native-editor-save" in target.read_text()
         finally:
@@ -655,3 +660,17 @@ def test_confirmation_rejects_recycled_pid_even_if_profile_matches(tmp_path, mon
         open_fd.assert_not_called()
         send.assert_not_called()
     assert (tmp_path / "code.lock").read_text() == "12345"
+
+
+def test_ownership_marker_verifies_hidden_electron_argv(tmp_path, monkeypatch):
+    from tui_platform.desktop import vscode_session as session
+    code = Path("/usr/share/code/code")
+    birth = session.ProcessBirth(123456, True, True, "code")
+    monkeypatch.setattr(session, "process_birth", lambda pid: birth)
+    monkeypatch.setattr(session, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(session, "process_identity", lambda pid: None)
+    monkeypatch.setattr(session, "boot_identity", lambda: "test-boot")
+    session.remember_owner(tmp_path, code, 12345)
+    assert session.lock_owner_state(12345, tmp_path, code) == "embedded"
+    monkeypatch.setattr(session, "process_birth", lambda pid: session.ProcessBirth(123457, True, True, "code"))
+    assert session.lock_owner_state(12345, tmp_path, code) == "unknown"
