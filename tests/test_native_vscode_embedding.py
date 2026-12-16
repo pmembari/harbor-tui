@@ -290,7 +290,7 @@ def test_catalog_intercepts_only_microsoft_vscode_and_preserves_session():
     asyncio.run(scenario())
 
 
-def test_live_microsoft_vscode_input_and_file_save(tmp_path):
+def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
     """Opt-in: actual Microsoft Linux package, Xvnc and Openbox, no Kitty/GPU claim."""
     import pytest
     if os.environ.get("TUI_NATIVE_VSCODE_LIVE") != "1":
@@ -298,6 +298,11 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path):
     import json
     from tui_platform.desktop.vscode_session import NativeVscodeSession
     from tui_platform.desktop.vscode_view import KEYS, MODIFIERS
+    from tui_platform.shared import runtime_logs
+    # Reproduce an invalid parent bus and IDE's inherited CLI routing data.
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "invalid:parent")
+    monkeypatch.setenv("VSCODE_IPC_HOOK_CLI", "/nonexistent-parent-code.sock")
+    runtime_logs.clear()
 
     async def scenario():
         workspace = tmp_path / "workspace"
@@ -327,10 +332,20 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path):
             assert client.frames > 0 and session.editor.returncode is None
             assert session.bus.returncode is None
             assert (Path(session.directory.name) / "bus.sock").is_socket()
-            # Verify the actual Electron process got a usable private bus.
-            environ = Path(f"/proc/{session.editor.pid}/environ").read_bytes()
-            assert b"DBUS_SESSION_BUS_ADDRESS=unix:path=" in environ
-            assert str(Path(session.directory.name) / "bus.sock").encode() in environ
+            # Exercise the actual private socket and EXTERNAL authentication.
+            # Electron can zero /proc/PID/environ, so do not read its memory.
+            reader, writer = await asyncio.open_unix_connection(
+                str(Path(session.directory.name) / "bus.sock"))
+            try:
+                identity = str(os.getuid()).encode().hex().encode()
+                writer.write(b"\0AUTH EXTERNAL " + identity + b"\r\n")
+                await writer.drain()
+                assert (await asyncio.wait_for(reader.readline(), 2)).startswith(b"OK ")
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            assert not any("Could not parse server address" in entry["message"]
+                           for entry in runtime_logs.snapshot(source="Microsoft VS Code"))
             # Select the known fixture by the editor's real Quick Open action.
             client.chord([MODIFIERS["ctrl"], ord("p")])
             await asyncio.sleep(.6)
