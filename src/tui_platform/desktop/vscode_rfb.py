@@ -224,8 +224,23 @@ def kitty_command(options, payload=""):
     return "\x1b_G" + options + ";" + payload + "\x1b\\"
 
 
+# Kitty's documented row/column combining marks, first 24 (our largest tile
+# dimension). The placeholder's foreground RGB encodes its 24-bit image ID.
+_PLACEHOLDER = "\U0010eeee"
+_COORD_MARKS = tuple(chr(value) for value in (
+    0x0305, 0x030d, 0x030e, 0x0310, 0x0312, 0x033d, 0x033e, 0x033f,
+    0x0346, 0x034a, 0x034b, 0x034c, 0x0350, 0x0351, 0x0352, 0x0357,
+    0x035b, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367, 0x0368, 0x0369,
+))
+
+
 class KittyTiles:
-    """Private raw RGBA SHM uploads, replacing only changed cell-aligned tiles."""
+    """Raw SHM uploads with virtual placements owned by the Textual cells.
+
+    Pixel changes reuse stable IDs; Textual redraws placeholder characters
+    like ordinary styled text. No cursor-positioned images can be erased by
+    a toolbar repaint, tooltip, or scroll operation.
+    """
     TILE_COLS = 24
     TILE_ROWS = 12
 
@@ -249,8 +264,15 @@ class KittyTiles:
         if len(self.pending) > 160:
             raise RuntimeError("Kitty shared-memory graphics backlog exceeded")
 
-    def upload(self, key, pixels, width, height, x, y, cols, rows):
-        image_id = self.ids.setdefault(key, secrets.randbelow(0xFFFFFFFE) + 1)
+    def upload(self, key, pixels, width, height, cols, rows):
+        image_id = self.ids.get(key)
+        if image_id is None:
+            # Use high 24-bit IDs to avoid the usual small sequential image
+            # IDs used by the app catalogue and other rich image widgets.
+            image_id = 0x100000 + secrets.randbelow(0xF00000)
+            while image_id in self.ids.values():
+                image_id = 0x100000 + secrets.randbelow(0xF00000)
+            self.ids[key] = image_id
         name = "tui-vscode-" + secrets.token_hex(16)
         path = self.shm_dir / name
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -262,8 +284,11 @@ class KittyTiles:
             self.pending[path] = time.monotonic()
             payload = base64.b64encode(("/" + name).encode("ascii")).decode("ascii")
             command = kitty_command(
-                f"a=T,t=s,f=32,s={width},v={height},i={image_id},p=1,c={cols},r={rows},C=1,q=2", payload)
-            self.write(f"\x1b7\x1b[{y + 1};{x + 1}H" + command + "\x1b8")
+                f"a=T,t=s,f=32,s={width},v={height},i={image_id},p=1,U=1,c={cols},r={rows},C=1,q=2", payload)
+            # Virtual placements are not attached to the terminal cursor.
+            # Re-uploading an ID replaces the image/virtual placement while
+            # the already-painted placeholder cells keep referring to it.
+            self.write(command)
         except BaseException:
             self.pending.pop(path, None)
             path.unlink(missing_ok=True)
@@ -276,13 +301,16 @@ class KittyTiles:
         self.reap()
         gx, gy, cols, rows, cw, ch = geometry
         if (frame.width, frame.height) != (cols * cw, rows * ch):
-            return
-        if self.geometry != geometry:
+            return False
+        # A pure position change is handled by the compositor, not by
+        # moving graphics or uploading pixels again.
+        layout_changed = self.geometry is None or self.geometry[2:] != geometry[2:]
+        if layout_changed:
             self.clear()
-            self.geometry = geometry
             dirty = [(0, 0, frame.width, frame.height)]
+        self.geometry = geometry
         if not dirty:
-            return
+            return layout_changed
         start = time.perf_counter()
         tw, th = self.TILE_COLS * cw, self.TILE_ROWS * ch
         keys = set()
@@ -294,9 +322,29 @@ class KittyTiles:
         for tx, ty in sorted(keys):
             x, y = tx * tw, ty * th
             w, h = min(tw, frame.width - x), min(th, frame.height - y)
-            self.upload((tx, ty), frame.tile(x, y, w, h), w, h,
-                        gx + x // cw, gy + y // ch, w // cw, h // ch)
+            self.upload((tx, ty), frame.tile(x, y, w, h), w, h, w // cw, h // ch)
         self.upload_ms.append((time.perf_counter() - start) * 1000)
+        return layout_changed
+
+    def placeholder_runs(self, row, width):
+        """Yield (text, image ID or None) for one compositor-owned cell row."""
+        if self.geometry is None or row < 0 or row >= self.geometry[3]:
+            if width:
+                yield " " * width, None
+            return
+        cols = min(width, self.geometry[2])
+        ty, local_y = divmod(row, self.TILE_ROWS)
+        for start in range(0, cols, self.TILE_COLS):
+            tx = start // self.TILE_COLS
+            count = min(self.TILE_COLS, cols - start)
+            image_id = self.ids.get((tx, ty))
+            if image_id is None:
+                yield " " * count, None
+                continue
+            prefix = _PLACEHOLDER + _COORD_MARKS[local_y]
+            yield "".join(prefix + _COORD_MARKS[col] for col in range(count)), image_id
+        if width > cols:
+            yield " " * (width - cols), None
 
     def clear(self):
         for image_id in self.ids.values():

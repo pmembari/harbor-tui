@@ -9,6 +9,9 @@ import struct
 import termios
 from ..shared import runtime_logs
 
+from rich.segment import Segment
+from rich.style import Style
+from textual.strip import Strip
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -108,13 +111,37 @@ class NativeVscodeSurface(Static, can_focus=True):
         # Serialize terminal output through Textual's own driver queue.
         self.app._driver.write(data)
 
+    def render_line(self, y):
+        # The graphics IDs are encoded in normal cell foreground colors.
+        # Let Textual's compositor repaint/crop them, rather than issuing
+        # out-of-band screen-positioned placements.
+        width = self.size.width
+        if not self.active or self.tiles is None:
+            return Strip.blank(width, self.rich_style)
+        segments = [
+            Segment(text, self.rich_style + Style(color=f"#{image_id:06x}")
+                    if image_id is not None else self.rich_style)
+            for text, image_id in self.tiles.placeholder_runs(y, width)
+        ]
+        return Strip(segments, width)
+
+    def paint_frame(self, frame, dirty, geometry):
+        if self.tiles.render(frame, dirty, geometry):
+            # IDs/layout changed, not merely pixels. Only then invalidate the
+            # widget's cached placeholder lines; ordinary damage is GPU-only.
+            self.refresh()
+
+    def clear_tiles(self):
+        if self.tiles and self.tiles.ids:
+            self.tiles.clear()
+            self.refresh()
+
     def set_active(self, active):
         previously_active = self.active
         self.active = active
         if not active:
             self._release_buttons()
-            if self.tiles:
-                self.tiles.clear()
+            self.clear_tiles()
             self._wake.clear()
             return
         if previously_active:
@@ -126,11 +153,9 @@ class NativeVscodeSurface(Static, can_focus=True):
         self.focus()
 
     def uncovered(self):
-        # Native graphics are explicitly removed while an in-place overlay
-        # or a different Textual screen covers the application surface.
-        return (self.active and self.screen is self.app.screen and
-                not len(self.app.query("ContextActions")) and
-                not len(self.app.query("InformationPanel")))
+        # In-place overlays now occlude placeholder cells through Textual's
+        # compositor. They do not invalidate the entire framebuffer.
+        return self.active and self.screen is self.app.screen
 
     def on_mount(self):
         self.set_interval(.10, self.refresh_geometry)
@@ -141,8 +166,7 @@ class NativeVscodeSurface(Static, can_focus=True):
             return
         try:
             if not self.uncovered():
-                if self.tiles.ids:
-                    self.tiles.clear()
+                self.clear_tiles()
                 return
             geometry = self.geometry()
             if geometry is None:
@@ -151,13 +175,12 @@ class NativeVscodeSurface(Static, can_focus=True):
             client = self.session.client
             wanted = (cols * cw, rows * ch)
             if wanted != (client.frame.width, client.frame.height):
-                if self.tiles.ids:
-                    self.tiles.clear()
+                self.clear_tiles()
                 if self._requested_size != wanted and client.resize(*wanted):
                     self._requested_size = wanted
                 return
             self._requested_size = None
-            self.tiles.render(client.frame, [], geometry)
+            self.paint_frame(client.frame, [], geometry)
         except (OSError, RuntimeError, ValueError) as exc:
             message = runtime_logs.record_exception("vscode-native", "refreshing viewport", exc)
             self.status(f"Rendering unavailable: {message} · See Logs")
@@ -193,7 +216,7 @@ class NativeVscodeSurface(Static, can_focus=True):
                     geometry = self.geometry()
                     if geometry:
                         phase = "uploading Kitty graphics"
-                        self.tiles.render(client.frame, dirty, geometry)
+                        self.paint_frame(client.frame, dirty, geometry)
                 # No capture requests while hidden; editor, terminals and
                 # files remain live in the same native process.
                 await self._wake.wait()
@@ -214,6 +237,8 @@ class NativeVscodeSurface(Static, can_focus=True):
                 runtime_logs.record_exception("vscode-native", "removing Kitty graphics", exc)
             finally:
                 self.tiles = None
+                if self.is_mounted:
+                    self.refresh()
             try:
                 if self.session:
                     await self.session.close()

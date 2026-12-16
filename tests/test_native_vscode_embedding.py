@@ -32,15 +32,44 @@ def test_kitty_tiles_only_upload_damaged_cells(tmp_path):
     tiles = KittyTiles(sink, shm_dir=tmp_path)
     frame = Framebuffer(480, 240)
     geometry = (4, 7, 48, 24, 10, 10)
-    tiles.render(frame, [(0, 0, 480, 240)], geometry)
+    assert tiles.render(frame, [(0, 0, 480, 240)], geometry)
     assert tiles.uploads == 4
+    assert all("U=1" in command and "\x1b[" not in command for command in commands)
+    initial_ids = dict(tiles.ids)
     first = tiles.bytes_uploaded
-    tiles.render(frame, [(1, 1, 1, 1)], geometry)
+    assert not tiles.render(frame, [(1, 1, 1, 1)], geometry)
+    assert tiles.ids == initial_ids
+    assert tiles.uploads == 5
+    # Moving the AppView is ordinary Textual composition, not new pixels.
+    assert not tiles.render(frame, [], (5, 9, *geometry[2:]))
     assert tiles.uploads == 5
     assert tiles.bytes_uploaded - first == 240 * 120 * 4
     tiles.clear()
     assert len([c for c in commands if "a=d,d=I" in c]) == 4
     assert not tiles.ids
+
+
+def test_virtual_placeholder_rows_cover_every_cell_and_partial_tiles(tmp_path):
+    from rich.cells import cell_len
+
+    def sink(command):
+        if "a=T" in command:
+            name = base64.b64decode(command.split(";", 1)[1].split("\x1b", 1)[0]).decode()
+            (tmp_path / name.lstrip("/")).unlink()
+
+    tiles = KittyTiles(sink, shm_dir=tmp_path)
+    frame = Framebuffer(250, 130)
+    assert tiles.render(frame, [], (0, 0, 25, 13, 10, 10))
+    assert len(tiles.ids) == 4
+    for y in range(13):
+        runs = list(tiles.placeholder_runs(y, 25))
+        assert [cell_len(text) for text, _ in runs] == [24, 1]
+        assert [image_id for _, image_id in runs] == [tiles.ids[(0, y // 12)], tiles.ids[(1, y // 12)]]
+        assert sum(text.count("\U0010eeee") for text, _ in runs) == 25
+    assert list(tiles.placeholder_runs(0, 25))[0][0][:3] == "\U0010eeee\u0305\u0305"
+    assert list(tiles.placeholder_runs(12, 25))[0][0][:3] == "\U0010eeee\u0305\u0305"
+    tiles.clear()
+    assert list(tiles.placeholder_runs(0, 25)) == [(" " * 25, None)]
 
 
 async def synthetic_benchmark(path, iterations=240):

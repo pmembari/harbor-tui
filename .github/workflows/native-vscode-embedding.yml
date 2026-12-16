@@ -10,6 +10,7 @@ on:
       - 'tests/test_vscode_dependencies.py'
       - 'tests/test_runtime_logs.py'
       - 'tests/kitty_native_smoke.py'
+      - 'tests/kitty_tile_repaint_smoke.py'
       - 'src/tui_platform/shared/runtime_logs.py'
       - 'src/tui_platform/shared/information_panel.py'
       - '.github/workflows/native-vscode-embedding.yml'
@@ -51,5 +52,13 @@ jobs:
         run: |
           result="$RUNNER_TEMP/kitty-smoke.json"
           timeout 90s xvfb-run -a -s '-screen 0 1280x1024x24' kitty --config NONE -o linux_display_server=x11 -o shell_integration=disabled -o initial_window_width=1000 -o initial_window_height=750 -o confirm_os_window_close=0 python tests/kitty_native_smoke.py "$result"
+          cat "$result"
+          python -c 'import json,sys; assert json.load(open(sys.argv[1]))["ok"]' "$result"
+      - name: Verify every tile survives actual Kitty repaint and overlay
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          result="$RUNNER_TEMP/kitty-repaint.json"
+          timeout 75s xvfb-run -a -s '-screen 0 1280x1024x24' kitty --config NONE -o linux_display_server=x11 -o shell_integration=disabled -o initial_window_width=1000 -o initial_window_height=750 -o confirm_os_window_close=0 python tests/kitty_tile_repaint_smoke.py "$result"
           cat "$result"
           python -c 'import json,sys; assert json.load(open(sys.argv[1]))["ok"]' "$result"

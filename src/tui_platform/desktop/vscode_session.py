@@ -170,8 +170,9 @@ class NativeVscodeSession:
             config = private / "openbox.xml"
             config.write_text("""<?xml version="1.0"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
-  <applications><application class="Code" type="normal">
+  <applications><application class="*" type="normal">
     <decor>no</decor><maximized>yes</maximized>
+    <position force="yes"><x>0</x><y>0</y></position>
   </application></applications>
 </openbox_config>""")
             self.wm = await self._spawn("Openbox", wm, "--config-file", str(config),
