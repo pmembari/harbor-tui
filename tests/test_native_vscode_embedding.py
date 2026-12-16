@@ -302,6 +302,9 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
     # Reproduce an invalid parent bus and IDE's inherited CLI routing data.
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "invalid:parent")
     monkeypatch.setenv("VSCODE_IPC_HOOK_CLI", "/nonexistent-parent-code.sock")
+    host_runtime = tmp_path / "host-runtime"
+    host_runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host_runtime))
     runtime_logs.clear()
 
     async def scenario():
@@ -332,6 +335,11 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
             assert client.frames > 0 and session.editor.returncode is None
             assert session.bus.returncode is None
             assert (Path(session.directory.name) / "bus.sock").is_socket()
+            private_runtime = Path(session.directory.name) / "runtime"
+            assert private_runtime.stat().st_mode & 0o777 == 0o700
+            assert any(item.is_socket() for item in private_runtime.glob("*-main.sock"))
+            assert (profile / "code.lock").read_text().strip() == str(session.editor.pid)
+            assert not list(host_runtime.glob("*-main.sock"))
             # Exercise the actual private socket and EXTERNAL authentication.
             # Electron can zero /proc/PID/environ, so do not read its memory.
             reader, writer = await asyncio.open_unix_connection(
@@ -379,11 +387,12 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
             await session.close()
         # A persistent profile must reopen rather than hand off to another
         # window or exit immediately when the previous embedded session ends.
-        restarted = await NativeVscodeSession.start(workspace, 1280, 720, profile=profile)
+        restarted = await NativeVscodeSession.start(workspace, 1280, 720, profile=profile, software=True)
         try:
             await asyncio.sleep(5)
             assert restarted.editor.returncode is None
             assert restarted.bus.returncode is None
+            assert any(item.is_socket() for item in (Path(restarted.directory.name) / "runtime").glob("*-main.sock"))
             assert (settings / "settings.json").is_file()
             assert "native-editor-save" in target.read_text()
         finally:
@@ -406,6 +415,8 @@ def test_private_environment_does_not_inherit_desktop_or_editor_routing(monkeypa
     assert "parent-value" not in env.values()
     assert env["DISPLAY"] == ":987"
     assert env["XDG_SESSION_TYPE"] == "x11"
+    assert env["XDG_RUNTIME_DIR"] == str(tmp_path / "runtime")
+    assert env["ELECTRON_NO_ATTACH_CONSOLE"] == "1"
     assert os.environ["VSCODE_PORTABLE"] == "parent-value"
 
 
@@ -454,4 +465,74 @@ def test_editor_exit_detected_without_frame_or_wake():
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
+    asyncio.run(scenario())
+
+
+def test_code_own_lock_is_checked_without_killing_processes(tmp_path, monkeypatch):
+    from pathlib import Path
+    from tui_platform.desktop import vscode_session
+    import pytest
+    lock = tmp_path / "code.lock"
+    lock.write_text(str(os.getpid()))
+    current = Path("/proc/self/exe").resolve()
+    with pytest.raises(RuntimeError, match="existing process"):
+        vscode_session.check_code_lock(tmp_path, current)
+    assert lock.is_file()
+    monkeypatch.setattr(vscode_session, "pid_alive", lambda pid: False)
+    vscode_session.check_code_lock(tmp_path, current)
+    assert not lock.exists()
+    lock.write_text("invalid")
+    with pytest.raises(RuntimeError, match="unrecognized owner"):
+        vscode_session.check_code_lock(tmp_path, current)
+    assert lock.read_text() == "invalid"
+
+
+def test_recovery_and_software_flags_are_session_only(tmp_path, monkeypatch):
+    from tui_platform.desktop import vscode_session as session
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    persistent = session.default_profile()
+    recovery = session.default_profile(True)
+    assert recovery != persistent
+    normal = session.editor_command(Path("/usr/share/code/code"), persistent, tmp_path)
+    safe = session.editor_command(Path("/usr/share/code/code"), persistent, tmp_path, software=True)
+    rescue = session.editor_command(Path("/usr/share/code/code"), recovery, tmp_path, software=True, recovery=True)
+    assert "--disable-gpu" not in normal
+    assert "--disable-gpu" in safe and "--disable-extensions" not in safe
+    assert str(persistent) in safe and str(recovery) in rescue
+    assert "--disable-extensions" in rescue
+    env = {"LD_LIBRARY_PATH": "/conda/lib", "PATH": "/conda/bin:/usr/bin", "DISPLAY": ":1"}
+    result = session.software_editor_environment(env)
+    assert "LD_LIBRARY_PATH" not in result and result["LIBGL_ALWAYS_SOFTWARE"] == "1"
+    assert result["PATH"] == env["PATH"] and env["LD_LIBRARY_PATH"] == "/conda/lib"
+
+
+def test_early_exit_retries_same_profile_once_with_software_graphics():
+    from unittest.mock import patch, AsyncMock
+    from types import SimpleNamespace
+    from tui_platform.workspace import PlatformWorkspace
+    from tui_platform.desktop.vscode_view import NativeVscodeSurface
+    from tui_platform.desktop.vscode_session import EditorExited
+
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test(size=(150, 45)) as pilot:
+            surface = app.query_one(NativeVscodeSurface)
+            first = SimpleNamespace(client=SimpleNamespace(
+                request=lambda *_: None, update=AsyncMock(side_effect=asyncio.TimeoutError)),
+                watch_editor_exit=AsyncMock(return_value=EditorExited(0, 1.4)),
+                close=AsyncMock(), software=False, recovery=False)
+            with patch.object(surface, "geometry", return_value=(0, 0, 100, 25, 10, 20)), \
+                    patch("tui_platform.desktop.vscode_view.NativeVscodeSession.start",
+                          new=AsyncMock(side_effect=[first, RuntimeError("second failure")])) as start:
+                app.open_microsoft_vscode()
+                for _ in range(50):
+                    await pilot.pause(.05)
+                    if surface._worker is None and start.await_count:
+                        break
+                assert start.await_count == 2
+                assert start.await_args_list[0].kwargs == {"software": False, "recovery": False}
+                assert start.await_args_list[1].kwargs == {"software": True, "recovery": False}
+                first.close.assert_awaited_once()
+                assert app.query_one("#native-vscode-recovery").display
+                assert app.query_one("#native-vscode-retry").display
     asyncio.run(scenario())

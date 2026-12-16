@@ -90,6 +90,8 @@ class NativeVscodeSurface(Static, can_focus=True):
         self._worker = None
         self._requested_size = None
         self._buttons = 0
+        self._recovery_requested = False
+        self._user_interacted = False
 
     @property
     def accepting_input(self):
@@ -186,12 +188,32 @@ class NativeVscodeSurface(Static, can_focus=True):
             self.status(f"Rendering unavailable: {message} · See Logs")
             self.set_active(False)
 
+    async def close_attempt(self, watcher):
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+        try:
+            if self.tiles:
+                self.tiles.close()
+        except Exception as exc:
+            runtime_logs.record_exception("vscode-native", "removing Kitty graphics", exc)
+        finally:
+            self.tiles = None
+            if self.is_mounted:
+                self.refresh()
+        session, self.session = self.session, None
+        if session:
+            await session.close()
+
     async def run_editor(self):
         phase = "measuring Kitty viewport"
-        watcher = None
         retry = self.parent.query_one("#native-vscode-retry", Button)
-        retry.display = False
+        recovery_button = self.parent.query_one("#native-vscode-recovery", Button)
+        recovery = self._recovery_requested
+        self._recovery_requested = False
+        retry.display = recovery_button.display = False
         self.parent.query_one("#native-vscode-install", Button).display = False
+        self._user_interacted = False
         try:
             self.status("Starting installed Microsoft VS Code on a private display…")
             for _ in range(40):
@@ -201,70 +223,67 @@ class NativeVscodeSurface(Static, can_focus=True):
                 await asyncio.sleep(.05)
             else:
                 raise RuntimeError("The AppView has no usable rendering area")
-            _, _, cols, rows, cw, ch = geometry
-            self.tiles = KittyTiles(self.write)
-            runtime_logs.record("vscode-native", f"AppView geometry: {cols}x{rows} cells, {cols*cw}x{rows*ch} pixels")
-            phase = "starting the private Microsoft VS Code session"
-            self.session = await NativeVscodeSession.start(Path.cwd(), cols * cw, rows * ch)
-            watcher = asyncio.create_task(self.session.watch_editor_exit())
-            client = self.session.client
-            client.clipboard = self.copy_from_editor
-            self.status("Microsoft VS Code · Private local renderer")
-            runtime_logs.record("vscode-native", "Private editor connected to local framebuffer")
-            client.request(False)
-            while True:
-                phase = "receiving framebuffer updates"
-                dirty = await editor_or(client.update(), watcher)
-                if self.active and self.uncovered():
-                    geometry = self.geometry()
-                    if geometry:
-                        phase = "uploading Kitty graphics"
-                        self.paint_frame(client.frame, dirty, geometry)
-                # No capture requests while hidden; editor, terminals and
-                # files remain live in the same native process.
-                if not self._wake.is_set():
-                    await editor_or(self._wake.wait(), watcher)
-                client.request(True)
+            # A startup-only retry uses the same profile and all extensions.
+            # Recovery mode is an explicit, separate-profile diagnostic action.
+            for software in ((True,) if recovery else (False, True)):
+                if software and not recovery and not self.active:
+                    return
+                watcher = None
+                try:
+                    _, _, cols, rows, cw, ch = self.geometry() or geometry
+                    self.tiles = KittyTiles(self.write)
+                    runtime_logs.record("vscode-native", f"AppView geometry: {cols}x{rows} cells, {cols*cw}x{rows*ch} pixels")
+                    phase = "starting the private Microsoft VS Code session"
+                    self.session = await NativeVscodeSession.start(
+                        Path.cwd(), cols * cw, rows * ch, software=software, recovery=recovery)
+                    watcher = asyncio.create_task(self.session.watch_editor_exit())
+                    client = self.session.client
+                    client.clipboard = self.copy_from_editor
+                    self.status("Microsoft VS Code · " + ("Recovery profile (extensions disabled)" if recovery else
+                                 "Software graphics" if software else "Private local renderer"))
+                    runtime_logs.record("vscode-native", "Private editor connected to local framebuffer")
+                    client.request(False)
+                    while True:
+                        phase = "receiving framebuffer updates"
+                        dirty = await editor_or(client.update(), watcher)
+                        if self.active and self.uncovered():
+                            current = self.geometry()
+                            if current:
+                                phase = "uploading Kitty graphics"
+                                self.paint_frame(client.frame, dirty, current)
+                        if not self._wake.is_set():
+                            await editor_or(self._wake.wait(), watcher)
+                        client.request(True)
+                except EditorExited as exc:
+                    if not software and self.active and not self._user_interacted and exc.elapsed < 5:
+                        runtime_logs.record("vscode-native", str(exc) + " · retrying once with software graphics", level="WARNING")
+                        self.status("Editor exited during startup · Retrying with software graphics…")
+                        continue
+                    raise
+                finally:
+                    await self.close_attempt(watcher)
         except asyncio.CancelledError:
             raise
         except RendererDependenciesMissing as exc:
             runtime_logs.record_exception("vscode-native", phase, exc)
             self.parent.show_install_action()
         except EditorExited as exc:
-            if exc.code == 0 and exc.elapsed >= 10:
+            if exc.code == 0 and (exc.elapsed >= 10 or self._user_interacted):
                 runtime_logs.record("vscode-native", str(exc))
                 self.status("Microsoft VS Code closed (exit 0) · Reopen editor")
             else:
                 runtime_logs.record_exception("vscode-native", "monitoring editor process", exc)
-                hint = " during startup; check profile ownership and Logs" if exc.code == 0 else " · See Logs"
-                self.status(str(exc) + hint)
+                self.status(str(exc) + " · See Logs or open a separate recovery profile")
+                recovery_button.display = not recovery
             retry.display = True
         except Exception as exc:
             message = runtime_logs.record_exception("vscode-native", phase, exc)
-            self.status(f"Microsoft VS Code: {type(exc).__name__}: {message[:180]} · See Logs")
+            self.status(f"Microsoft VS Code: {type(exc).__name__}: {message[:140]} · See Logs")
             retry.display = True
+            recovery_button.display = not recovery
         finally:
-            if watcher is not None:
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
-            try:
-                if self.tiles:
-                    self.tiles.close()
-            except Exception as exc:
-                runtime_logs.record_exception("vscode-native", "removing Kitty graphics", exc)
-            finally:
-                self.tiles = None
-                if self.is_mounted:
-                    self.refresh()
-            try:
-                if self.session:
-                    await self.session.close()
-            except Exception as exc:
-                runtime_logs.record_exception("vscode-native", "closing private editor", exc)
-            finally:
-                self.session = None
-                self.active = False
-                self._worker = None
+            self.active = False
+            self._worker = None
 
     def metrics(self):
         if not self.accepting_input:
@@ -274,7 +293,8 @@ class NativeVscodeSurface(Static, can_focus=True):
         fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 and times[-1] > times[0] else 0
         latency = client.input_latencies_ms
         latency_label = f" · input→damage {latency[-1]:.1f} ms (not display latency)" if latency else ""
-        self.status(f"Microsoft VS Code · {fps:.1f} changed frames/s" + latency_label)
+        mode = " · Recovery profile (extensions disabled)" if self.session.recovery else " · Software graphics" if self.session.software else ""
+        self.status(f"Microsoft VS Code{mode} · {fps:.1f} changed frames/s" + latency_label)
 
     def copy_from_editor(self, text):
         if self.active and self.has_focus:
@@ -289,12 +309,14 @@ class NativeVscodeSurface(Static, can_focus=True):
             self.parent.action_back()
             return
         if self.accepting_input:
+            self._user_interacted = True
             self.session.client.chord(keysyms(event.key, event.character))
 
     def on_paste(self, event: events.Paste):
         if not self.accepting_input:
             return
         event.stop()
+        self._user_interacted = True
         try:
             self.session.client.paste(event.text)
         except UnicodeEncodeError:
@@ -327,6 +349,7 @@ class NativeVscodeSurface(Static, can_focus=True):
 
     def on_mouse_down(self, event: events.MouseDown):
         if self.accepting_input and event.button in (1, 2, 3):
+            self._user_interacted = True
             self.focus()
             self.capture_mouse()
             self._buttons |= 1 << (event.button - 1)
@@ -373,6 +396,7 @@ class NativeVscodePane(Vertical):
     NativeVscodePane Horizontal { height: 3; }
     #native-vscode-back { min-width: 16; }
     #native-vscode-retry { min-width: 16; display: none; }
+    #native-vscode-recovery { min-width: 22; display: none; }
     #native-vscode-install { min-width: 24; display: none; }
     #native-vscode-cancel-install { min-width: 17; display: none; }
     #native-vscode-install-progress { height: 1; display: none; }
@@ -388,6 +412,9 @@ class NativeVscodePane(Vertical):
         with Horizontal():
             yield Button("Back to Apps", id="native-vscode-back")
             yield Button("Reopen editor", id="native-vscode-retry", variant="primary")
+            recovery = Button("Recovery profile", id="native-vscode-recovery")
+            recovery.tooltip = "Open a separate profile with extensions disabled; the original profile is preserved."
+            yield recovery
             yield Button("Install dependencies", id="native-vscode-install", variant="primary")
             yield Button("Cancel install", id="native-vscode-cancel-install")
             yield Static("Microsoft Visual Studio Code", id="native-vscode-status", markup=False)
@@ -456,6 +483,12 @@ class NativeVscodePane(Vertical):
             event.stop()
             surface = self.query_one(NativeVscodeSurface)
             if surface._worker is None and self._installer is None:
+                surface.set_active(True)
+        elif event.button.id == "native-vscode-recovery":
+            event.stop()
+            surface = self.query_one(NativeVscodeSurface)
+            if surface._worker is None and self._installer is None:
+                surface._recovery_requested = True
                 surface.set_active(True)
         elif event.button.id == "native-vscode-install":
             event.stop()

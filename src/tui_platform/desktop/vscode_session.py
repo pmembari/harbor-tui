@@ -70,9 +70,113 @@ def private_environment(display, authority):
             "SESSION_MANAGER", "DBUS_SESSION_BUS_ADDRESS", "DESKTOP_STARTUP_ID",
         }:
             env.pop(name, None)
+    # Match the official CLI's launch environment without allowing its
+    # detached child to escape our process-group lifecycle.
+    for name in ("NODE_OPTIONS", "NODE_REPL_EXTERNAL_MODULE"):
+        value = env.pop(name, None)
+        if value is not None:
+            env["VSCODE_" + name] = value
     env.update(DISPLAY=display, XAUTHORITY=str(authority), XDG_SESSION_TYPE="x11",
-               GDK_BACKEND="x11", ELECTRON_OZONE_PLATFORM_HINT="x11", GTK_USE_PORTAL="0")
+               XDG_RUNTIME_DIR=str(Path(authority).parent / "runtime"),
+               GDK_BACKEND="x11", ELECTRON_OZONE_PLATFORM_HINT="x11", GTK_USE_PORTAL="0",
+               ELECTRON_NO_ATTACH_CONSOLE="1")
     return env
+
+
+def default_profile(recovery=False):
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return base / "tui-platform/native-vscode" / ("profile-recovery" if recovery else "profile")
+
+
+def installed_version(code):
+    try:
+        version = json.loads((code.parent / "resources/app/package.json").read_text()).get("version")
+        if isinstance(version, str) and len(version) <= 40 and all(c.isdigit() or c in ".-" for c in version):
+            return version
+    except (OSError, ValueError):
+        pass
+    return "unknown"
+
+
+def software_editor_environment(env):
+    # Conda and custom GL/Vulkan loaders can be incompatible with Xvnc.
+    # Only the fallback Electron launch drops those overrides; the normal
+    # launch and the host's shell/Kitty environment remain untouched.
+    result = dict(env)
+    for name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LIBGL_DRIVERS_PATH",
+                 "MESA_LOADER_DRIVER_OVERRIDE", "GBM_BACKEND", "__GLX_VENDOR_LIBRARY_NAME",
+                 "EGL_PLATFORM", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "GTK_PATH",
+                 "GIO_EXTRA_MODULES", "GI_TYPELIB_PATH"):
+        result.pop(name, None)
+    result["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    result["ELECTRON_ENABLE_LOGGING"] = "1"
+    return result
+
+
+def code_lock_pid(profile):
+    """Read only VS Code's small numeric lock, never arbitrary profile data."""
+    path = profile / "code.lock"
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("Embedded VS Code code.lock is not a regular file; use a recovery profile.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        raw = stream.read(32)
+    value = raw.strip()
+    if not value.isdigit() or len(value) > 10 or int(value) < 1:
+        raise RuntimeError("Embedded VS Code code.lock has an unrecognized owner; use a recovery profile.")
+    return int(value)
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError):
+        return True
+    # A zombie cannot own a listening socket or a working editor.
+    try:
+        state = (Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[0]
+        if state == "Z":
+            return False
+    except (OSError, IndexError):
+        pass
+    return True
+
+
+def check_code_lock(profile, code):
+    pid = code_lock_pid(profile)
+    if pid is None:
+        return
+    if pid_alive(pid):
+        # A stale PID may have been reused by a different executable. Never
+        # terminate it or infer ownership from a PID alone.
+        try:
+            executable = (Path("/proc") / str(pid) / "exe").resolve(strict=True)
+        except OSError:
+            executable = None
+        if executable is None or executable.name == "code" or executable == code.resolve():
+            raise RuntimeError("An existing process owns VS Code's code.lock. Close the old embedded session or open a separate recovery profile.")
+    # Only a dead PID (or proven unrelated executable) is stale. No settings,
+    # databases, other process, or socket targets are removed.
+    (profile / "code.lock").unlink()
+    runtime_logs.record("vscode-native", "Removed stale VS Code code.lock")
+
+
+def editor_command(code, profile, workspace, initial_file=None, *, software=False, recovery=False):
+    args = [str(code), "--ozone-platform=x11", "--new-window",
+            "--user-data-dir", str(profile), "--skip-welcome",
+            "--skip-release-notes", "--log", "debug"]
+    if software:
+        args.append("--disable-gpu")
+    if recovery:
+        args.append("--disable-extensions")
+    args.append(str(workspace))
+    if initial_file is not None:
+        args.append(str(initial_file))
+    return args
 
 
 def check_profile_owner(profile):
@@ -90,14 +194,8 @@ def check_profile_owner(profile):
     if not sep or host != socket.gethostname() or not pid_text.isdecimal() or int(pid_text) < 1:
         raise RuntimeError("Embedded VS Code profile has an unverifiable owner; close the owning editor and retry.")
     pid = int(pid_text)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        pass
-    except (PermissionError, OverflowError):
-        raise RuntimeError("Embedded VS Code profile owner cannot be verified; close the owning editor and retry.") from None
-    else:
-        raise RuntimeError("An existing process owns the embedded VS Code profile. Close the previous embedded session and retry; no desktop editor was stopped.")
+    if pid_alive(pid):
+        raise RuntimeError("An existing process owns the embedded VS Code profile. Close the previous embedded session or open a separate recovery profile; no desktop editor was stopped.")
     for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
         marker = profile / name
         if marker.is_symlink():
@@ -159,6 +257,9 @@ class NativeVscodeSession:
         self.editor = self.wm = self.display = self.bus = self.client = None
         self.editor_started = None
         self.directory = self.profile_lock = None
+        self.profile = None
+        self.claimed_profile = self.claimed_ipc = False
+        self.software = self.recovery = False
         self._log_tasks = []
 
     async def _spawn(self, component, *args, **kwargs):
@@ -175,7 +276,8 @@ class NativeVscodeSession:
         return process
 
     @classmethod
-    async def start(cls, workspace, width, height, *, profile=None, initial_file=None):
+    async def start(cls, workspace, width, height, *, profile=None, initial_file=None,
+                    software=False, recovery=False):
         checked_size(width, height)
         workspace = Path(workspace).resolve()
         if not workspace.is_dir():
@@ -183,20 +285,25 @@ class NativeVscodeSession:
         if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
             raise RuntimeError("Embedded Microsoft VS Code requires native host Kitty, not Docker")
         code = microsoft_code()
+        if (code.parent / "data").is_dir():
+            raise RuntimeError("Microsoft VS Code Portable Mode overrides isolated profiles. Use the installed standard desktop package.")
         renderer = renderer_paths()
         server, wm = renderer.server, renderer.wm
         runtime_logs.record("vscode-native", "Using " + ("user-local" if renderer.root else "host-installed") + " renderer dependencies")
         self = cls()
         try:
-            profile = Path(profile) if profile else Path(
-                os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-            ) / "tui-platform/native-vscode/profile"
+            profile = (Path(profile) if profile else default_profile(recovery)).resolve()
+            self.profile = profile
+            self.software, self.recovery = software, recovery
+            runtime_logs.record("vscode-native",
+                f"Microsoft VS Code {installed_version(code)} · {'software' if software else 'normal'} graphics · {'recovery' if recovery else 'persistent'} profile")
             profile.mkdir(parents=True, mode=0o700, exist_ok=True)
             self.profile_lock = (profile / ".tui-platform-lock").open("a")
             try:
                 fcntl.flock(self.profile_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("This embedded VS Code profile is already active") from None
+            check_code_lock(profile, code)
             check_profile_owner(profile)
             self.directory = tempfile.TemporaryDirectory(prefix="tui-code-")
             private = Path(self.directory.name)
@@ -206,6 +313,8 @@ class NativeVscodeSession:
             write_authority(authority, number)
             display = f":{number}"
             env = private_environment(display, authority)
+            Path(env["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
+            runtime_logs.record("vscode-native", "Private VS Code IPC runtime ready")
             # A local, authenticated bus prevents Chromium from attempting
             # desktop-session auto-launch or using an invalid inherited address.
             bus_socket = private / "bus.sock"
@@ -266,15 +375,13 @@ class NativeVscodeSession:
 </openbox_config>""")
             self.wm = await self._spawn("Openbox", wm, "--config-file", str(config),
                                         env=renderer.environment(env))
-            args = [str(code), "--ozone-platform=x11", "--new-window",
-                    "--user-data-dir", str(profile), "--skip-welcome",
-                    "--skip-release-notes", str(workspace)]
             if initial_file is not None:
                 initial_file = Path(initial_file).resolve()
                 if not initial_file.is_relative_to(workspace):
                     raise RuntimeError("Editor file must belong to the selected workspace")
-                args.append(str(initial_file))
-            self.editor = await self._spawn("Microsoft Code", *args, cwd=str(workspace), env=env)
+            args = editor_command(code, profile, workspace, initial_file, software=software, recovery=recovery)
+            editor_env = software_editor_environment(env) if software else env
+            self.editor = await self._spawn("Microsoft Code", *args, cwd=str(workspace), env=editor_env)
             self.editor_started = time.monotonic()
             return self
         except BaseException:
@@ -285,7 +392,21 @@ class NativeVscodeSession:
         # Process.returncode is updated by asyncio independently of stream
         # EOF: descendants may retain pipes, and an idle RFB read may block.
         while self.editor.returncode is None:
+            if self.profile is not None and not self.claimed_profile:
+                try:
+                    if code_lock_pid(self.profile) == self.editor.pid:
+                        self.claimed_profile = True
+                        runtime_logs.record("vscode-native", "Microsoft Code acquired its private main-process lock")
+                except (OSError, RuntimeError):
+                    pass  # The editor may be creating or removing the lock.
+            if self.directory is not None and not self.claimed_ipc:
+                runtime = Path(self.directory.name) / "runtime"
+                if any(path.is_socket() for path in runtime.glob("*-main.sock")):
+                    self.claimed_ipc = True
+                    runtime_logs.record("vscode-native", "Microsoft Code opened its private main IPC socket")
             await asyncio.sleep(.1)
+        if self.profile is not None:
+            runtime_logs.record("vscode-native", f"Exit diagnostics: main lock observed={self.claimed_profile}; private IPC observed={self.claimed_ipc}")
         return EditorExited(self.editor.returncode, time.monotonic() - self.editor_started)
 
     async def close(self):
