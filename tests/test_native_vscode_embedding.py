@@ -1,0 +1,244 @@
+"""Private framebuffer protocol, rendering throughput, and editor integration."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import os
+from pathlib import Path
+import statistics
+import struct
+import tempfile
+import time
+
+from tui_platform.desktop.vscode_rfb import Framebuffer, KittyTiles, RfbClient
+
+
+def test_dirty_rectangles_and_opaque_alpha():
+    frame = Framebuffer(32, 24)
+    frame.patch(3, 4, 2, 2, b"\x11\x22\x33\x00" * 4)
+    assert frame.tile(3, 4, 2, 2) == b"\x11\x22\x33\xff" * 4
+    assert frame.tile(0, 0, 1, 1) == b"\0" * 4
+
+
+def test_kitty_tiles_only_upload_damaged_cells(tmp_path):
+    commands = []
+    def sink(command):
+        commands.append(command)
+        if "a=T" in command:
+            name = base64.b64decode(command.split("\x1b_G", 1)[1].split(";", 1)[1].split("\x1b", 1)[0]).decode()
+            path = tmp_path / name.lstrip("/")
+            assert path.stat().st_mode & 0o777 == 0o600
+            path.unlink()  # simulate Kitty consuming the POSIX SHM object
+    tiles = KittyTiles(sink, shm_dir=tmp_path)
+    frame = Framebuffer(480, 240)
+    geometry = (4, 7, 48, 24, 10, 10)
+    tiles.render(frame, [(0, 0, 480, 240)], geometry)
+    assert tiles.uploads == 4
+    first = tiles.bytes_uploaded
+    tiles.render(frame, [(1, 1, 1, 1)], geometry)
+    assert tiles.uploads == 5
+    assert tiles.bytes_uploaded - first == 240 * 120 * 4
+    tiles.clear()
+    assert len([c for c in commands if "a=d,d=I" in c]) == 4
+    assert not tiles.ids
+
+
+async def synthetic_benchmark(path, iterations=240):
+    """Real Unix socket + raw RFB + SHM staging, with simulated GUI and Kitty."""
+    width, height = 1920, 1080
+    full = b"\x20\x30\x40\0" * (width * height)
+    rect = b"\x80\xa0\xc0\0" * (96 * 48)
+    seen_keys = []
+    async def server(reader, writer):
+        try:
+            writer.write(b"RFB 003.008\n")
+            assert await reader.readexactly(12) == b"RFB 003.008\n"
+            writer.write(b"\x01\x01")
+            assert await reader.readexactly(1) == b"\x01"
+            writer.write(b"\0" * 4)
+            assert await reader.readexactly(1) == b"\0"
+            writer.write(struct.pack(">HH", width, height) + bytes(16) +
+                         struct.pack(">I", 4) + b"test")
+            assert (await reader.readexactly(20))[0] == 0
+            assert (await reader.readexactly(16))[0] == 2
+            assert (await reader.readexactly(10))[0] == 3
+            writer.write(struct.pack(">BBHHHHHi", 0, 0, 1, 0, 0, width, height, 0) + full)
+            await writer.drain()
+            for _ in range(iterations):
+                down = await reader.readexactly(8)
+                up = await reader.readexactly(8)
+                seen_keys.append((down[1], up[1]))
+                assert (await reader.readexactly(10))[0] == 3
+                writer.write(struct.pack(">BBHHHHHi", 0, 0, 1, 0, 0, 96, 48, 0) + rect)
+                await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    socket_path = path / "rfb.sock"
+    listener = await asyncio.start_unix_server(server, path=socket_path)
+    client = await RfbClient.connect(socket_path)
+    def consume(command):
+        if "a=T" in command:
+            name = base64.b64decode(command.split("\x1b_G", 1)[1].split(";", 1)[1].split("\x1b", 1)[0]).decode()
+            (path / name.lstrip("/")).unlink()
+    tiles = KittyTiles(consume, shm_dir=path)
+    geometry = (0, 0, 192, 54, 10, 20)
+    try:
+        client.request(False)
+        tiles.render(client.frame, await client.update(), geometry)
+        started = time.perf_counter()
+        latency = []
+        initial_bytes = tiles.bytes_uploaded
+        for _ in range(iterations):
+            sent = time.perf_counter()
+            client.chord([ord("a")])
+            client.request(True)
+            dirty = await client.update()
+            tiles.render(client.frame, dirty, geometry)
+            latency.append((time.perf_counter() - sent) * 1000)
+        elapsed = time.perf_counter() - started
+        return {"updates": iterations, "updates_per_second": round(iterations / elapsed, 1),
+                "median_pipeline_ms": round(statistics.median(latency), 3),
+                "p95_pipeline_ms": round(sorted(latency)[int(.95 * (len(latency) - 1))], 3),
+                "dirty_upload_mib": round((tiles.bytes_uploaded - initial_bytes) / 2**20, 2),
+                "native_keys": len(seen_keys), "all_key_pairs_valid": all(pair == (1, 0) for pair in seen_keys)}
+    finally:
+        tiles.close()
+        await client.close()
+        listener.close()
+        await listener.wait_closed()
+
+
+def test_incremental_socket_and_shm_benchmark(tmp_path):
+    result = asyncio.run(synthetic_benchmark(tmp_path))
+    print("SYNTHETIC TRANSPORT BENCHMARK:", result)
+    assert result["native_keys"] == result["updates"]
+    assert result["all_key_pairs_valid"]
+    assert result["dirty_upload_mib"] < 100
+    # Performance is reported, not asserted against arbitrary CI hardware.
+
+
+def test_microsoft_desktop_entry_is_the_only_intercepted_application():
+    from tui_platform.desktop.vscode_session import is_microsoft_vscode
+    assert is_microsoft_vscode({"id": "code.desktop", "name": "Visual Studio Code"})
+    assert not is_microsoft_vscode({"id": "__vscode_tui__", "name": "VS Code TUI"})
+    assert not is_microsoft_vscode({"id": "codium.desktop", "name": "VSCodium"})
+    assert not is_microsoft_vscode({"id": "other.desktop", "name": "Visual Studio Code"})
+
+
+def test_key_chords_are_native_x11_keysyms():
+    from tui_platform.desktop.vscode_view import keysyms
+    assert keysyms("ctrl+shift+p") == [0xffe3, 0xffe1, ord("p")]
+    assert keysyms("ctrl+s") == [0xffe3, ord("s")]
+    assert keysyms("left") == [0xff51]
+    assert keysyms("é", "é") == [ord("é")]
+    assert keysyms("λ", "λ") == [0x01000000 | ord("λ")]
+
+
+def test_catalog_intercepts_only_microsoft_vscode_and_preserves_session():
+    from unittest.mock import patch
+    from tui_platform.workspace import PlatformWorkspace
+    from tui_platform.desktop.host_apps_widget import HostAppsCatalog
+    from tui_platform.desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
+
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test(size=(120, 40)) as pilot:
+            app.switch_platform("code")
+            catalog = app.query_one(HostAppsCatalog)
+            native = app.query_one(NativeVscodePane)
+            instance = native.query_one(NativeVscodeSurface)
+            assert not native.display
+            # No actual desktop is launched by this headless routing test.
+            with patch.object(NativeVscodeSurface, "set_active") as active:
+                entry = {"id": "code.desktop", "name": "Visual Studio Code"}
+                catalog.items = [entry]
+                catalog.select(entry)
+                await pilot.pause()
+                assert native.display
+                assert not app.query_one("#apps-split").display
+                active.assert_called_with(True)
+                app.switch_platform("stac")
+                active.assert_called_with(False)
+                app.switch_platform("code")
+                assert native.query_one(NativeVscodeSurface) is instance
+                active.assert_called_with(True)
+                native.action_back()
+                assert app.query_one("#apps-split").display
+                assert not native.display
+    asyncio.run(scenario())
+
+
+def test_live_microsoft_vscode_input_and_file_save(tmp_path):
+    """Opt-in: actual Microsoft Linux package, Xvnc and Openbox, no Kitty/GPU claim."""
+    import pytest
+    if os.environ.get("TUI_NATIVE_VSCODE_LIVE") != "1":
+        pytest.skip("requires installed Microsoft VS Code and private Xvnc display")
+    import json
+    from tui_platform.desktop.vscode_session import NativeVscodeSession
+    from tui_platform.desktop.vscode_view import KEYS, MODIFIERS
+
+    async def scenario():
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        target = workspace / "sample.txt"
+        target.write_text("start\n")
+        profile = tmp_path / "profile"
+        settings = profile / "User"
+        settings.mkdir(parents=True)
+        (settings / "settings.json").write_text(json.dumps({
+            "security.workspace.trust.enabled": False,  # disposable trusted fixture only
+            "workbench.startupEditor": "none", "window.newWindowDimensions": "maximized",
+            "update.mode": "none", "telemetry.telemetryLevel": "off",
+        }))
+        started = time.perf_counter()
+        session = await NativeVscodeSession.start(workspace, 1280, 720,
+                                                 profile=profile, initial_file=target)
+        client = session.client
+        async def pump():
+            client.request(False)
+            while True:
+                await client.update()
+                client.request(True)
+        task = asyncio.create_task(pump())
+        try:
+            await asyncio.sleep(10)
+            assert client.frames > 0 and session.editor.returncode is None
+            # Select the known fixture by the editor's real Quick Open action.
+            client.chord([MODIFIERS["ctrl"], ord("p")])
+            await asyncio.sleep(.6)
+            for char in "sample.txt":
+                client.chord([ord(char)])
+                await asyncio.sleep(.025)
+            await asyncio.sleep(.5)
+            client.chord([KEYS["enter"]])
+            await asyncio.sleep(.7)
+            client.chord([MODIFIERS["ctrl"], KEYS["end"]])
+            client.chord([KEYS["enter"]])
+            client.input_latencies_ms.clear()
+            for char in "native-editor-save":
+                client.chord([ord(char)])
+                await asyncio.sleep(.05)
+            client.chord([MODIFIERS["ctrl"], ord("s")])
+            for _ in range(50):
+                if "native-editor-save" in target.read_text():
+                    break
+                await asyncio.sleep(.1)
+            assert "native-editor-save" in target.read_text(), "real native editor did not save fixture"
+            samples = list(client.input_latencies_ms)
+            assert samples
+            print("LIVE MICROSOFT VS CODE:", {"duration_s": round(time.perf_counter()-started, 2),
+                  "changed_frames": client.frames, "input_damage_samples": len(samples),
+                  "median_input_to_damage_ms": round(statistics.median(samples), 3),
+                  "p95_input_to_damage_ms": round(sorted(samples)[int(.95*(len(samples)-1))], 3)})
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await session.close()
+    asyncio.run(scenario())
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as path:
+        print(asyncio.run(synthetic_benchmark(Path(path))))

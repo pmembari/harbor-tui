@@ -9,5 +9,8 @@ __all__ = [
     "host_apps",
     "host_apps_widget",
     "native_dock",
-    "shortcut_settings"
+    "shortcut_settings",
+    "vscode_rfb",
+    "vscode_session",
+    "vscode_view"
 ]

@@ -1,0 +1,333 @@
+"""One AppView child for the original Microsoft VS Code desktop editor."""
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import os
+from pathlib import Path
+import struct
+import sys
+import termios
+
+from textual import events
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Button, Static
+
+from .vscode_rfb import KittyTiles, MAX_HEIGHT, MAX_WIDTH
+from .vscode_session import NativeVscodeSession
+
+
+MODIFIERS = {"ctrl": 0xffe3, "shift": 0xffe1, "alt": 0xffe9,
+             "super": 0xffeb, "meta": 0xffeb}
+KEYS = {"escape": 0xff1b, "enter": 0xff0d, "return": 0xff0d, "tab": 0xff09,
+        "backspace": 0xff08, "delete": 0xffff, "insert": 0xff63, "home": 0xff50,
+        "end": 0xff57, "pageup": 0xff55, "pagedown": 0xff56,
+        "left": 0xff51, "up": 0xff52, "right": 0xff53, "down": 0xff54,
+        "space": 0x20, "plus": 0x2b, "minus": 0x2d,
+        "full_stop": 0x2e, "comma": 0x2c, "slash": 0x2f, "backslash": 0x5c,
+        "left_square_bracket": 0x5b, "right_square_bracket": 0x5d,
+        "semicolon": 0x3b, "apostrophe": 0x27, "grave_accent": 0x60,
+        "equals_sign": 0x3d, "underscore": 0x5f,
+        **{f"f{n}": 0xffbd + n for n in range(1, 25)}}
+
+
+def unicode_keysym(char):
+    code = ord(char)
+    return code if code <= 255 else 0x01000000 | code
+
+
+def keysyms(key, character=None):
+    parts = key.split("+")
+    if len(parts) == 1 and character and len(character) == 1 and character.isprintable():
+        return [unicode_keysym(character)]
+    if not parts or any(part not in MODIFIERS for part in parts[:-1]):
+        return []
+    terminal = parts[-1]
+    symbol = KEYS.get(terminal)
+    if symbol is None and len(terminal) == 1:
+        symbol = unicode_keysym(terminal)
+    if symbol is None:
+        return []
+    return [MODIFIERS[p] for p in parts[:-1]] + [symbol]
+
+
+def kitty_cell_size():
+    if not (os.environ.get("KITTY_WINDOW_ID") or os.environ.get("TERM") == "xterm-kitty"):
+        raise RuntimeError("Microsoft VS Code embedding requires native Kitty")
+    if not sys.stdout.isatty() or not Path("/dev/shm").is_dir():
+        raise RuntimeError("The local Kitty shared-memory transport is unavailable")
+    rows, cols, px, py = struct.unpack("HHHH", fcntl.ioctl(
+        sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8))
+    if not (rows and cols and px >= cols and py >= rows):
+        raise RuntimeError("Kitty did not report its pixel cell geometry")
+    return px // cols, py // rows
+
+
+class NativeVscodeSurface(Static, can_focus=True):
+    DEFAULT_CSS = """
+    NativeVscodeSurface { width: 100%; height: 1fr; min-height: 0;
+                          min-width: 0; background: #151d25; overflow: hidden; }
+    """
+
+    def __init__(self):
+        super().__init__("", id="native-vscode-frame", markup=False)
+        self.active = False
+        self.session = None
+        self.tiles = None
+        self._wake = asyncio.Event()
+        self._worker = None
+        self._requested_size = None
+        self._buttons = 0
+
+    @property
+    def accepting_input(self):
+        return self.active and self.session is not None and self.session.client is not None
+
+    def status(self, value):
+        self.parent.query_one("#native-vscode-status", Static).update(value)
+
+    def geometry(self):
+        region = self.content_region
+        cw, ch = kitty_cell_size()
+        if region.width < 1 or region.height < 1:
+            return None
+        if region.width * cw > MAX_WIDTH or region.height * ch > MAX_HEIGHT:
+            raise RuntimeError("Editor viewport exceeds the supported 4096-pixel bounds")
+        return region.x, region.y, region.width, region.height, cw, ch
+
+    def write(self, data):
+        # Serialize terminal output through Textual's own driver queue.
+        self.app._driver.write(data)
+
+    def set_active(self, active):
+        previously_active = self.active
+        self.active = active
+        if not active:
+            self._release_buttons()
+            if self.tiles:
+                self.tiles.clear()
+            self._wake.clear()
+            return
+        if previously_active:
+            return
+        self._wake.set()
+        if self._worker is None:
+            self._worker = self.run_worker(self.run_editor(), group="native-vscode",
+                                           exit_on_error=False)
+        self.focus()
+
+    def uncovered(self):
+        # Native graphics are explicitly removed while an in-place overlay
+        # or a different Textual screen covers the application surface.
+        return (self.active and self.screen is self.app.screen and
+                not len(self.app.query("ContextActions")) and
+                not len(self.app.query("InformationPanel")))
+
+    def on_mount(self):
+        self.set_interval(.10, self.refresh_geometry)
+        self.set_interval(1, self.metrics)
+
+    def refresh_geometry(self):
+        if not self.accepting_input or not self.tiles:
+            return
+        try:
+            if not self.uncovered():
+                if self.tiles.ids:
+                    self.tiles.clear()
+                return
+            geometry = self.geometry()
+            if geometry is None:
+                return
+            _, _, cols, rows, cw, ch = geometry
+            client = self.session.client
+            wanted = (cols * cw, rows * ch)
+            if wanted != (client.frame.width, client.frame.height):
+                if self.tiles.ids:
+                    self.tiles.clear()
+                if self._requested_size != wanted and client.resize(*wanted):
+                    self._requested_size = wanted
+                return
+            self._requested_size = None
+            self.tiles.render(client.frame, [], geometry)
+        except (OSError, RuntimeError) as exc:
+            self.status("Rendering unavailable: " + str(exc))
+            self.set_active(False)
+
+    async def run_editor(self):
+        try:
+            self.status("Starting installed Microsoft VS Code on a private display…")
+            for _ in range(40):
+                geometry = self.geometry()
+                if geometry:
+                    break
+                await asyncio.sleep(.05)
+            else:
+                raise RuntimeError("The AppView has no usable rendering area")
+            _, _, cols, rows, cw, ch = geometry
+            self.tiles = KittyTiles(self.write)
+            self.session = await NativeVscodeSession.start(Path.cwd(), cols * cw, rows * ch)
+            client = self.session.client
+            client.clipboard = self.copy_from_editor
+            self.status("Microsoft VS Code · Private local renderer")
+            client.request(False)
+            while True:
+                dirty = await client.update()
+                if self.session.editor.returncode is not None:
+                    raise RuntimeError("Microsoft VS Code has exited")
+                if self.active and self.uncovered():
+                    geometry = self.geometry()
+                    if geometry:
+                        self.tiles.render(client.frame, dirty, geometry)
+                # No capture requests while hidden; editor, terminals and
+                # files remain live in the same native process.
+                await self._wake.wait()
+                client.request(True)
+        except asyncio.CancelledError:
+            raise
+        except (OSError, RuntimeError, asyncio.IncompleteReadError) as exc:
+            self.status("Microsoft VS Code unavailable: " + str(exc).splitlines()[0])
+        except Exception as exc:
+            self.status("Microsoft VS Code renderer failed (" + type(exc).__name__ + ")")
+        finally:
+            if self.tiles:
+                self.tiles.close()
+                self.tiles = None
+            if self.session:
+                await self.session.close()
+                self.session = None
+            self._worker = None
+
+    def metrics(self):
+        if not self.accepting_input:
+            return
+        client = self.session.client
+        times = client.frame_times
+        fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 and times[-1] > times[0] else 0
+        latency = client.input_latencies_ms
+        latency_label = f" · input→damage {latency[-1]:.1f} ms (not display latency)" if latency else ""
+        self.status(f"Microsoft VS Code · {fps:.1f} changed frames/s" + latency_label)
+
+    def copy_from_editor(self, text):
+        if self.active and self.has_focus:
+            self.app.copy_to_clipboard(text)
+
+    def on_key(self, event: events.Key):
+        if not self.active:
+            return
+        event.stop()
+        event.prevent_default()
+        if event.key == "ctrl+alt+escape":
+            self.parent.action_back()
+            return
+        if self.accepting_input:
+            self.session.client.chord(keysyms(event.key, event.character))
+
+    def on_paste(self, event: events.Paste):
+        if not self.accepting_input:
+            return
+        event.stop()
+        try:
+            self.session.client.paste(event.text)
+        except UnicodeEncodeError:
+            # Preserve Unicode, including non-Latin-1 text, using keysyms.
+            for char in event.text[:65536]:
+                self.session.client.chord([unicode_keysym(char)] if char.isprintable()
+                                          else [KEYS["enter"]] if char == "\n" else [KEYS["tab"]] if char == "\t" else [])
+        except RuntimeError as exc:
+            self.status(str(exc))
+        else:
+            self.session.client.chord([MODIFIERS["ctrl"], ord("v")])
+
+    def point(self, event):
+        region = self.content_region
+        if not self.accepting_input or not region.width or not region.height:
+            return None
+        frame = self.session.client.frame
+        x = (event.screen_x - region.x + .5) * frame.width / region.width
+        y = (event.screen_y - region.y + .5) * frame.height / region.height
+        return int(x), int(y)
+
+    def _pointer(self, event, scroll=0):
+        point = self.point(event)
+        if point is None:
+            return
+        event.stop()
+        self.session.client.pointer(*point, self._buttons | scroll)
+        if scroll:
+            self.session.client.pointer(*point, self._buttons)
+
+    def on_mouse_down(self, event: events.MouseDown):
+        if self.accepting_input and event.button in (1, 2, 3):
+            self.focus()
+            self.capture_mouse()
+            self._buttons |= 1 << (event.button - 1)
+            self._pointer(event)
+
+    def on_mouse_up(self, event: events.MouseUp):
+        if event.button in (1, 2, 3):
+            self._buttons &= ~(1 << (event.button - 1))
+            self._pointer(event)
+            if not self._buttons:
+                self.release_mouse()
+
+    def on_mouse_move(self, event: events.MouseMove):
+        self._pointer(event)
+
+    def on_mouse_scroll_up(self, event):
+        self._pointer(event, 8)
+
+    def on_mouse_scroll_down(self, event):
+        self._pointer(event, 16)
+
+    def _release_buttons(self):
+        if self.session and self.session.client and self._buttons:
+            self.session.client.pointer(0, 0, 0)
+            self._buttons = 0
+            self.release_mouse()
+
+    def on_blur(self):
+        self._release_buttons()
+
+    async def on_unmount(self):
+        self.set_active(False)
+        if self._worker:
+            self._worker.cancel()
+            try:
+                await self._worker.wait()
+            except Exception:
+                pass
+
+
+class NativeVscodePane(Vertical):
+    DEFAULT_CSS = """
+    NativeVscodePane { height: 1fr; width: 100%; min-height: 0; display: none; }
+    NativeVscodePane Horizontal { height: 3; }
+    #native-vscode-back { min-width: 16; }
+    #native-vscode-status { width: 1fr; height: 3; content-align: left middle; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Horizontal():
+            yield Button("Back to Apps", id="native-vscode-back")
+            yield Static("Microsoft Visual Studio Code", id="native-vscode-status", markup=False)
+        yield NativeVscodeSurface()
+
+    def set_active(self, active):
+        self.query_one(NativeVscodeSurface).set_active(active)
+
+    def open(self):
+        self.parent.query_one("#apps-split").display = False
+        self.display = True
+        self.set_active(True)
+
+    def action_back(self):
+        self.set_active(False)
+        self.display = False
+        self.parent.query_one("#apps-split").display = True
+        self.parent.query_one("#apps-search").focus()
+
+    def on_button_pressed(self, event):
+        if event.button.id == "native-vscode-back":
+            event.stop()
+            self.action_back()

@@ -17,6 +17,7 @@ from textual.widgets import Button, Input, Static, ProgressBar
 from ..app_icons import launcher_image_for_app
 from ..geo_apps_plate import GeoAppsHero, GeoAppsScroll
 from ..host_apps import list_applications, launch_host_application
+from .vscode_session import is_microsoft_vscode
 
 PAGE_SIZE = 24
 BUILTIN_EDITORS = frozenset({"__code_space__", "__vscode_tui__"})
@@ -278,7 +279,7 @@ class HostAppsCatalog(Vertical):
 
     def select(self, item):
         self.selected_id = item["id"]
-        if item["id"] in BUILTIN_EDITORS:
+        if item["id"] in BUILTIN_EDITORS or is_microsoft_vscode(item):
             self.launch_selected()
             return
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
@@ -327,6 +328,9 @@ class HostAppsCatalog(Vertical):
         app = next((item for item in self.items if item["id"] == self.selected_id), None)
         if app is None:
             self.app.notify("Select an app icon first.", severity="warning")
+            return
+        if is_microsoft_vscode(app):
+            self.app.open_microsoft_vscode()
             return
         self.run_worker(self._launch_host_app(app), group="apps-launch", exit_on_error=False)
 

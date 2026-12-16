@@ -41,6 +41,7 @@ from .chromium_theme import TEXTUAL_CSS
 from .chromium_controls import ChromiumControlStrip
 from .host_apps_widget import HostAppsCatalog
 from .desktop.app_view import AppView
+from .desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
 
 
 def icon_platform(name):
@@ -467,6 +468,7 @@ class PlatformWorkspace(AwsBrowser):
                             yield Static("Apps | Applications", id="apps-heading")
                             yield Static("Croft and VS Code TUI are separate terminal editors. Ctrl+Q returns to Apps.", id="apps-description")
                             yield HostAppsCatalog()
+                    yield NativeVscodePane(id="native-vscode-pane")
             yield from self.compose_bottom_panel()
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -559,8 +561,13 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one("#context-actions", Button).tooltip = "Actions for " + {"code":"Apps","aws":"S3","stac":"STAC","harbor":"Harbor"}[self.active_platform]
         self.query_one("#code-platform", Button).set_class(code, "active")
         editing = stac and getattr(self, "stac_raster_open", False)
+        native = self.query_one(NativeVscodePane)
+        if not code:
+            native.set_active(False)
         self.query_one("#app-view", AppView).show_app(
             self.active_platform, companion="aws" if editing else None)
+        if code and native.display:
+            native.set_active(True)
         browser = self.query_one(StacBrowser)
         browser.styles.height = 9 if editing else "1fr"
         browser.query_one("#stac-body").display = not editing
@@ -633,6 +640,18 @@ class PlatformWorkspace(AwsBrowser):
         widget = event.widget
         if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform", "icon-stac-platform", "icon-code-platform"):
             self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
+
+    def check_action(self, action, parameters):
+        # Do not let shell-wide priority bindings steal Ctrl+F/Ctrl+S/etc.
+        # when the actual desktop editor owns keyboard focus.
+        if isinstance(self.focused, NativeVscodeSurface) and self.focused.active:
+            return False
+        return super().check_action(action, parameters)
+
+    def open_microsoft_vscode(self):
+        """Explicit native Microsoft desktop tile action; never auto-launch."""
+        self.switch_platform("code")
+        self.query_one(NativeVscodePane).open()
 
     def switch_platform(self, target):
         if target not in ("harbor", "aws", "stac", "code"):
