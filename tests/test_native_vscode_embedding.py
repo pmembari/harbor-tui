@@ -700,3 +700,58 @@ def test_ownership_marker_verifies_hidden_electron_argv(tmp_path, monkeypatch):
     assert session.lock_owner_state(12345, tmp_path, code) == "embedded"
     monkeypatch.setattr(session, "process_birth", lambda pid: session.ProcessBirth(123457, True, True, "code"))
     assert session.lock_owner_state(12345, tmp_path, code) == "unknown"
+
+
+def test_reopen_preserves_selected_recovery_until_explicit_normal_profile(tmp_path):
+    from unittest.mock import patch, AsyncMock
+    from types import SimpleNamespace
+    from tui_platform.workspace import PlatformWorkspace
+    from tui_platform.desktop.vscode_session import ProfileBusy, EditorExited
+    from tui_platform.desktop.vscode_view import NativeVscodeSurface
+
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test(size=(160, 50)) as pilot:
+            surface = app.query_one(NativeVscodeSurface)
+            conflict = ProfileBusy(tmp_path, 12345, "unknown")
+
+            def closed_recovery():
+                return SimpleNamespace(
+                    client=SimpleNamespace(request=lambda *_: None,
+                                           update=AsyncMock(side_effect=asyncio.TimeoutError)),
+                    watch_editor_exit=AsyncMock(return_value=EditorExited(0, 1175.3)),
+                    close=AsyncMock(), software=True, recovery=True,
+                )
+
+            async def settled(start, count):
+                for _ in range(50):
+                    await pilot.pause(.05)
+                    if start.await_count >= count and surface._worker is None:
+                        return
+                assert False, "native editor did not settle"
+
+            with (
+                patch.object(surface, "geometry", return_value=(0, 0, 100, 25, 10, 20)),
+                patch("tui_platform.desktop.vscode_view.NativeVscodeSession.start",
+                      new=AsyncMock(side_effect=[conflict, closed_recovery(),
+                                                closed_recovery(), conflict])) as start,
+            ):
+                app.open_microsoft_vscode()
+                await settled(start, 1)
+                await pilot.click("#native-vscode-recovery")
+                await settled(start, 2)
+                retry = app.query_one("#native-vscode-retry")
+                alternate = app.query_one("#native-vscode-recovery")
+                assert str(retry.label) == "Reopen recovery"
+                assert str(alternate.label) == "Try normal profile"
+                assert retry.display and alternate.display
+                await pilot.click("#native-vscode-retry")
+                await settled(start, 3)
+                assert start.await_args_list[1].kwargs == {"software": True, "recovery": True}
+                assert start.await_args_list[2].kwargs == {"software": True, "recovery": True}
+                await pilot.click("#native-vscode-recovery")
+                await settled(start, 4)
+                assert start.await_args_list[3].kwargs == {"software": False, "recovery": False}
+                assert not app.query_one("#native-vscode-stop-old").display
+
+    asyncio.run(scenario())

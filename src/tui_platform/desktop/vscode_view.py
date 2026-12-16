@@ -210,8 +210,16 @@ class NativeVscodeSurface(Static, can_focus=True):
         phase = "measuring Kitty viewport"
         retry = self.parent.query_one("#native-vscode-retry", Button)
         recovery_button = self.parent.query_one("#native-vscode-recovery", Button)
+        # Keep the explicitly selected profile for reopen/retry in this
+        # workspace. Switching back to the normal profile requires a click.
         recovery = self._recovery_requested
-        self._recovery_requested = False
+        retry.label = "Reopen recovery" if recovery else "Reopen editor"
+        recovery_button.label = "Try normal profile" if recovery else "Recovery profile"
+        recovery_button.tooltip = (
+            "Try the original profile without changing or removing its locks."
+            if recovery else
+            "Open a separate profile with extensions disabled; the original profile is preserved."
+        )
         retry.display = recovery_button.display = False
         self.parent.clear_lock_conflict()
         self.parent.query_one("#native-vscode-install", Button).display = False
@@ -270,24 +278,27 @@ class NativeVscodeSurface(Static, can_focus=True):
             runtime_logs.record_exception("vscode-native", phase, exc)
             self.parent.show_lock_conflict(exc, recovery)
             retry.display = True
-            recovery_button.display = not recovery
+            recovery_button.display = True
         except RendererDependenciesMissing as exc:
             runtime_logs.record_exception("vscode-native", phase, exc)
             self.parent.show_install_action()
         except EditorExited as exc:
             if exc.code == 0 and (exc.elapsed >= 10 or self._user_interacted):
                 runtime_logs.record("vscode-native", str(exc))
-                self.status("Microsoft VS Code closed (exit 0) · Reopen editor")
+                self.status("Microsoft VS Code closed (exit 0) · " +
+                            ("Reopen recovery or try normal profile" if recovery else "Reopen editor"))
+                recovery_button.display = recovery
             else:
                 runtime_logs.record_exception("vscode-native", "monitoring editor process", exc)
-                self.status(str(exc) + " · See Logs or open a separate recovery profile")
-                recovery_button.display = not recovery
+                self.status(str(exc) + (" · See Logs or try normal profile" if recovery
+                                        else " · See Logs or open a separate recovery profile"))
+                recovery_button.display = True
             retry.display = True
         except Exception as exc:
             message = runtime_logs.record_exception("vscode-native", phase, exc)
             self.status(f"Microsoft VS Code: {type(exc).__name__}: {message[:140]} · See Logs")
             retry.display = True
-            recovery_button.display = not recovery
+            recovery_button.display = True
         finally:
             self.active = False
             self._worker = None
@@ -475,7 +486,8 @@ class NativeVscodePane(Vertical):
         if conflict.can_stop:
             status.update(f"Previous embedded editor is still running (PID {conflict.pid}). Stop it to reopen the same profile.")
         else:
-            status.update(f"Profile owner PID {conflict.pid} could not be verified as an embedded editor. Close it yourself or open a recovery profile.")
+            alternate = "try normal profile" if recovery else "open a recovery profile"
+            status.update(f"Profile owner PID {conflict.pid} could not be verified as an embedded editor. Close it yourself or {alternate}.")
 
     async def recover_locked_profile(self, conflict, recovery):
         stopped = False
@@ -568,7 +580,7 @@ class NativeVscodePane(Vertical):
             event.stop()
             surface = self.query_one(NativeVscodeSurface)
             if surface._worker is None and self._installer is None and self._recover_worker is None:
-                surface._recovery_requested = True
+                surface._recovery_requested = not surface._recovery_requested
                 surface.set_active(True)
         elif event.button.id == "native-vscode-stop-old":
             event.stop()
