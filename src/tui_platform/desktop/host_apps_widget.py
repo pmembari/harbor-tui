@@ -75,7 +75,7 @@ class AppIconTile(Vertical, can_focus=True):
         # The complete tile is one action: icon, label, and empty tile space.
         # Select first and launch exactly once for native and built-in apps.
         self.owner.select(self.item)
-        if self.item["id"] not in BUILTIN_EDITORS:
+        if self.item["id"] not in BUILTIN_EDITORS and not is_microsoft_vscode(self.item):
             self.owner.launch_selected()
 
     def on_click(self, event: events.Click):
@@ -279,7 +279,12 @@ class HostAppsCatalog(Vertical):
 
     def select(self, item):
         self.selected_id = item["id"]
-        if item["id"] in BUILTIN_EDITORS or is_microsoft_vscode(item):
+        if is_microsoft_vscode(item):
+            # The clicked tile is already sufficient to choose the embedded
+            # route, even if a background catalogue refresh changes its ID.
+            self.app.open_microsoft_vscode()
+            return
+        if item["id"] in BUILTIN_EDITORS:
             self.launch_selected()
             return
         in_docker = bool(os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"))
@@ -321,10 +326,6 @@ class HostAppsCatalog(Vertical):
                 editor = self.app._load_code("rust")
             self.app.run_worker(editor, group="code-load", exclusive=False)
             return
-        if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
-            self.app.notify("Host apps are view-only inside Docker. Open native Kitty to launch them.",
-                            severity="warning", timeout=8)
-            return
         app = next((item for item in self.items if item["id"] == self.selected_id), None)
         if app is None:
             self.app.notify("Select an app icon first.", severity="warning")
@@ -332,9 +333,17 @@ class HostAppsCatalog(Vertical):
         if is_microsoft_vscode(app):
             self.app.open_microsoft_vscode()
             return
+        if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
+            self.app.notify("Host apps are view-only inside Docker. Open native Kitty to launch them.",
+                            severity="warning", timeout=8)
+            return
         self.run_worker(self._launch_host_app(app), group="apps-launch", exit_on_error=False)
 
     async def _launch_host_app(self, app):
+        # A stale task or alternate caller must never detach Microsoft VS Code.
+        if is_microsoft_vscode(app):
+            self.app.open_microsoft_vscode()
+            return
         # Desktop entry validation and gio startup can touch the filesystem;
         # never block the Textual event loop or freeze STAC/S3 navigation.
         self.query_one("#apps-catalog-status", Static).update(f"Opening {app['name']}…")

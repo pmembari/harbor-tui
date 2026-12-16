@@ -124,7 +124,30 @@ def test_microsoft_desktop_entry_is_the_only_intercepted_application():
     assert is_microsoft_vscode({"id": "code.desktop", "name": "Visual Studio Code"})
     assert not is_microsoft_vscode({"id": "__vscode_tui__", "name": "VS Code TUI"})
     assert not is_microsoft_vscode({"id": "codium.desktop", "name": "VSCodium"})
-    assert not is_microsoft_vscode({"id": "other.desktop", "name": "Visual Studio Code"})
+    assert is_microsoft_vscode({"id": "custom-launcher.desktop", "name": "Visual Studio Code"})
+    assert is_microsoft_vscode({"id": "renamed.desktop", "name": "  VISUAL  STUDIO CODE "})
+    assert is_microsoft_vscode({"id": "code_code.desktop", "name": "Code"})
+    assert not is_microsoft_vscode({"id": "other.desktop", "name": "Code"})
+    assert not is_microsoft_vscode({"id": "code.desktop", "name": "Code - OSS"})
+    assert not is_microsoft_vscode({"id": "croft.desktop", "name": "Croft"})
+    assert not is_microsoft_vscode({"id": "other.desktop", "name": "Calculator"})
+
+
+def test_generic_desktop_launcher_cannot_detach_microsoft_vscode():
+    from unittest.mock import patch
+    import pytest
+    from tui_platform.desktop import host_apps
+
+    entry = {"id": "custom-code.desktop", "name": "Visual Studio Code",
+             "desktop_file": "/example/custom-code.desktop"}
+    with patch.object(host_apps, "discover_applications", return_value=[entry]), \
+            patch.object(host_apps.subprocess, "run") as process:
+        with pytest.raises(RuntimeError, match="detached launch is disabled"):
+            host_apps.launch_host_application(entry)
+        # A stale catalogue name must not bypass the check of current metadata.
+        with pytest.raises(RuntimeError, match="detached launch is disabled"):
+            host_apps.launch_host_application({**entry, "name": "Old catalogue name"})
+        process.assert_not_called()
 
 
 def test_key_chords_are_native_x11_keysyms():
@@ -139,7 +162,7 @@ def test_key_chords_are_native_x11_keysyms():
 def test_catalog_intercepts_only_microsoft_vscode_and_preserves_session():
     from unittest.mock import patch
     from tui_platform.workspace import PlatformWorkspace
-    from tui_platform.desktop.host_apps_widget import HostAppsCatalog
+    from tui_platform.desktop.host_apps_widget import AppIconTile, HostAppsCatalog
     from tui_platform.desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
 
     async def scenario():
@@ -151,10 +174,14 @@ def test_catalog_intercepts_only_microsoft_vscode_and_preserves_session():
             instance = native.query_one(NativeVscodeSurface)
             assert not native.display
             # No actual desktop is launched by this headless routing test.
-            with patch.object(NativeVscodeSurface, "set_active") as active:
-                entry = {"id": "code.desktop", "name": "Visual Studio Code"}
+            with patch.object(NativeVscodeSurface, "set_active") as active, \
+                    patch("tui_platform.desktop.host_apps_widget.launch_host_application") as launch:
+                entry = {"id": "custom-code.desktop", "name": "Visual Studio Code"}
                 catalog.items = [entry]
-                catalog.select(entry)
+                # Exercise the actual tile activation, not just the classifier.
+                with patch.object(app, "open_microsoft_vscode", wraps=app.open_microsoft_vscode) as open_editor:
+                    AppIconTile(catalog, entry)._activate()
+                    open_editor.assert_called_once_with()
                 await pilot.pause()
                 assert native.display
                 assert not app.query_one("#apps-split").display
@@ -167,6 +194,17 @@ def test_catalog_intercepts_only_microsoft_vscode_and_preserves_session():
                 native.action_back()
                 assert app.query_one("#apps-split").display
                 assert not native.display
+                # Both the Open selected button and any stale worker use
+                # the same embedded route, without a desktop process.
+                catalog.items = [entry]
+                catalog.selected_id = entry["id"]
+                catalog.launch_selected()
+                assert native.display
+                native.action_back()
+                await catalog._launch_host_app(entry)
+                assert native.display
+                assert not app.query_one("#apps-split").display
+                launch.assert_not_called()
     asyncio.run(scenario())
 
 

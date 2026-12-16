@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 
 from ..app_icons import icon_thumbnail
+from .vscode_session import is_microsoft_vscode
 
 
 SNAPSHOT = Path("/run/tui-platform/host-apps.json")
@@ -116,12 +117,17 @@ def launch_host_application(item):
 
     No shell, caller-controlled command, or Docker host command execution.
     """
+    if is_microsoft_vscode(item):
+        raise RuntimeError("Microsoft Visual Studio Code must open inside AppView; detached launch is disabled.")
     if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
         raise RuntimeError("Host apps are catalog-only inside Docker; use native Kitty to launch.")
     installed = {a["id"]: a for a in discover_applications()}
     current = installed.get(item.get("id"))
     if current is None:
         raise RuntimeError("Application is no longer installed.")
+    # Re-check trusted discovery metadata even if the cached tile was stale.
+    if is_microsoft_vscode(current):
+        raise RuntimeError("Microsoft Visual Studio Code must open inside AppView; detached launch is disabled.")
     gio = "/usr/bin/gio"
     if not Path(gio).is_file():
         raise RuntimeError("gio is not installed; install GLib desktop utilities.")

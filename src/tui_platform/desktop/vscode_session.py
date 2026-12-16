@@ -17,11 +17,21 @@ from .vscode_rfb import RfbClient, checked_size
 
 
 def is_microsoft_vscode(item):
-    return (item.get("name", "").strip().casefold() == "visual studio code"
-            and item.get("id", "").casefold() in {
-                "code.desktop", "code_code.desktop", "com.visualstudio.code.desktop",
-                "visual-studio-code.desktop",
-            })
+    """Recognize the Microsoft launcher, independently of its XDG filename.
+
+    Desktop entries can be renamed or overridden by the user. This is a
+    routing decision, not a trust decision: microsoft_code() separately
+    verifies the actual installed executable before starting a session.
+    """
+    name = " ".join(str(item.get("name", "")).split()).casefold()
+    desktop_id = str(item.get("id", "")).casefold()
+    if name == "visual studio code":
+        return True
+    # Short aliases are accepted only for the known stable Microsoft entries.
+    return name in {"code", "vs code"} and desktop_id in {
+        "code.desktop", "code_code.desktop", "com.visualstudio.code.desktop",
+        "visual-studio-code.desktop",
+    }
 
 
 def microsoft_code():
