@@ -94,3 +94,48 @@ def test_workspace_places_all_renderers_in_one_app_view():
                     if other != name:
                         assert not surface.app_widget(other).display
     asyncio.run(scenario())
+
+
+def test_geokit_controls_render_in_narrow_resizable_sidebar():
+    """Native fallback buttons must never give Rich a zero-width label."""
+    from unittest.mock import patch
+    from textual.widgets import Button, Collapsible
+
+    async def scenario():
+        # Native fallback is also used while the Kitty Chromium strip starts.
+        with patch("tui_platform.aws.app.native_backend", return_value="classic"):
+            app = PlatformWorkspace()
+            async with app.run_test(size=(100, 40)) as pilot:
+                surface = app.query_one(AppView)
+                await pilot.pause()
+                before = surface.region
+                sidebar = app.query_one("#unified-sidebar")
+                geokit = app.query_one("#gis-sidebar")
+                geokit.display = True
+                app.select_editor("properties")
+                for section in geokit.query(Collapsible):
+                    section.collapsed = False
+
+                home = app.query_one("#raster-terrain-home", Button)
+                for width in (38, 24, 18, 38):
+                    sidebar.styles.width = width
+                    await pilot.pause()
+                    assert surface.region == before
+                    assert home.display
+                    assert home.content_size.width >= 3
+                    assert home.parent.max_scroll_x > 0
+                    for button in app.query("#gis-sidebar .raster-row Button"):
+                        if button.display and button.size.width:
+                            assert button.content_size.width >= 3, button.id
+                    # Check actual render, not just CSS declarations.
+                    home.render_line(0)
+
+                app.select_editor("aoi")
+                sidebar.styles.width = 18
+                await pilot.pause()
+                assert surface.region == before
+                export = app.query_one("#raster-aoi-export", Button)
+                assert export.content_size.width >= 3
+                export.render_line(0)
+
+    asyncio.run(scenario())

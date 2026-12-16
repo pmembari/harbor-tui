@@ -674,8 +674,13 @@ class AwsBrowser(App):
     #file-inspector { display: none; height: auto; padding: 0 1; }
     #file-preview-note, #file-preview-content { height: auto; }
     #raster-inspector { display: none; height: 100%; padding: 0 1; }
-    #gis-sidebar .raster-row { height: 3; margin: 0; }
-    #gis-sidebar .raster-row Button { width: 1fr; min-width: 5; height: 3; margin: 0; }
+    /* GeoKit's sidebar can be dragged down to 18 cells. Keep native button
+       labels measurable; a horizontal scrollbar absorbs excess width instead
+       of folding text into a zero-cell content area in Textual/Rich. */
+    #gis-sidebar .raster-row { height: 4; margin: 0; overflow-x: auto;
+                               overflow-y: hidden; scrollbar-size-horizontal: 1; }
+    #gis-sidebar .raster-row Button { width: auto; min-width: 8; height: 3; margin: 0; }
+    #gis-sidebar .raster-row Input { width: 1fr; min-width: 12; }
     #raster-header { color: #5eead4; text-style: bold; height: auto; }
     #layer-tree, #science-layer-row, #base-layer-row, #layer-tree-legend { height: auto; }
     #layer-tree Checkbox { width: 1fr; }
@@ -685,7 +690,6 @@ class AwsBrowser(App):
     #gis-workspace { height: 1fr; }
     #gis-sidebar { width: 100%; height: auto; display: none; }
     #unified-sidebar Collapsible { padding: 0; border: none; }
-    #gis-sidebar .raster-row Button { min-width: 3; }
     #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector controller; align-horizontal: center; }
     #map-controller { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
     #map-controller Button { min-width: 5; width: 1fr; height: 3; padding: 0; margin: 0; }
