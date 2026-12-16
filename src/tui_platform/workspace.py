@@ -40,6 +40,7 @@ from .find_palette import FindPalette
 from .chromium_theme import TEXTUAL_CSS
 from .chromium_controls import ChromiumControlStrip
 from .host_apps_widget import HostAppsCatalog
+from .desktop.app_view import AppView
 
 
 def icon_platform(name):
@@ -218,7 +219,8 @@ class PlatformWorkspace(AwsBrowser):
     #title-platform { display: none; width: 0; }
     #auth-toggle { min-width: 7; }
     #connection-badge { display: none; width: 0; }
-    #workspace-main { height: 1fr; background: #151d25; }
+    #workspace-main { height: 1fr; min-height: 0; background: #151d25; }
+    #app-view { height: 1fr; min-height: 0; width: 100%; }
     #auth-panel { display: none; height: auto; max-height: 65%; overflow-y: auto;
                   background: #202b36; border: round #5eead4; padding: 0 2 1 2; }
     #auth-title { color: #5eead4; height: 1; text-style: bold; }
@@ -452,30 +454,43 @@ class PlatformWorkspace(AwsBrowser):
             yield Static("", id="auth-feedback", markup=False)
         with Vertical(id="workspace-main"):
             bottom = []
+            explorer = None
             for child in super().compose():
                 if isinstance(child, (Header, Footer)):
                     continue
                 if child.id in ("split-y", "bottom-panel"):
                     bottom.append(child)
+                elif child.id == "explorer-body":
+                    explorer = child
                 else:
                     yield child
-            with Vertical(id="harbor-holder"):
-                yield HarborPane()
-            yield StacBrowser()
-            with Vertical(id="code-holder"):
-                with Horizontal(id="apps-split", classes="catalog-only"):
-                    with Vertical(id="apps-sidebar"):
-                        yield Static("Apps | Applications", id="apps-heading")
-                        yield Static("Croft and VS Code TUI are separate terminal editors. Ctrl+Q returns to Apps.", id="apps-description")
-                        yield HostAppsCatalog()
+            # One bounded viewport hosts every app; the shell toolbar and
+            # terminal remain outside so they retain their original layout.
+            with AppView(id="app-view"):
+                if explorer is not None:
+                    yield explorer
+                with Vertical(id="harbor-holder"):
+                    yield HarborPane()
+                yield StacBrowser()
+                with Vertical(id="code-holder"):
+                    with Horizontal(id="apps-split", classes="catalog-only"):
+                        with Vertical(id="apps-sidebar"):
+                            yield Static("Apps | Applications", id="apps-heading")
+                            yield Static("Croft and VS Code TUI are separate terminal editors. Ctrl+Q returns to Apps.", id="apps-description")
+                            yield HostAppsCatalog()
             yield from bottom
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
     async def on_mount(self):
         main = self.query_one("#workspace-main")
-        main.move_child(self.query_one("#split-y"), after=self.query_one(StacBrowser))
+        main.move_child(self.query_one("#split-y"), after=self.query_one("#app-view"))
         main.move_child(self.query_one("#bottom-panel"), after=self.query_one("#split-y"))
         self.harbor_pane = self.query_one(HarborPane)
+        surface = self.query_one("#app-view", AppView)
+        surface.register_app("aws", self.query_one("#explorer-body"))
+        surface.register_app("harbor", self.query_one("#harbor-holder"))
+        surface.register_app("stac", self.query_one(StacBrowser))
+        surface.register_app("code", self.query_one("#code-holder"))
         self._render_platform()
         self.query_one("#bottom-panel").display = False
         self.query_one("#split-y").display = False
@@ -555,11 +570,11 @@ class PlatformWorkspace(AwsBrowser):
         code = self.active_platform == "code"
         self.query_one("#auth-toggle", Button).disabled = code
         self.query_one("#context-actions", Button).tooltip = "Actions for " + {"code":"Apps","aws":"S3","stac":"STAC","harbor":"Harbor"}[self.active_platform]
-        self.query_one("#code-holder").display = code
         self.query_one("#code-platform", Button).set_class(code, "active")
         editing = stac and getattr(self, "stac_raster_open", False)
+        self.query_one("#app-view", AppView).show_app(
+            self.active_platform, companion="aws" if editing else None)
         browser = self.query_one(StacBrowser)
-        browser.display = stac
         browser.styles.height = 9 if editing else "1fr"
         browser.query_one("#stac-body").display = not editing
         browser.query_one("#stac-search").display = False if editing else browser.query_one("#stac-search").display
@@ -570,8 +585,6 @@ class PlatformWorkspace(AwsBrowser):
             self.query_one("#s3-terminal").display = True
             self.query_one("#terminal-prompt", Static).update("❯ TUI Platform command")
         self.query_one("#toolbar").display = not harbor and not stac and not code
-        self.query_one("#explorer-body").display = (not harbor and not stac and not code) or editing
-        self.query_one("#harbor-holder").display = harbor
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")

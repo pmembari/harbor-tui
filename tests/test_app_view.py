@@ -1,0 +1,80 @@
+"""The unified application viewport must not resize when the active app changes."""
+import asyncio
+
+import pytest
+from textual.app import App, ComposeResult
+from textual.widgets import Static
+
+from tui_platform.desktop.app_view import AppView
+from tui_platform.workspace import PlatformWorkspace
+
+
+class _SurfaceFixture(App):
+    def compose(self) -> ComposeResult:
+        with AppView(id="app-view"):
+            yield Static("First app", id="first-app")
+            yield Static("Second app", id="second-app")
+
+    def on_mount(self):
+        surface = self.query_one(AppView)
+        surface.register_app("first", self.query_one("#first-app"))
+        surface.register_app("second", self.query_one("#second-app"))
+        surface.show_app("first")
+
+
+def test_app_view_preserves_box_and_widget_state_between_switches():
+    async def scenario():
+        app = _SurfaceFixture()
+        async with app.run_test(size=(90, 30)) as pilot:
+            surface = app.query_one(AppView)
+            first = app.query_one("#first-app")
+            second = app.query_one("#second-app")
+            before = surface.region
+            assert surface.registered_apps == ("first", "second")
+            assert surface.active_app == "first"
+            assert first.display and not second.display
+            first.update("Retained rendering state")
+
+            surface.show_app("second")
+            await pilot.pause()
+            assert surface.region == before
+            assert not first.display and second.display
+            assert first.parent is surface and second.parent is surface
+
+            surface.show_app("first", companion="second")
+            await pilot.pause()
+            assert first.display and second.display
+            assert first.renderable == "Retained rendering state"
+            assert surface.region == before
+
+            with pytest.raises(ValueError):
+                surface.show_app("missing")
+            with pytest.raises(ValueError):
+                surface.register_app("other", surface)
+    asyncio.run(scenario())
+
+
+def test_workspace_places_all_renderers_in_one_app_view():
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test(size=(150, 48)) as pilot:
+            surface = app.query_one("#app-view", AppView)
+            before = surface.region
+            assert surface.parent.id == "workspace-main"
+            assert surface.registered_apps == ("aws", "harbor", "stac", "code")
+            assert surface.active_app == "aws"
+            assert app.query_one("#explorer-body").parent is surface
+            assert app.query_one("#harbor-holder").parent is surface
+            assert app.query_one("#code-holder").parent is surface
+            from tui_platform.stac_browser import StacBrowser
+            assert app.query_one(StacBrowser).parent is surface
+            for name in ("harbor", "stac", "code", "aws"):
+                app.switch_platform(name)
+                await pilot.pause()
+                assert surface.active_app == name
+                assert surface.region == before
+                assert surface.app_widget(name).display
+                for other in surface.registered_apps:
+                    if other != name:
+                        assert not surface.app_widget(other).display
+    asyncio.run(scenario())

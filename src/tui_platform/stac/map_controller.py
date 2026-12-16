@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import math
 import sys
-from textual.widgets import Input, Static, TextArea, DataTable
+from textual.widgets import Button, Input, Static, TextArea, DataTable
 from .calendar import StacDateCalendar
+from .profiles import StacProfiles
 from .controls import StacZoomSlider
 from .spatial_search import bbox_feature
 

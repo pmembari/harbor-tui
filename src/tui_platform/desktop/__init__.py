@@ -2,6 +2,7 @@
 
 __all__ = [
     "app_icons",
+    "app_view",
     "browser_view",
     "desktop_apps",
     "dock_cli",
