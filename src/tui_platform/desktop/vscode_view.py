@@ -12,10 +12,11 @@ from ..shared import runtime_logs
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Static
+from textual.widgets import Button, ProgressBar, Static
 
 from .vscode_rfb import KittyTiles, MAX_HEIGHT, MAX_WIDTH
 from .vscode_session import NativeVscodeSession
+from .vscode_dependencies import RendererDependenciesMissing, install_renderer
 
 
 MODIFIERS = {"ctrl": 0xffe3, "shift": 0xffe1, "alt": 0xffe9,
@@ -199,6 +200,9 @@ class NativeVscodeSurface(Static, can_focus=True):
                 client.request(True)
         except asyncio.CancelledError:
             raise
+        except RendererDependenciesMissing as exc:
+            runtime_logs.record_exception("vscode-native", phase, exc)
+            self.parent.show_install_action()
         except Exception as exc:
             message = runtime_logs.record_exception("vscode-native", phase, exc)
             self.status(f"Microsoft VS Code: {type(exc).__name__}: {message[:180]} · See Logs")
@@ -326,17 +330,68 @@ class NativeVscodePane(Vertical):
     NativeVscodePane { height: 1fr; width: 100%; min-height: 0; display: none; }
     NativeVscodePane Horizontal { height: 3; }
     #native-vscode-back { min-width: 16; }
+    #native-vscode-install { min-width: 24; display: none; }
+    #native-vscode-cancel-install { min-width: 17; display: none; }
+    #native-vscode-install-progress { height: 1; display: none; }
     #native-vscode-status { width: 1fr; height: 3; content-align: left middle; }
     """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._installer = None
+        self._active_requested = False
 
     def compose(self) -> ComposeResult:
         with Horizontal():
             yield Button("Back to Apps", id="native-vscode-back")
+            yield Button("Install dependencies", id="native-vscode-install", variant="primary")
+            yield Button("Cancel install", id="native-vscode-cancel-install")
             yield Static("Microsoft Visual Studio Code", id="native-vscode-status", markup=False)
+        yield ProgressBar(total=100, show_eta=False, id="native-vscode-install-progress")
         yield NativeVscodeSurface()
 
     def set_active(self, active):
-        self.query_one(NativeVscodeSurface).set_active(active)
+        self._active_requested = active
+        if not active or self._installer is None:
+            self.query_one(NativeVscodeSurface).set_active(active)
+
+    def show_install_action(self):
+        self.query_one("#native-vscode-install", Button).display = True
+        self.query_one("#native-vscode-status", Static).update(
+            "Missing TigerVNC / Openbox · Install for your user (no administrator access)")
+
+    def install_progress(self, message, percent):
+        if self.is_mounted:
+            self.query_one("#native-vscode-status", Static).update(message)
+            self.query_one("#native-vscode-install-progress", ProgressBar).update(progress=percent)
+
+    async def install_dependencies(self):
+        installed = False
+        button = self.query_one("#native-vscode-install", Button)
+        cancel = self.query_one("#native-vscode-cancel-install", Button)
+        progress = self.query_one("#native-vscode-install-progress", ProgressBar)
+        button.disabled = True
+        cancel.display = progress.display = True
+        progress.update(progress=0)
+        try:
+            await install_renderer(self.install_progress)
+            installed = True
+            button.display = False
+            self.install_progress("Renderer installed · Starting Microsoft VS Code…", 100)
+        except asyncio.CancelledError:
+            self.install_progress("Installation cancelled · No system changes", 0)
+            raise
+        except Exception as exc:
+            message = runtime_logs.record_exception("vscode-native:installer", "installation failed", exc)
+            self.install_progress(message[:180] + " · See Logs", 0)
+            button.label = "Retry installation"
+        finally:
+            self._installer = None
+            if self.is_mounted:
+                button.disabled = False
+                cancel.display = progress.display = False
+                if installed and self._active_requested and self.display:
+                    self.query_one(NativeVscodeSurface).set_active(True)
 
     def open(self):
         self.parent.query_one("#apps-split").display = False
@@ -353,3 +408,12 @@ class NativeVscodePane(Vertical):
         if event.button.id == "native-vscode-back":
             event.stop()
             self.action_back()
+        elif event.button.id == "native-vscode-install":
+            event.stop()
+            if self._installer is None:
+                self._installer = self.run_worker(self.install_dependencies(), group="vscode-install",
+                                                  exit_on_error=False)
+        elif event.button.id == "native-vscode-cancel-install":
+            event.stop()
+            if self._installer is not None:
+                self._installer.cancel()

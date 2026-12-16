@@ -14,6 +14,7 @@ import struct
 import tempfile
 
 from .vscode_rfb import RfbClient, checked_size
+from .vscode_dependencies import renderer_paths
 from ..shared import runtime_logs
 
 
@@ -122,10 +123,9 @@ class NativeVscodeSession:
         if os.environ.get("TUI_PLATFORM_HOST_APPS_SNAPSHOT"):
             raise RuntimeError("Embedded Microsoft VS Code requires native host Kitty, not Docker")
         code = microsoft_code()
-        server = shutil.which("Xtigervnc") or shutil.which("Xvnc")
-        wm = shutil.which("openbox")
-        if not server or not wm:
-            raise RuntimeError("Install tigervnc-standalone-server and openbox on the host")
+        renderer = renderer_paths()
+        server, wm = renderer.server, renderer.wm
+        runtime_logs.record("vscode-native", "Using " + ("user-local" if renderer.root else "host-installed") + " renderer dependencies")
         self = cls()
         try:
             profile = Path(profile) if profile else Path(
@@ -151,6 +151,7 @@ class NativeVscodeSession:
                 "-rfbunixpath", str(socket_path), "-rfbunixmode", "0600",
                 "-SecurityTypes", "None", "-FrameRate", "100",
                 "-SendPrimary=0", "-SetPrimary=0",
+                env=renderer.environment(env),
             )
             for _ in range(120):
                 if self.display.returncode is not None:
@@ -173,7 +174,8 @@ class NativeVscodeSession:
     <decor>no</decor><maximized>yes</maximized>
   </application></applications>
 </openbox_config>""")
-            self.wm = await self._spawn("Openbox", wm, "--config-file", str(config), env=env)
+            self.wm = await self._spawn("Openbox", wm, "--config-file", str(config),
+                                        env=renderer.environment(env))
             args = [str(code), "--ozone-platform=x11", "--new-window",
                     "--user-data-dir", str(profile), "--skip-welcome",
                     "--skip-release-notes", str(workspace)]
