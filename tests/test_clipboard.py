@@ -42,7 +42,7 @@ def test_host_read_preferred_and_nonblocking():
 
 
 def test_workspace_keyboard_shortcuts_cross_platform_and_protect_credentials():
-    from textual.widgets import Input
+    from textual.widgets import Input, Select
     from tui_platform.workspace import PlatformWorkspace
     async def scenario():
         app = PlatformWorkspace()
@@ -50,7 +50,10 @@ def test_workspace_keyboard_shortcuts_cross_platform_and_protect_credentials():
             field = app.query_one("#open-bucket-name", Input)
             field.value = "abc café"
             field.focus()
+            await pilot.pause()  # Textual selects all on its queued Focus event.
+            assert app.focused is field
             field.selection = type(field.selection)(4, len(field.value))
+            assert field.selected_text == "café"
             await pilot.press("ctrl+c")
             assert app.clipboard == "café"
             app.switch_platform("stac")
@@ -58,17 +61,21 @@ def test_workspace_keyboard_shortcuts_cross_platform_and_protect_credentials():
             target = app.query_one("#stac-url", Input)
             target.value = ""
             target.focus()
+            await pilot.pause()
+            assert app.focused is target
             with patch.object(clipboard, "read_host_clipboard", return_value=None):
                 await pilot.press("ctrl+v")
-                await pilot.pause()
+                await pilot.pause(0.2)
             assert target.value == "café"
             app.switch_platform("aws")
             app.query_one("#auth-panel").display = True
-            app.query_one("#auth-secret-row").display = True
+            app.query_one("#auth-source", Select).value = "manual"
             await pilot.pause()
             secret = app.query_one("#auth-secret", Input)
             secret.value = "do-not-export"
             secret.focus()
+            await pilot.pause()
+            assert app.focused is secret
             secret.selection = type(secret.selection)(0, len(secret.value))
             await pilot.press("ctrl+c")
             assert app.clipboard == "café"
