@@ -15,6 +15,7 @@ COMMANDS = (
     ("harbor-platform", "Open Harbor", "all", "registry docker"),
     ("aws-platform", "Open S3", "all", "aws bucket storage"),
     ("stac-open", "Open STAC", "all", "satellite catalog"),
+    ("jira-platform", "Open Jira", "all", "jira issues projects tickets work items"),
     ("auth-toggle", "Authentication", "all", "connect login"),
     ("diagnostic-history", "Show activity history", "all", "diagnostics logs"),
     ("copy-diagnostics", "Copy diagnostics", "all", "clipboard"),
@@ -231,3 +232,4 @@ class FindPalette(ModalScreen):
             self.mode = key.removeprefix("find-")
             self.refresh_results()
         event.stop()
+

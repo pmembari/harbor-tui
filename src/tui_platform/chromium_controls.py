@@ -118,6 +118,7 @@ BUTTON_SETS = {
         ("aws-platform", "S3", "database", "nav"),
         ("stac-open", "STAC", "satellite", "nav"),
         ("code-platform", "Apps", "grid", "nav"),
+        ("jira-platform", "Jira", "check", "nav"),
         ("global-find", "Find", "search", "utility"),
         ("context-actions", "Actions", "zap", "utility"),
         ("workspace-info", "Information", "info", "utility"),
@@ -183,6 +184,15 @@ BUTTON_SETS = {
     "context_stac": (
         ("stac-items", "Copy items", "copy", "utility"),
         ("stac-assets", "Copy assets", "layers", "utility"),
+        ("context-close", "Close", "close", "utility"),
+    ),
+    "jira": (
+        ("jira-install", "Install JiraTUI", "download", "utility"),
+        ("jira-configure", "Configure Jira", "settings", "utility"),
+        ("jira-open", "Open Jira", "folder", "primary"),
+        ("jira-stop", "Stop Jira", "close", "utility"),
+    ),
+    "context_jira": (
         ("context-close", "Close", "close", "utility"),
     ),
     "context_code": (
@@ -326,7 +336,7 @@ window.toolbarSet=next=>{
  state=Object.assign({},state,next||{});
  for(const b of host.querySelectorAll("button")){
   const id=b.dataset.control;
-  const target={"harbor-platform":"harbor","aws-platform":"aws","stac-open":"stac","code-platform":"code"}[id];
+  const target={"harbor-platform":"harbor","aws-platform":"aws","stac-open":"stac","code-platform":"code","jira-platform":"jira"}[id];
   b.classList.toggle("active",target===state.active);
   b.classList.toggle("open",id==="auth-toggle"?!!state.auth:id==="context-actions"?!!state.actions:id==="stac-auth"?!!state.stacAuth:false);
   b.style.display=(state.hidden&&state.hidden.includes(id))?"none":"";
@@ -338,8 +348,8 @@ window.toolbarSet=next=>{
  }
  const status=document.getElementById("status");
  if(status){
-  const label={aws:"S3",harbor:"Harbor",stac:"STAC",code:"Apps"}[state.active]||"Workspace";
-  status.textContent=label+(state.active==="code"?" · Local":state.active==="stac"?" · Catalog":state.connected?" · Connected":" · Offline");
+  const label={aws:"S3",harbor:"Harbor",stac:"STAC",code:"Apps",jira:"Jira"}[state.active]||"Workspace";
+  status.textContent=label+((state.active==="code"||state.active==="jira")?" · Local":state.active==="stac"?" · Catalog":state.connected?" · Connected":" · Offline");
  }
  window.toolbarDirty=true;
 };
@@ -691,3 +701,4 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
 
     async def on_unmount(self):
         await self._close_browser()
+

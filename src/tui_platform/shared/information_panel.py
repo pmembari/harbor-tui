@@ -39,7 +39,7 @@ class InformationPanel(Vertical):
         with Horizontal(id="information-log-controls"):
             yield Select(
                 [(source, source) for source in (
-                    "All", "Harbor", "S3", "STAC", "Code Space", "Microsoft VS Code", "Stdout", "Stderr", "Runtime")],
+                    "All", "Harbor", "S3", "STAC", "Jira", "Code Space", "Microsoft VS Code", "Stdout", "Stderr", "Runtime")],
                 value="All", allow_blank=False, id="information-log-source")
             yield Select(
                 [(level, level) for level in (
@@ -181,3 +181,4 @@ class InformationPanel(Vertical):
             else:
                 self._last_content = None
                 self.refresh_content()
+

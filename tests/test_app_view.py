@@ -76,14 +76,14 @@ def test_workspace_places_all_renderers_in_one_app_view():
             assert toolbar.parent is surface and toolbar.display
             assert app.query_one("#bottom-panel").parent is surface.parent
             assert app.query_one("#split-y").parent is surface.parent
-            assert surface.registered_apps == ("aws", "harbor", "stac", "code")
+            assert surface.registered_apps == ("aws", "harbor", "stac", "code", "jira")
             assert surface.active_app == "aws"
             assert app.query_one("#explorer-body").parent is surface
             assert app.query_one("#harbor-holder").parent is surface
             assert app.query_one("#code-holder").parent is surface
             from tui_platform.stac_browser import StacBrowser
             assert app.query_one(StacBrowser).parent is surface
-            for name in ("harbor", "stac", "code", "aws"):
+            for name in ("harbor", "stac", "code", "jira", "aws"):
                 app.switch_platform(name)
                 await pilot.pause()
                 assert surface.active_app == name
@@ -139,3 +139,4 @@ def test_geokit_controls_render_in_narrow_resizable_sidebar():
                 export.render_line(0)
 
     asyncio.run(scenario())
+

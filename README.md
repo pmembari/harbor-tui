@@ -119,6 +119,10 @@ snapshot of host names and icons. General host GUI apps remain view-only
 inside Docker, while Croft runs directly in the same terminal.
 
 
+## Jira workspace
+
+Select **Jira** in the top navigation (or `Ctrl+5`). This embeds the real [JiraTUI](https://github.com/whyisdifficult/jiratui) application (MIT) from Awesome TUI in the existing AppView. The workspace uses the shared Chromium-styled toolbars; the Jira screen itself is a lightweight character-cell terminal. No separate browser window, remote desktop, editor pixel streaming, GPU, or recommendation service is involved. Click **Install JiraTUI** to explicitly install the pinned release into a private, user-local virtual environment using uv or Python 3.12–3.14; no sudo. **Configure Jira** opens its masked configuration form inside the box. Save to the suggested private configuration file and exit, then click **Open Jira**. JiraTUI stores credentials in its local YAML configuration (owner-only permissions); use a Jira API token and protect this file. The child retains its Jira session while you switch workspaces; **Stop Jira** closes it. JiraTUI performs its regular Jira API searches and issue management, without downloading or indexing the full ticket history. Keyboard and mouse events are passed to the embedded terminal; terminal graphics and external browser links are not supported.
+
 ## Launch the platform workspace
 
 ```bash
@@ -389,3 +393,4 @@ Native Kitty update and run:
 The native icon list does not yet include downloaded Marketplace pixel logos.
 Arbitrary VS Code JavaScript extensions remain unsupported until Croft has
 a compatible extension host.
+

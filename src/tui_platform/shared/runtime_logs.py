@@ -61,6 +61,8 @@ def source_group(source):
         return value.capitalize()
     if "code-server" in value or value in ("code", "code space"):
         return "Code Space"
+    if value in ("jira", "jiratui"):
+        return "Jira"
     if "harbor" in value:
         return "Harbor"
     if any(part in value for part in ("stac", "pystac", "cwl")):
@@ -264,3 +266,4 @@ def uninstall():
             sys.stderr = _ORIGINAL["stderr"]
         logging.getLogger().removeHandler(_HANDLER)
         _ORIGINAL.clear()
+

@@ -42,6 +42,7 @@ from .chromium_controls import ChromiumControlStrip
 from .host_apps_widget import HostAppsCatalog
 from .desktop.app_view import AppView
 from .desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
+from .desktop.jira_view import JiraPane, JiraTerminal
 from .shared.clipboard import copy_text, paste_text
 from .harbor.support import plain
 
@@ -259,6 +260,7 @@ class PlatformWorkspace(AwsBrowser):
         Binding(load_shortcuts()["aws_platform"], "aws_platform", "S3"),
         Binding(load_shortcuts()["code_platform"], "code_platform", "Code"),
         Binding(load_shortcuts()["stac_platform"], "stac_platform", "STAC"),
+        Binding(load_shortcuts()["jira_platform"], "jira_platform", "Jira"),
         Binding("ctrl+alt+l", "show_logs", "Logs"),
         Binding("ctrl+alt+shift+l", "copy_logs", "Copy logs"),
         Binding(load_shortcuts()["toggle_auth"], "toggle_auth", "Authentication"),
@@ -276,7 +278,7 @@ class PlatformWorkspace(AwsBrowser):
         )
         super().__init__(self._offline_cloud)
         self._clipboard_paste_lock = asyncio.Lock()
-        self.active_platform = initial_platform if initial_platform in ("aws", "harbor") else "aws"
+        self.active_platform = initial_platform if initial_platform in ("aws", "harbor", "stac", "code", "jira") else "aws"
         self.aws_connected = False
         self.registry = registry
         self.harbor_pane = None
@@ -301,12 +303,15 @@ class PlatformWorkspace(AwsBrowser):
         platform = getattr(self, "active_platform", "aws")
         browser = self.query(StacBrowser)
         stac = browser.first() if browser else None
-        state = {"workspace": platform if platform in ("aws", "harbor", "stac", "code") else "other",
+        state = {"workspace": platform if platform in ("aws", "harbor", "stac", "code", "jira") else "other",
                  "raster_open": bool(getattr(self, "stac_raster_open", False))}
         if platform == "stac" and stac is not None:
             state.update(page=stac.page_index + 1, rows=len(stac.rows),
                          selected=len(stac.selected_items), preloading=bool(stac.preload_running),
                          map_mode="3D" if stac.map_mode == "3D" else "2D")
+        elif platform == "jira":
+            terminal = self.query(JiraTerminal)
+            state.update(running=bool(terminal and terminal.first().running))
         elif platform == "harbor":
             pane = self.harbor_pane
             state.update(rows=len(pane.rows) if pane else 0)
@@ -400,7 +405,7 @@ class PlatformWorkspace(AwsBrowser):
             # Always expose the same compact, focusable controls in Kitty and
             # non-graphical terminals; platform artwork no longer changes
             # the dimensions or click targets of the navigation bar.
-            for name, title in (("harbor", "Harbor"), ("aws", "S3"), ("stac", "STAC"), ("code", "Apps")):
+            for name, title in (("harbor", "Harbor"), ("aws", "S3"), ("stac", "STAC"), ("code", "Apps"), ("jira", "Jira")):
                 yield Button(title, id="stac-open" if name == "stac" else name + "-platform")
             yield Static("Data Workspace", id="title-platform")
             yield Static("● Not connected", id="connection-badge", markup=False)
@@ -470,6 +475,7 @@ class PlatformWorkspace(AwsBrowser):
                             yield Static("Croft and VS Code TUI are separate terminal editors. Ctrl+Q returns to Apps.", id="apps-description")
                             yield HostAppsCatalog()
                     yield NativeVscodePane(id="native-vscode-pane")
+                yield JiraPane()
             yield from self.compose_bottom_panel()
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
@@ -484,6 +490,7 @@ class PlatformWorkspace(AwsBrowser):
         surface.register_app("harbor", self.query_one("#harbor-holder"))
         surface.register_app("stac", self.query_one(StacBrowser))
         surface.register_app("code", self.query_one("#code-holder"))
+        surface.register_app("jira", self.query_one(JiraPane))
         self._render_platform()
         self.query_one("#bottom-panel").display = False
         self.query_one("#split-y").display = False
@@ -561,8 +568,10 @@ class PlatformWorkspace(AwsBrowser):
         harbor = self.active_platform == "harbor"
         stac = self.active_platform == "stac"
         code = self.active_platform == "code"
-        self.query_one("#auth-toggle", Button).disabled = code
-        self.query_one("#context-actions", Button).tooltip = "Actions for " + {"code":"Apps","aws":"S3","stac":"STAC","harbor":"Harbor"}[self.active_platform]
+        jira = self.active_platform == "jira"
+        self.query_one("#auth-toggle", Button).disabled = code or jira
+        self.query_one("#jira-platform", Button).set_class(jira, "active")
+        self.query_one("#context-actions", Button).tooltip = "Actions for " + {"code":"Apps","aws":"S3","stac":"STAC","harbor":"Harbor","jira":"Jira"}[self.active_platform]
         self.query_one("#code-platform", Button).set_class(code, "active")
         editing = stac and getattr(self, "stac_raster_open", False)
         native = self.query_one(NativeVscodePane)
@@ -572,20 +581,21 @@ class PlatformWorkspace(AwsBrowser):
             self.active_platform, companion="aws" if editing else None)
         if code and native.display:
             native.set_active(True)
+        self.query_one(JiraPane).set_active(jira)
         browser = self.query_one(StacBrowser)
         browser.styles.height = 9 if editing else "1fr"
         browser.query_one("#stac-body").display = not editing
         browser.query_one("#stac-search").display = False if editing else browser.query_one("#stac-search").display
-        self.query_one("#s3-explorer-section").display = not stac and not code
+        self.query_one("#s3-explorer-section").display = not stac and not code and not jira
         if stac:
             self.query_one("#bottom-panel").styles.height = 8
             self.query_one("#activity-log").display = False
             self.query_one("#s3-terminal").display = True
             self.query_one("#terminal-prompt", Static).update("❯ TUI Platform command")
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
-        self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
+        self.query_one("#aws-platform", Button).set_class(self.active_platform == "aws", "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")
-        self.query_one("#title-platform", Static).update("Apps / Code Space" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
+        self.query_one("#title-platform", Static).update("Jira / Work items" if jira else "Apps / Code Space" if code else "STAC / Catalog Explorer" if stac else "Harbor / Registry Explorer" if harbor else "AWS / S3 Explorer")
         self.query_one("#connection-badge", Static).update(
             "● Online" if (self.harbor_pane and self.harbor_pane.harbor is not None if harbor else self.aws_connected)
             else "○ Offline"
@@ -600,11 +610,13 @@ class PlatformWorkspace(AwsBrowser):
             active=self.active_platform, auth=auth_open,
             actions=bool(self.query(ContextActions)),
             connected=(bool(self.harbor_pane and self.harbor_pane.harbor) if harbor else self.aws_connected),
-            disabled=["auth-toggle"] if code else [])
+            disabled=["auth-toggle"] if code or jira else [])
 
         self.query_one("#split-y").display = bool(self.query_one("#bottom-panel").display and
             not self.query_one("#bottom-panel").has_class("expanded"))
-        if code:
+        if jira:
+            self.query_one("#connection-badge", Static).update("Jira")
+        elif code:
             self.query_one("#connection-badge", Static).update("Local Apps")
         elif stac:
             self.query_one("#connection-badge", Static).update("STAC")
@@ -642,12 +654,14 @@ class PlatformWorkspace(AwsBrowser):
 
     def on_click(self, event: events.Click):
         widget = event.widget
-        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform", "icon-stac-platform", "icon-code-platform"):
+        if widget is not None and widget.id in ("icon-harbor-platform", "icon-aws-platform", "icon-stac-platform", "icon-code-platform", "icon-jira-platform"):
             self.switch_platform(widget.id.removeprefix("icon-").removesuffix("-platform"))
 
     def check_action(self, action, parameters):
         # Do not let shell-wide priority bindings steal Ctrl+F/Ctrl+S/etc.
         # when the actual desktop editor owns keyboard focus.
+        if isinstance(self.focused, JiraTerminal) and self.focused.active and self.focused.running:
+            return action in ("copy_selection", "paste_selection")
         if isinstance(self.focused, NativeVscodeSurface) and self.focused.active:
             return action in ("copy_selection", "paste_selection")
         return super().check_action(action, parameters)
@@ -666,6 +680,9 @@ class PlatformWorkspace(AwsBrowser):
 
     def action_copy_selection(self):
         target = self.focused
+        if isinstance(target, JiraTerminal) and target.active and target.running:
+            target.copy_shortcut()
+            return
         if isinstance(target, NativeVscodeSurface) and target.active:
             target.copy_shortcut()
             return
@@ -703,7 +720,7 @@ class PlatformWorkspace(AwsBrowser):
 
     def action_paste_selection(self):
         target = self.focused
-        if not isinstance(target, (Input, TextArea, NativeVscodeSurface)):
+        if not isinstance(target, (Input, TextArea, NativeVscodeSurface, JiraTerminal)):
             return
         if isinstance(target, TextArea) and target.read_only:
             return
@@ -718,7 +735,7 @@ class PlatformWorkspace(AwsBrowser):
             value = await paste_text(self)
             if target is not self.focused or not target.is_attached:
                 return
-            if isinstance(target, NativeVscodeSurface):
+            if isinstance(target, (NativeVscodeSurface, JiraTerminal)):
                 # If both host and session clipboards are unavailable, preserve
                 # native Ctrl+V (the private editor may own a selection).
                 target.paste_shortcut(value)
@@ -731,7 +748,7 @@ class PlatformWorkspace(AwsBrowser):
         self.query_one(NativeVscodePane).open()
 
     def switch_platform(self, target):
-        if target not in ("harbor", "aws", "stac", "code"):
+        if target not in ("harbor", "aws", "stac", "code", "jira"):
             return
         # Croft owns the terminal only while TUI Platform is suspended.
         # Switching workspaces never detaches a running graphical stream.
@@ -933,8 +950,11 @@ class PlatformWorkspace(AwsBrowser):
     def action_stac_platform(self):
         self.switch_platform("stac")
 
+    def action_jira_platform(self):
+        self.switch_platform("jira")
+
     def action_toggle_auth(self):
-        if self.active_platform == "code":
+        if self.active_platform in ("code", "jira"):
             return
         from .context_actions import ContextActions
         for panel in self.query(ContextActions):
@@ -969,6 +989,7 @@ class PlatformWorkspace(AwsBrowser):
             "panel-hide": "Hide the bottom panel and reclaim workspace.",
             "stac-open": "Open the STAC catalog and map workspace.",
             "code-platform": "Open the Code workspace.",
+            "jira-platform": "Open the Jira workspace.",
             "aws-platform": "Open S3 storage.",
             "harbor-platform": "Open the Harbor registry.",
         }
@@ -1027,6 +1048,10 @@ class PlatformWorkspace(AwsBrowser):
         if name in ("desktop-manager", "code-platform"):
             event.stop()
             self.switch_platform("code")
+            return
+        if name == "jira-platform":
+            event.stop()
+            self.switch_platform("jira")
             return
         if name == "context-actions":
             self._open_context_actions()
@@ -1351,3 +1376,4 @@ class PlatformWorkspace(AwsBrowser):
                                title="❯ " + name, border_style="cyan"))
         except Exception as exc:
             output.write(Panel("Request failed: " + type(exc).__name__, title="❯ " + name, border_style="yellow"))
+

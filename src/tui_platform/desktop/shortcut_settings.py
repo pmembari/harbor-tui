@@ -7,7 +7,7 @@ from textual.containers import VerticalScroll, Horizontal
 from textual.widgets import Input, Static, Button
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME",str(Path.home()/".config")))/"tui-platform"/"shortcuts.json"
-DEFAULTS = {"harbor_platform":"ctrl+1","aws_platform":"ctrl+2","stac_platform":"ctrl+3","code_platform":"ctrl+4","find_text":"ctrl+f","find_global":"ctrl+shift+f","find_actions":"ctrl+shift+p","toggle_auth":"ctrl+a","close_browser":"ctrl+alt+b"}
+DEFAULTS = {"harbor_platform":"ctrl+1","aws_platform":"ctrl+2","stac_platform":"ctrl+3","code_platform":"ctrl+4","jira_platform":"ctrl+5","find_text":"ctrl+f","find_global":"ctrl+shift+f","find_actions":"ctrl+shift+p","toggle_auth":"ctrl+a","close_browser":"ctrl+alt+b"}
 def load():
     try:
         data=json.loads(PATH.read_text())
@@ -49,3 +49,4 @@ class ShortcutSettings(ModalScreen):
                 self.dismiss()
             except (OSError,ValueError) as exc:
                 self.query_one("#shortcut-status",Static).update(str(exc))
+

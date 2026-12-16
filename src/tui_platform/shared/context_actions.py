@@ -25,7 +25,7 @@ class ContextActions(Vertical):
         with VerticalScroll():
             platform=app.active_platform
             yield ChromiumControlStrip(self, group="context_" + platform, id="chromium-context-actions")
-            yield Static({"aws":"S3 actions","harbor":"Harbor actions","stac":"STAC actions","code":"Apps actions"}[platform])
+            yield Static({"aws":"S3 actions","harbor":"Harbor actions","stac":"STAC actions","code":"Apps actions","jira":"Jira actions"}[platform])
             if platform=="aws":
                 yield Static("S3 | " + ("Connected" if app.aws_connected else "Disconnected"))
                 with Vertical(classes="credential-card"):
@@ -47,6 +47,8 @@ class ContextActions(Vertical):
                 yield Static("STAC")
                 yield Button("Copy selected item metadata (safe fields)", id="stac-items")
                 yield Button("Copy selected asset URLs (without query tokens)", id="stac-assets")
+            elif platform=="jira":
+                yield Static("Use the JiraTUI controls in the Jira workspace to search, edit and manage work items.")
             else:
                 yield Button("Copy workspace path", id="apps-path")
             yield Static("Protected credentials — explicit reveal or copy", id="secret-heading")
@@ -320,3 +322,4 @@ class BucketCard(Collapsible):
                 self.query_one("#bucket-details", Static).update(await asyncio.to_thread(inspect))
         except Exception:
             self.query_one("#bucket-details", Static).update("Action unavailable. Check connection.")
+
