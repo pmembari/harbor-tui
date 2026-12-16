@@ -8,10 +8,14 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import signal
 import stat
 import struct
 import tempfile
+import time
+from urllib.parse import quote
+from xml.sax.saxutils import escape
 
 from .vscode_rfb import RfbClient, checked_size
 from .vscode_dependencies import renderer_paths
@@ -58,12 +62,67 @@ def microsoft_code():
 
 def private_environment(display, authority):
     env = dict(os.environ)
-    for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "VSCODE_IPC_HOOK_CLI",
-                 "ELECTRON_RUN_AS_NODE", "SESSION_MANAGER", "DBUS_SESSION_BUS_ADDRESS"):
-        env.pop(name, None)
-    env.update(DISPLAY=display, XAUTHORITY=str(authority),
-               ELECTRON_OZONE_PLATFORM_HINT="x11", GTK_USE_PORTAL="0")
+    # A launch from an IDE terminal must not inherit that IDE's singleton,
+    # IPC, portable-mode or desktop-session routing variables.
+    for name in tuple(env):
+        if name.startswith(("VSCODE_", "DBUS_STARTER_")) or name in {
+            "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "ELECTRON_RUN_AS_NODE",
+            "SESSION_MANAGER", "DBUS_SESSION_BUS_ADDRESS", "DESKTOP_STARTUP_ID",
+        }:
+            env.pop(name, None)
+    env.update(DISPLAY=display, XAUTHORITY=str(authority), XDG_SESSION_TYPE="x11",
+               GDK_BACKEND="x11", ELECTRON_OZONE_PLATFORM_HINT="x11", GTK_USE_PORTAL="0")
     return env
+
+
+def check_profile_owner(profile):
+    """Refuse singleton forwarding; clear only provably stale local symlinks.
+
+    Call under the profile flock. Never remove settings, sockets' targets,
+    or any lock owned by a live or unverifiable process.
+    """
+    lock = profile / "SingletonLock"
+    if not os.path.lexists(lock):
+        return
+    if not lock.is_symlink():
+        raise RuntimeError("Embedded VS Code profile has an unrecognized lock; close the owning editor and retry.")
+    host, sep, pid_text = os.readlink(lock).rpartition("-")
+    if not sep or host != socket.gethostname() or not pid_text.isdecimal() or int(pid_text) < 1:
+        raise RuntimeError("Embedded VS Code profile has an unverifiable owner; close the owning editor and retry.")
+    pid = int(pid_text)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        pass
+    except (PermissionError, OverflowError):
+        raise RuntimeError("Embedded VS Code profile owner cannot be verified; close the owning editor and retry.") from None
+    else:
+        raise RuntimeError("An existing process owns the embedded VS Code profile. Close the previous embedded session and retry; no desktop editor was stopped.")
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+        marker = profile / name
+        if marker.is_symlink():
+            marker.unlink()
+    runtime_logs.record("vscode-native", "Removed stale singleton symlinks from the embedded profile")
+
+
+class EditorExited(RuntimeError):
+    def __init__(self, code, elapsed):
+        self.code, self.elapsed = code, elapsed
+        super().__init__(f"Microsoft VS Code exited with code {code} after {elapsed:.1f}s")
+
+
+async def editor_or(awaitable, watcher):
+    """Race frame/input work against process exit, including while hidden."""
+    task = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait((task, watcher), return_when=asyncio.FIRST_COMPLETED)
+        if watcher in done:
+            raise watcher.result()
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def write_authority(path, number):
@@ -97,7 +156,8 @@ async def stop_process(process):
 
 class NativeVscodeSession:
     def __init__(self):
-        self.editor = self.wm = self.display = self.client = None
+        self.editor = self.wm = self.display = self.bus = self.client = None
+        self.editor_started = None
         self.directory = self.profile_lock = None
         self._log_tasks = []
 
@@ -137,6 +197,7 @@ class NativeVscodeSession:
                 fcntl.flock(self.profile_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("This embedded VS Code profile is already active") from None
+            check_profile_owner(profile)
             self.directory = tempfile.TemporaryDirectory(prefix="tui-code-")
             private = Path(self.directory.name)
             authority = private / "Xauthority"
@@ -145,6 +206,31 @@ class NativeVscodeSession:
             write_authority(authority, number)
             display = f":{number}"
             env = private_environment(display, authority)
+            # A local, authenticated bus prevents Chromium from attempting
+            # desktop-session auto-launch or using an invalid inherited address.
+            bus_socket = private / "bus.sock"
+            bus_address = "unix:path=" + quote(str(bus_socket), safe="/._-")
+            bus_config = private / "dbus.conf"
+            bus_config.write_text(f"""<busconfig>
+  <type>session</type><listen>{escape(bus_address)}</listen><auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/><allow receive_sender="*" eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>""")
+            bus_env = renderer.environment(env) if renderer.root and Path(renderer.bus).is_relative_to(renderer.root) else env
+            self.bus = await self._spawn("D-Bus", renderer.bus, "--nofork",
+                                         "--config-file=" + str(bus_config), env=bus_env)
+            for _ in range(100):
+                if self.bus.returncode is not None:
+                    raise RuntimeError("Private D-Bus session failed to start")
+                if bus_socket.is_socket():
+                    break
+                await asyncio.sleep(.05)
+            else:
+                raise RuntimeError("Private D-Bus session startup timed out")
+            env["DBUS_SESSION_BUS_ADDRESS"] = bus_address
+            runtime_logs.record("vscode-native", "Private D-Bus session ready")
             self.display = await self._spawn(
                 "Xvnc", server, display, "-geometry", f"{width}x{height}", "-depth", "24",
                 "-auth", str(authority), "-nolisten", "tcp", "-rfbport", "-1",
@@ -168,8 +254,11 @@ class NativeVscodeSession:
             if self.client is None:
                 raise RuntimeError("Private display startup timed out")
             config = private / "openbox.xml"
-            config.write_text("""<?xml version="1.0"?>
+            menu = private / "menu.xml"
+            menu.write_text('<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Microsoft VS Code"/></openbox_menu>')
+            config.write_text(f"""<?xml version="1.0"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
+  <menu><file>{escape(str(menu))}</file></menu>
   <applications><application class="*" type="normal">
     <decor>no</decor><maximized>yes</maximized>
     <position force="yes"><x>0</x><y>0</y></position>
@@ -186,17 +275,25 @@ class NativeVscodeSession:
                     raise RuntimeError("Editor file must belong to the selected workspace")
                 args.append(str(initial_file))
             self.editor = await self._spawn("Microsoft Code", *args, cwd=str(workspace), env=env)
+            self.editor_started = time.monotonic()
             return self
         except BaseException:
             await self.close()
             raise
+
+    async def watch_editor_exit(self):
+        # Process.returncode is updated by asyncio independently of stream
+        # EOF: descendants may retain pipes, and an idle RFB read may block.
+        while self.editor.returncode is None:
+            await asyncio.sleep(.1)
+        return EditorExited(self.editor.returncode, time.monotonic() - self.editor_started)
 
     async def close(self):
         if self.client:
             await self.client.close()
             self.client = None
         # The private display and window manager belong only to this session.
-        for component, process in (("Microsoft Code", self.editor), ("Openbox", self.wm), ("Xvnc", self.display)):
+        for component, process in (("Microsoft Code", self.editor), ("Openbox", self.wm), ("Xvnc", self.display), ("D-Bus", self.bus)):
             if process is not None:
                 await stop_process(process)
                 runtime_logs.record("vscode-native", f"{component} stopped (exit {process.returncode})")
@@ -207,7 +304,7 @@ class NativeVscodeSession:
                 task.cancel()
             await asyncio.gather(*self._log_tasks, return_exceptions=True)
             self._log_tasks.clear()
-        self.editor = self.wm = self.display = None
+        self.editor = self.wm = self.display = self.bus = None
         if self.directory:
             self.directory.cleanup()
             self.directory = None

@@ -325,6 +325,12 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path):
         try:
             await asyncio.sleep(10)
             assert client.frames > 0 and session.editor.returncode is None
+            assert session.bus.returncode is None
+            assert (Path(session.directory.name) / "bus.sock").is_socket()
+            # Verify the actual Electron process got a usable private bus.
+            environ = Path(f"/proc/{session.editor.pid}/environ").read_bytes()
+            assert b"DBUS_SESSION_BUS_ADDRESS=unix:path=" in environ
+            assert str(Path(session.directory.name) / "bus.sock").encode() in environ
             # Select the known fixture by the editor's real Quick Open action.
             client.chord([MODIFIERS["ctrl"], ord("p")])
             await asyncio.sleep(.6)
@@ -356,9 +362,81 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             await session.close()
+        # A persistent profile must reopen rather than hand off to another
+        # window or exit immediately when the previous embedded session ends.
+        restarted = await NativeVscodeSession.start(workspace, 1280, 720, profile=profile)
+        try:
+            await asyncio.sleep(5)
+            assert restarted.editor.returncode is None
+            assert restarted.bus.returncode is None
+            assert (settings / "settings.json").is_file()
+            assert "native-editor-save" in target.read_text()
+        finally:
+            await restarted.close()
     asyncio.run(scenario())
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as path:
         print(asyncio.run(synthetic_benchmark(Path(path))))
+
+
+def test_private_environment_does_not_inherit_desktop_or_editor_routing(monkeypatch, tmp_path):
+    from tui_platform.desktop.vscode_session import private_environment
+    for name in ("VSCODE_IPC_HOOK_CLI", "VSCODE_PORTABLE", "VSCODE_CLI",
+                 "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS",
+                 "WAYLAND_DISPLAY", "ELECTRON_RUN_AS_NODE"):
+        monkeypatch.setenv(name, "parent-value")
+    env = private_environment(":987", tmp_path / "Xauthority")
+    assert "parent-value" not in env.values()
+    assert env["DISPLAY"] == ":987"
+    assert env["XDG_SESSION_TYPE"] == "x11"
+    assert os.environ["VSCODE_PORTABLE"] == "parent-value"
+
+
+def test_profile_owner_preserves_live_lock_and_clears_only_stale_symlinks(tmp_path, monkeypatch):
+    import socket
+    import pytest
+    from tui_platform.desktop import vscode_session
+    lock = tmp_path / "SingletonLock"
+    lock.symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+    target = tmp_path / "settings.json"
+    target.write_text("preserve")
+    cookie = tmp_path / "SingletonCookie"
+    cookie.symlink_to(target)
+    with pytest.raises(RuntimeError, match="existing process"):
+        vscode_session.check_profile_owner(tmp_path)
+    assert lock.is_symlink() and cookie.is_symlink()
+    def dead(*args):
+        raise ProcessLookupError()
+    monkeypatch.setattr(vscode_session.os, "kill", dead)
+    vscode_session.check_profile_owner(tmp_path)
+    assert not lock.is_symlink() and not cookie.is_symlink()
+    assert target.read_text() == "preserve"
+    lock.symlink_to("another-host-123")
+    with pytest.raises(RuntimeError, match="unverifiable"):
+        vscode_session.check_profile_owner(tmp_path)
+    assert lock.is_symlink()
+
+
+def test_editor_exit_detected_without_frame_or_wake():
+    from types import SimpleNamespace
+    import pytest
+    from tui_platform.desktop.vscode_session import NativeVscodeSession, EditorExited, editor_or
+
+    async def scenario():
+        session = NativeVscodeSession()
+        session.editor = SimpleNamespace(returncode=None)
+        session.editor_started = time.monotonic()
+        watcher = asyncio.create_task(session.watch_editor_exit())
+        try:
+            assert await editor_or(asyncio.sleep(0, result="frame"), watcher) == "frame"
+            session.editor.returncode = 0
+            with pytest.raises(EditorExited) as result:
+                await asyncio.wait_for(editor_or(asyncio.Event().wait(), watcher), 1)
+            assert result.value.code == 0
+            assert result.value.elapsed < 1
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+    asyncio.run(scenario())

@@ -18,7 +18,7 @@ import tempfile
 from ..shared import runtime_logs
 
 
-PACKAGES = ("tigervnc-standalone-server", "openbox")
+PACKAGES = ("tigervnc-standalone-server", "openbox", "dbus-daemon")
 _SOURCE = "vscode-native:installer"
 _MAX_PACKAGES = 160
 _APT = Path("/usr/bin/apt-get")
@@ -46,6 +46,7 @@ class RendererPaths:
     server: str
     wm: str
     root: Path | None = None
+    bus: str | None = None
 
     def environment(self, env=None):
         result = dict(os.environ if env is None else env)
@@ -74,21 +75,24 @@ class RendererPaths:
 def _local_paths(root):
     server = root / "usr/bin/Xtigervnc"
     wm = root / "usr/bin/openbox"
-    if all(path.is_file() and os.access(path, os.X_OK) for path in (server, wm)):
-        return RendererPaths(str(server), str(wm), root)
+    local_bus = root / "usr/bin/dbus-daemon"
+    bus = str(local_bus) if local_bus.is_file() and os.access(local_bus, os.X_OK) else shutil.which("dbus-daemon")
+    if bus and all(path.is_file() and os.access(path, os.X_OK) for path in (server, wm)):
+        return RendererPaths(str(server), str(wm), root, bus)
     return None
 
 
 def renderer_paths():
     # Prefer the user-owned pair so an explicit installation remains usable
     # regardless of the interactive shell's PATH.
-    local = _local_paths(data_directory() / "root")
+    local = _local_paths(data_directory() / "root-v2") or _local_paths(data_directory() / "root")
     if local:
         return local
     server = shutil.which("Xtigervnc") or shutil.which("Xvnc")
     wm = shutil.which("openbox")
-    if server and wm:
-        return RendererPaths(server, wm)
+    bus = shutil.which("dbus-daemon")
+    if server and wm and bus:
+        return RendererPaths(server, wm, bus=bus)
     raise RendererDependenciesMissing(
         "Private display dependencies are missing. Select Install dependencies to install them for your user."
     )
@@ -188,7 +192,7 @@ async def install_renderer(progress=None, *, force_local=False):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError("Another renderer installation is in progress.") from None
-        existing = _local_paths(base / "root")
+        existing = _local_paths(base / "root-v2") or _local_paths(base / "root")
         if existing:
             return existing
         if not force_local:
@@ -241,16 +245,19 @@ async def install_renderer(progress=None, *, force_local=False):
                                label="Private package extraction", cwd=downloads)
             paths = _local_paths(extracted)
             if paths is None:
-                raise RuntimeError("Downloaded packages did not contain both renderer executables.")
+                raise RuntimeError("Downloaded packages did not contain the required renderer executables.")
             notify("Checking the private renderer libraries…", 90)
-            for executable in (paths.server, paths.wm):
+            for executable in (paths.server, paths.wm, paths.bus):
+                local_env = paths.environment() if Path(executable).is_relative_to(extracted) else None
                 output = await _command([_LDD, executable], label="Renderer library check",
-                                        cwd=downloads, env=paths.environment(), keep_output=True)
+                                        cwd=downloads, env=local_env, keep_output=True)
                 missing = [line.strip().split()[0] for line in output.splitlines() if "=> not found" in line]
                 if missing:
                     raise RuntimeError("Private renderer is missing shared libraries: " + ", ".join(missing))
             # Publish atomically. An incomplete extraction is never used.
-            destination = base / "root"
+            # Keep older installations intact if they lack D-Bus. Upgrade
+            # into a separate directory, never overwrite a running renderer.
+            destination = base / ("root-v2" if (base / "root").exists() else "root")
             if destination.exists():
                 raise RuntimeError("An incomplete private renderer directory already exists; see Logs.")
             extracted.rename(destination)

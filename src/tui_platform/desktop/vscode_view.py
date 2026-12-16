@@ -18,7 +18,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, ProgressBar, Static
 
 from .vscode_rfb import KittyTiles, MAX_HEIGHT, MAX_WIDTH
-from .vscode_session import NativeVscodeSession
+from .vscode_session import NativeVscodeSession, EditorExited, editor_or
 from .vscode_dependencies import RendererDependenciesMissing, install_renderer
 
 
@@ -188,6 +188,10 @@ class NativeVscodeSurface(Static, can_focus=True):
 
     async def run_editor(self):
         phase = "measuring Kitty viewport"
+        watcher = None
+        retry = self.parent.query_one("#native-vscode-retry", Button)
+        retry.display = False
+        self.parent.query_one("#native-vscode-install", Button).display = False
         try:
             self.status("Starting installed Microsoft VS Code on a private display…")
             for _ in range(40):
@@ -202,6 +206,7 @@ class NativeVscodeSurface(Static, can_focus=True):
             runtime_logs.record("vscode-native", f"AppView geometry: {cols}x{rows} cells, {cols*cw}x{rows*ch} pixels")
             phase = "starting the private Microsoft VS Code session"
             self.session = await NativeVscodeSession.start(Path.cwd(), cols * cw, rows * ch)
+            watcher = asyncio.create_task(self.session.watch_editor_exit())
             client = self.session.client
             client.clipboard = self.copy_from_editor
             self.status("Microsoft VS Code · Private local renderer")
@@ -209,9 +214,7 @@ class NativeVscodeSurface(Static, can_focus=True):
             client.request(False)
             while True:
                 phase = "receiving framebuffer updates"
-                dirty = await client.update()
-                if self.session.editor.returncode is not None:
-                    raise RuntimeError("Microsoft VS Code has exited")
+                dirty = await editor_or(client.update(), watcher)
                 if self.active and self.uncovered():
                     geometry = self.geometry()
                     if geometry:
@@ -219,17 +222,31 @@ class NativeVscodeSurface(Static, can_focus=True):
                         self.paint_frame(client.frame, dirty, geometry)
                 # No capture requests while hidden; editor, terminals and
                 # files remain live in the same native process.
-                await self._wake.wait()
+                if not self._wake.is_set():
+                    await editor_or(self._wake.wait(), watcher)
                 client.request(True)
         except asyncio.CancelledError:
             raise
         except RendererDependenciesMissing as exc:
             runtime_logs.record_exception("vscode-native", phase, exc)
             self.parent.show_install_action()
+        except EditorExited as exc:
+            if exc.code == 0 and exc.elapsed >= 10:
+                runtime_logs.record("vscode-native", str(exc))
+                self.status("Microsoft VS Code closed (exit 0) · Reopen editor")
+            else:
+                runtime_logs.record_exception("vscode-native", "monitoring editor process", exc)
+                hint = " during startup; check profile ownership and Logs" if exc.code == 0 else " · See Logs"
+                self.status(str(exc) + hint)
+            retry.display = True
         except Exception as exc:
             message = runtime_logs.record_exception("vscode-native", phase, exc)
             self.status(f"Microsoft VS Code: {type(exc).__name__}: {message[:180]} · See Logs")
+            retry.display = True
         finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
             try:
                 if self.tiles:
                     self.tiles.close()
@@ -355,6 +372,7 @@ class NativeVscodePane(Vertical):
     NativeVscodePane { height: 1fr; width: 100%; min-height: 0; display: none; }
     NativeVscodePane Horizontal { height: 3; }
     #native-vscode-back { min-width: 16; }
+    #native-vscode-retry { min-width: 16; display: none; }
     #native-vscode-install { min-width: 24; display: none; }
     #native-vscode-cancel-install { min-width: 17; display: none; }
     #native-vscode-install-progress { height: 1; display: none; }
@@ -369,6 +387,7 @@ class NativeVscodePane(Vertical):
     def compose(self) -> ComposeResult:
         with Horizontal():
             yield Button("Back to Apps", id="native-vscode-back")
+            yield Button("Reopen editor", id="native-vscode-retry", variant="primary")
             yield Button("Install dependencies", id="native-vscode-install", variant="primary")
             yield Button("Cancel install", id="native-vscode-cancel-install")
             yield Static("Microsoft Visual Studio Code", id="native-vscode-status", markup=False)
@@ -383,7 +402,7 @@ class NativeVscodePane(Vertical):
     def show_install_action(self):
         self.query_one("#native-vscode-install", Button).display = True
         self.query_one("#native-vscode-status", Static).update(
-            "Missing TigerVNC / Openbox · Install for your user (no administrator access)")
+            "Missing TigerVNC / Openbox / D-Bus · Install for your user (no administrator access)")
 
     def install_progress(self, message, percent):
         if self.is_mounted:
@@ -433,6 +452,11 @@ class NativeVscodePane(Vertical):
         if event.button.id == "native-vscode-back":
             event.stop()
             self.action_back()
+        elif event.button.id == "native-vscode-retry":
+            event.stop()
+            surface = self.query_one(NativeVscodeSurface)
+            if surface._worker is None and self._installer is None:
+                surface.set_active(True)
         elif event.button.id == "native-vscode-install":
             event.stop()
             if self._installer is None:

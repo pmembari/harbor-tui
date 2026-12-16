@@ -15,7 +15,7 @@ def test_apt_plan_is_versioned_and_rejects_system_changes():
         "Inst libobt2v5 (3.6.1-1 Ubuntu:24.04/noble [amd64])\n"
         "Inst openbox (3.6.1-1 Ubuntu:24.04/noble [amd64])\n"
         "Inst tigervnc-standalone-server (1:1.13.1-1 Ubuntu [amd64])"
-    ) == ["libobt2v5=3.6.1-1", "openbox=3.6.1-1", "tigervnc-standalone-server=1:1.13.1-1"]
+    ) == ["libobt2v5=3.6.1-1", "openbox=3.6.1-1", "tigervnc-standalone-server=1:1.13.1-1", "dbus-daemon"]
     with pytest.raises(RuntimeError, match="removing a system package"):
         deps.parse_plan("Remv installed-package [1.0]")
     with pytest.raises(RuntimeError, match="core system library"):
@@ -26,7 +26,7 @@ def test_renderer_paths_private_environment_does_not_mutate_electron_environment
     root = tmp_path / "root"
     (root / "usr/bin").mkdir(parents=True)
     (root / "usr/lib/x86_64-linux-gnu").mkdir(parents=True)
-    for name in ("Xtigervnc", "openbox"):
+    for name in ("Xtigervnc", "openbox", "dbus-daemon"):
         item = root / "usr/bin" / name
         item.write_text("#!/bin/sh\n")
         item.chmod(0o700)
@@ -59,11 +59,13 @@ def test_install_extracts_only_into_user_directory(tmp_path, monkeypatch):
         if "download" in args:
             (cwd / "openbox.deb").touch()
             (cwd / "tigervnc.deb").touch()
+            (cwd / "dbus-daemon.deb").touch()
         elif "--extract" in args:
             root = Path(args[-1])
             assert root.is_relative_to(base)
             (root / "usr/bin").mkdir(parents=True, exist_ok=True)
-            name = "openbox" if "openbox.deb" in args[-2] else "Xtigervnc"
+            name = {"openbox.deb": "openbox", "tigervnc.deb": "Xtigervnc",
+                    "dbus-daemon.deb": "dbus-daemon"}[Path(args[-2]).name]
             executable = root / "usr/bin" / name
             executable.write_text("#!/bin/sh\n")
             executable.chmod(0o700)
@@ -72,6 +74,7 @@ def test_install_extracts_only_into_user_directory(tmp_path, monkeypatch):
     installed = asyncio.run(deps.install_renderer(lambda text, pct: progress.append(pct), force_local=True))
     assert installed.root == base / "root"
     assert Path(installed.server).is_file()
+    assert Path(installed.bus).is_file()
     assert progress[-1] == 100
     assert all("sudo" not in args and ("install" not in args or "--simulate" in args) for args, _ in calls)
     assert not [path for path in base.glob(".install-*") if path.is_dir()]
@@ -105,3 +108,18 @@ def test_missing_dependency_install_requires_explicit_button():
                 assert session.await_count >= 2
                 assert app.query_one(NativeVscodePane).display
     asyncio.run(scenario())
+
+
+def test_existing_renderer_uses_host_dbus_without_reinstallation(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "usr/bin").mkdir(parents=True)
+    for name in ("Xtigervnc", "openbox"):
+        item = root / "usr/bin" / name
+        item.write_text("#!/bin/sh\n")
+        item.chmod(0o700)
+    monkeypatch.setattr(deps, "data_directory", lambda: tmp_path)
+    monkeypatch.setattr(deps.shutil, "which", lambda name: "/usr/bin/dbus-daemon" if name == "dbus-daemon" else None)
+    paths = deps.renderer_paths()
+    assert paths.root == root
+    assert paths.bus == "/usr/bin/dbus-daemon"
+    assert asyncio.run(deps.install_renderer()) == paths
