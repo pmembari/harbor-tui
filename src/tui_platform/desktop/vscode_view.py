@@ -18,7 +18,8 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, ProgressBar, Static
 
 from .vscode_rfb import KittyTiles, MAX_HEIGHT, MAX_WIDTH
-from .vscode_session import NativeVscodeSession, EditorExited, editor_or
+from .vscode_session import (NativeVscodeSession, EditorExited, ProfileBusy, editor_or,
+                             stop_old_embedded_editor)
 from .vscode_dependencies import RendererDependenciesMissing, install_renderer
 
 
@@ -212,6 +213,7 @@ class NativeVscodeSurface(Static, can_focus=True):
         recovery = self._recovery_requested
         self._recovery_requested = False
         retry.display = recovery_button.display = False
+        self.parent.clear_lock_conflict()
         self.parent.query_one("#native-vscode-install", Button).display = False
         self._user_interacted = False
         try:
@@ -264,6 +266,11 @@ class NativeVscodeSurface(Static, can_focus=True):
                     await self.close_attempt(watcher)
         except asyncio.CancelledError:
             raise
+        except ProfileBusy as exc:
+            runtime_logs.record_exception("vscode-native", phase, exc)
+            self.parent.show_lock_conflict(exc, recovery)
+            retry.display = True
+            recovery_button.display = not recovery
         except RendererDependenciesMissing as exc:
             runtime_logs.record_exception("vscode-native", phase, exc)
             self.parent.show_install_action()
@@ -397,6 +404,7 @@ class NativeVscodePane(Vertical):
     #native-vscode-back { min-width: 16; }
     #native-vscode-retry { min-width: 16; display: none; }
     #native-vscode-recovery { min-width: 22; display: none; }
+    #native-vscode-stop-old { min-width: 24; display: none; }
     #native-vscode-install { min-width: 24; display: none; }
     #native-vscode-cancel-install { min-width: 17; display: none; }
     #native-vscode-install-progress { height: 1; display: none; }
@@ -406,6 +414,10 @@ class NativeVscodePane(Vertical):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._installer = None
+        self._recover_worker = None
+        self._lock_conflict = None
+        self._stop_confirmed = False
+        self._conflict_recovery = False
         self._active_requested = False
 
     def compose(self) -> ComposeResult:
@@ -415,6 +427,9 @@ class NativeVscodePane(Vertical):
             recovery = Button("Recovery profile", id="native-vscode-recovery")
             recovery.tooltip = "Open a separate profile with extensions disabled; the original profile is preserved."
             yield recovery
+            stop = Button("Stop old editor", id="native-vscode-stop-old", variant="error")
+            stop.tooltip = "Only a verified old embedded editor can be stopped. Unsaved edits may be lost; confirmation is required."
+            yield stop
             yield Button("Install dependencies", id="native-vscode-install", variant="primary")
             yield Button("Cancel install", id="native-vscode-cancel-install")
             yield Static("Microsoft Visual Studio Code", id="native-vscode-status", markup=False)
@@ -423,8 +438,58 @@ class NativeVscodePane(Vertical):
 
     def set_active(self, active):
         self._active_requested = active
-        if not active or self._installer is None:
+        if not active or (self._installer is None and self._recover_worker is None):
             self.query_one(NativeVscodeSurface).set_active(active)
+
+    def clear_lock_conflict(self):
+        self._lock_conflict = None
+        self._stop_confirmed = False
+        button = self.query_one("#native-vscode-stop-old", Button)
+        button.label = "Stop old editor"
+        button.display = False
+        button.disabled = False
+
+    def show_lock_conflict(self, conflict, recovery):
+        self._lock_conflict = conflict
+        self._conflict_recovery = recovery
+        self._stop_confirmed = False
+        button = self.query_one("#native-vscode-stop-old", Button)
+        button.label = "Stop old editor"
+        button.display = conflict.can_stop
+        status = self.query_one("#native-vscode-status", Static)
+        if conflict.can_stop:
+            status.update(f"Previous embedded editor is still running (PID {conflict.pid}). Stop it to reopen the same profile.")
+        else:
+            status.update(f"Profile owner PID {conflict.pid} could not be verified as an embedded editor. Close it yourself or open a recovery profile.")
+
+    async def recover_locked_profile(self, conflict, recovery):
+        stopped = False
+        status = self.query_one("#native-vscode-status", Static)
+        stop = self.query_one("#native-vscode-stop-old", Button)
+        retry = self.query_one("#native-vscode-retry", Button)
+        alternate = self.query_one("#native-vscode-recovery", Button)
+        stop.disabled = retry.disabled = alternate.disabled = True
+        status.update("Stopping the verified old embedded editor…")
+        try:
+            await stop_old_embedded_editor(conflict.profile, conflict.pid, conflict.start_ticks)
+            stopped = True
+            self.clear_lock_conflict()
+            status.update("Old embedded editor stopped · Reopening the original profile…")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            message = runtime_logs.record_exception("vscode-native", "recovering embedded profile", exc)
+            status.update(message[:180] + " · See Logs")
+            self._stop_confirmed = False
+            stop.label = "Stop old editor"
+        finally:
+            self._recover_worker = None
+            if self.is_mounted:
+                stop.disabled = retry.disabled = alternate.disabled = False
+                if stopped and self._active_requested and self.display:
+                    surface = self.query_one(NativeVscodeSurface)
+                    surface._recovery_requested = recovery
+                    surface.set_active(True)
 
     def show_install_action(self):
         self.query_one("#native-vscode-install", Button).display = True
@@ -482,14 +547,29 @@ class NativeVscodePane(Vertical):
         elif event.button.id == "native-vscode-retry":
             event.stop()
             surface = self.query_one(NativeVscodeSurface)
-            if surface._worker is None and self._installer is None:
+            if surface._worker is None and self._installer is None and self._recover_worker is None:
                 surface.set_active(True)
         elif event.button.id == "native-vscode-recovery":
             event.stop()
             surface = self.query_one(NativeVscodeSurface)
-            if surface._worker is None and self._installer is None:
+            if surface._worker is None and self._installer is None and self._recover_worker is None:
                 surface._recovery_requested = True
                 surface.set_active(True)
+        elif event.button.id == "native-vscode-stop-old":
+            event.stop()
+            conflict = self._lock_conflict
+            surface = self.query_one(NativeVscodeSurface)
+            if (conflict and conflict.can_stop and self._recover_worker is None
+                    and surface._worker is None and self._installer is None):
+                if not self._stop_confirmed:
+                    self._stop_confirmed = True
+                    event.button.label = "Confirm stop"
+                    self.query_one("#native-vscode-status", Static).update(
+                        f"Stop the old embedded editor (PID {conflict.pid})? Unsaved edits may be lost. Click Confirm stop to continue.")
+                else:
+                    self._recover_worker = self.run_worker(
+                        self.recover_locked_profile(conflict, self._conflict_recovery),
+                        group="native-vscode-recovery", exit_on_error=False)
         elif event.button.id == "native-vscode-install":
             event.stop()
             if self._installer is None:

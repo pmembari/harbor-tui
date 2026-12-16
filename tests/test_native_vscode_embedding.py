@@ -296,7 +296,8 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
     if os.environ.get("TUI_NATIVE_VSCODE_LIVE") != "1":
         pytest.skip("requires installed Microsoft VS Code and private Xvnc display")
     import json
-    from tui_platform.desktop.vscode_session import NativeVscodeSession
+    from tui_platform.desktop.vscode_session import (NativeVscodeSession, microsoft_code,
+        lock_owner_state, process_identity, stop_old_embedded_editor)
     from tui_platform.desktop.vscode_view import KEYS, MODIFIERS
     from tui_platform.shared import runtime_logs
     # Reproduce an invalid parent bus and IDE's inherited CLI routing data.
@@ -339,6 +340,11 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
             assert private_runtime.stat().st_mode & 0o777 == 0o700
             assert any(item.is_socket() for item in private_runtime.glob("*-main.sock"))
             assert (profile / "code.lock").read_text().strip() == str(session.editor.pid)
+            assert lock_owner_state(session.editor.pid, profile, microsoft_code()) == "embedded"
+            # A second AppView cannot stop a live editor whose TUI owns the flock.
+            with pytest.raises(RuntimeError, match="Another TUI session"):
+                await stop_old_embedded_editor(profile, session.editor.pid)
+            assert session.editor.returncode is None
             assert not list(host_runtime.glob("*-main.sock"))
             # Exercise the actual private socket and EXTERNAL authentication.
             # Electron can zero /proc/PID/environ, so do not read its memory.
@@ -395,8 +401,24 @@ def test_live_microsoft_vscode_input_and_file_save(tmp_path, monkeypatch):
             assert any(item.is_socket() for item in (Path(restarted.directory.name) / "runtime").glob("*-main.sock"))
             assert (settings / "settings.json").is_file()
             assert "native-editor-save" in target.read_text()
+            # Simulate the old TUI disappearing while its actual Microsoft
+            # editor continues running. Recovery must stop only this PID.
+            pid = restarted.editor.pid
+            restarted.profile_lock.close()
+            restarted.profile_lock = None
+            await stop_old_embedded_editor(profile, pid, process_identity(pid).start_ticks)
+            assert not (profile / "code.lock").exists()
+            assert "native-editor-save" in target.read_text()
         finally:
             await restarted.close()
+        reopened = await NativeVscodeSession.start(workspace, 1280, 720, profile=profile)
+        try:
+            await asyncio.sleep(5)
+            assert reopened.editor.returncode is None
+            assert "native-editor-save" in target.read_text()
+            assert (settings / "settings.json").is_file()
+        finally:
+            await reopened.close()
     asyncio.run(scenario())
 
 
@@ -536,3 +558,100 @@ def test_early_exit_retries_same_profile_once_with_software_graphics():
                 assert app.query_one("#native-vscode-recovery").display
                 assert app.query_one("#native-vscode-retry").display
     asyncio.run(scenario())
+
+
+def test_lock_pid_reused_by_other_code_profile_never_stops_other_editor(tmp_path, monkeypatch):
+    from tui_platform.desktop import vscode_session as session
+    from unittest.mock import patch
+    code = Path("/usr/share/code/code")
+    profile = tmp_path / "embedded"
+    profile.mkdir()
+    lock = profile / "code.lock"
+    lock.write_text("12345")
+    identity = session.ProcessIdentity(code, (str(code), "--user-data-dir",
+                                               str(tmp_path / "desktop")), True, True)
+    monkeypatch.setattr(session, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(session, "process_identity", lambda pid: identity)
+    with patch.object(session.signal, "pidfd_send_signal") as send:
+        session.check_code_lock(profile, code)
+        send.assert_not_called()
+    assert not lock.exists()
+
+
+def test_unknown_owner_cannot_be_stopped_even_with_confirmation(tmp_path, monkeypatch):
+    import pytest
+    from tui_platform.desktop import vscode_session as session
+    from unittest.mock import patch
+    code = Path("/usr/share/code/code")
+    lock = tmp_path / "code.lock"
+    lock.write_text("12345")
+    monkeypatch.setattr(session, "microsoft_code", lambda: code)
+    monkeypatch.setattr(session, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(session, "process_identity", lambda pid: None)
+    with pytest.raises(session.ProfileBusy) as exc:
+        session.check_code_lock(tmp_path, code)
+    assert not exc.value.can_stop
+    with patch.object(session.signal, "pidfd_send_signal") as send:
+        with pytest.raises(RuntimeError, match="cannot be verified"):
+            asyncio.run(session.stop_old_embedded_editor(tmp_path, 12345))
+        send.assert_not_called()
+    assert lock.read_text() == "12345"
+
+
+def test_recover_old_editor_requires_second_click_and_reopens_same_profile(tmp_path):
+    from unittest.mock import patch, AsyncMock
+    from tui_platform.workspace import PlatformWorkspace
+    from tui_platform.desktop.vscode_session import ProfileBusy
+    from tui_platform.desktop.vscode_view import NativeVscodeSurface
+
+    async def scenario():
+        app = PlatformWorkspace()
+        async with app.run_test(size=(150, 45)) as pilot:
+            surface = app.query_one(NativeVscodeSurface)
+            conflict = ProfileBusy(tmp_path, 12345, "embedded", start_ticks=98765)
+            with (
+                patch.object(surface, "geometry", return_value=(0, 0, 100, 25, 10, 20)),
+                patch("tui_platform.desktop.vscode_view.NativeVscodeSession.start",
+                      new=AsyncMock(side_effect=[conflict, RuntimeError("reopened")])) as start,
+                patch("tui_platform.desktop.vscode_view.stop_old_embedded_editor",
+                      new=AsyncMock()) as stop,
+            ):
+                app.open_microsoft_vscode()
+                for _ in range(50):
+                    await pilot.pause(.05)
+                    if surface._worker is None and start.await_count:
+                        break
+                button = app.query_one("#native-vscode-stop-old")
+                assert button.display
+                await pilot.click("#native-vscode-stop-old")
+                await pilot.pause()
+                assert str(button.label) == "Confirm stop"
+                stop.assert_not_awaited()
+                await pilot.click("#native-vscode-stop-old")
+                for _ in range(50):
+                    await pilot.pause(.05)
+                    if start.await_count >= 2 and surface._worker is None:
+                        break
+                stop.assert_awaited_once_with(tmp_path, 12345, 98765)
+                assert start.await_count == 2
+                assert start.await_args_list[1].kwargs == {"software": False, "recovery": False}
+    asyncio.run(scenario())
+
+
+def test_confirmation_rejects_recycled_pid_even_if_profile_matches(tmp_path, monkeypatch):
+    import pytest
+    from unittest.mock import patch
+    from tui_platform.desktop import vscode_session as session
+    code = Path("/usr/share/code/code")
+    (tmp_path / "code.lock").write_text("12345")
+    args = tuple(session.editor_command(code, tmp_path, tmp_path))
+    identity = session.ProcessIdentity(code, args, True, True, start_ticks=999)
+    monkeypatch.setattr(session, "microsoft_code", lambda: code)
+    monkeypatch.setattr(session, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(session, "process_identity", lambda pid: identity)
+    with patch.object(session.os, "pidfd_open") as open_fd, patch.object(session.signal, "pidfd_send_signal") as send:
+        with pytest.raises(RuntimeError, match="owner changed or cannot be verified"):
+            asyncio.run(session.stop_old_embedded_editor(tmp_path, 12345, 998))
+        open_fd.assert_not_called()
+        send.assert_not_called()
+    assert (tmp_path / "code.lock").read_text() == "12345"

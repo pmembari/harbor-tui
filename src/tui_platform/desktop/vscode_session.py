@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import fcntl
 import json
 import os
 from pathlib import Path
 import secrets
+import select
 import shutil
 import socket
 import signal
@@ -146,23 +148,177 @@ def pid_alive(pid):
     return True
 
 
+@dataclass(frozen=True)
+class ProcessIdentity:
+    executable: Path
+    args: tuple[str, ...]
+    own_user: bool
+    session_leader: bool
+    start_ticks: int = 0
+
+
+def process_identity(pid):
+    """Inspect only executable/argv/ownership, never process environments.
+
+    Arguments are used for matching, never emitted to diagnostics. A deleted
+    binary from a recent package upgrade still has its original path in proc.
+    """
+    proc = Path("/proc") / str(pid)
+    try:
+        executable = Path(os.readlink(proc / "exe").removesuffix(" (deleted)")).resolve()
+        with (proc / "cmdline").open("rb") as stream:
+            raw = stream.read(65537)
+        if not raw or len(raw) > 65536:
+            return None
+        args = tuple(os.fsdecode(value) for value in raw.rstrip(bytes((0,))).split(bytes((0,))))
+        start_ticks = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
+        return ProcessIdentity(executable, args, proc.stat().st_uid == os.getuid(),
+                               os.getsid(pid) == pid and os.getpgid(pid) == pid, start_ticks)
+    except (OSError, ValueError, OverflowError, IndexError):
+        return None
+
+
+def explicit_data_dir(args):
+    """Recognize only one unambiguous absolute --user-data-dir argument."""
+    values = []
+    for index, value in enumerate(args[1:], 1):
+        if value == "--user-data-dir":
+            if index + 1 >= len(args):
+                return None
+            values.append(args[index + 1])
+        elif value.startswith("--user-data-dir="):
+            values.append(value.split("=", 1)[1])
+    if len(values) != 1 or not Path(values[0]).is_absolute():
+        return None
+    try:
+        return Path(values[0]).resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def lock_owner_state(pid, profile, code):
+    """Return stale, embedded, busy or unknown without sending any signal."""
+    if not pid_alive(pid):
+        return "stale"
+    identity = process_identity(pid)
+    if identity is None or not identity.own_user:
+        return "unknown"
+    if identity.executable != code.resolve() and identity.executable.name != "code":
+        return "stale"
+    actual_profile = explicit_data_dir(identity.args)
+    # A running Code process with a different explicit profile, or an
+    # Electron helper rather than the main process, cannot own this lock.
+    if actual_profile is not None and actual_profile != profile.resolve():
+        return "stale"
+    if any(arg.startswith("--type=") for arg in identity.args[1:]):
+        return "stale"
+    # Only the verified executable + exact AppView profile + flags and
+    # process group/session created by _spawn qualify for a stop action.
+    marker_flags = {"--ozone-platform=x11", "--new-window", "--skip-welcome", "--skip-release-notes"}
+    if (identity.executable == code.resolve() and actual_profile == profile.resolve()
+            and identity.session_leader and marker_flags.issubset(identity.args)
+            and hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")):
+        return "embedded"
+    return "busy" if actual_profile == profile.resolve() else "unknown"
+
+
+class ProfileBusy(RuntimeError):
+    def __init__(self, profile, pid, state, start_ticks=None):
+        self.profile, self.pid = profile, pid
+        identity = process_identity(pid) if state == "embedded" and start_ticks is None else None
+        self.start_ticks = start_ticks if start_ticks is not None else (identity.start_ticks if identity else None)
+        self.can_stop = state == "embedded" and bool(self.start_ticks)
+        if self.can_stop:
+            message = f"An existing process owns the embedded profile (PID {pid}). Stop the old embedded editor or open a recovery profile."
+        else:
+            message = f"An existing process owns or may own the VS Code profile (PID {pid}). Its identity could not be safely stopped; use a recovery profile or close the owning editor."
+        super().__init__(message)
+
+
 def check_code_lock(profile, code):
     pid = code_lock_pid(profile)
     if pid is None:
         return
-    if pid_alive(pid):
-        # A stale PID may have been reused by a different executable. Never
-        # terminate it or infer ownership from a PID alone.
-        try:
-            executable = (Path("/proc") / str(pid) / "exe").resolve(strict=True)
-        except OSError:
-            executable = None
-        if executable is None or executable.name == "code" or executable == code.resolve():
-            raise RuntimeError("An existing process owns VS Code's code.lock. Close the old embedded session or open a separate recovery profile.")
-    # Only a dead PID (or proven unrelated executable) is stale. No settings,
-    # databases, other process, or socket targets are removed.
+    state = lock_owner_state(pid, profile, code)
+    if state != "stale":
+        raise ProfileBusy(profile, pid, state)
+    # Recheck the small lock under the AppView flock before removing it.
+    if code_lock_pid(profile) != pid:
+        raise RuntimeError("VS Code profile lock changed during inspection; retry.")
     (profile / "code.lock").unlink()
-    runtime_logs.record("vscode-native", "Removed stale VS Code code.lock")
+    runtime_logs.record("vscode-native", f"Removed stale VS Code code.lock (PID {pid}); no process stopped")
+
+
+def singleton_lock_pid(profile):
+    lock = profile / "SingletonLock"
+    if not os.path.lexists(lock):
+        return None
+    if not lock.is_symlink():
+        raise RuntimeError("Embedded VS Code profile has an unrecognized lock; close the owning editor and retry.")
+    host, sep, pid_text = os.readlink(lock).rpartition("-")
+    if not sep or host != socket.gethostname() or not pid_text.isdecimal() or int(pid_text) < 1:
+        raise RuntimeError("Embedded VS Code profile has an unverifiable owner; close the owning editor and retry.")
+    return int(pid_text)
+
+
+async def stop_old_embedded_editor(profile, expected_pid, expected_start=None, *, timeout=10.0):
+    """Explicitly confirmed recovery of just the verified orphan main process.
+
+    Do not signal a different runtime/profile, a current AppView, a recycled
+    PID, a process group, or an unverifiable process. Never escalate to KILL.
+    """
+    profile = Path(profile).resolve()
+    code = microsoft_code()
+    lock = (profile / ".tui-platform-lock").open("a")
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another TUI session owns this profile. Return to that session; no process was stopped.") from None
+        owners = {pid for pid in (code_lock_pid(profile), singleton_lock_pid(profile)) if pid is not None}
+        live_owners = {pid for pid in owners if lock_owner_state(pid, profile, code) != "stale"}
+        if not live_owners:
+            check_code_lock(profile, code)
+            check_profile_owner(profile, code)
+            return
+        def same_owner():
+            identity = process_identity(expected_pid)
+            return (identity is not None and expected_start is not None
+                    and identity.start_ticks == expected_start
+                    and lock_owner_state(expected_pid, profile, code) == "embedded")
+        if live_owners != {expected_pid} or not same_owner():
+            raise RuntimeError("The profile owner changed or cannot be verified. No process was stopped; reopen to inspect again.")
+        # pidfd pins the actual process, protecting against PID reuse between
+        # validation and sending the signal. No numeric-PID signal fallback.
+        fd = os.pidfd_open(expected_pid)
+        try:
+            poll = select.poll()
+            poll.register(fd, select.POLLIN)
+            if not poll.poll(0):
+                current = {pid for pid in (code_lock_pid(profile), singleton_lock_pid(profile)) if pid is not None}
+                if expected_pid not in current or not same_owner():
+                    raise RuntimeError("The embedded editor identity changed. No process was stopped.")
+                if any(pid != expected_pid and lock_owner_state(pid, profile, code) != "stale" for pid in current):
+                    raise RuntimeError("Another profile owner appeared. No process was stopped.")
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                runtime_logs.record("vscode-native", f"Requested stop of verified old embedded editor (PID {expected_pid})")
+            deadline = time.monotonic() + timeout
+            while not poll.poll(0) and time.monotonic() < deadline:
+                await asyncio.sleep(.1)
+            if not poll.poll(0):
+                raise RuntimeError("The old embedded editor has not stopped. Its locks were preserved; no force kill was sent.")
+        finally:
+            os.close(fd)
+        # Revalidate ownership; only stale files are cleared. No profile data
+        # or extensions are touched and no other application is terminated.
+        check_code_lock(profile, code)
+        check_profile_owner(profile, code)
+        runtime_logs.record("vscode-native", "Verified old embedded editor stopped; original profile is available")
+    finally:
+        lock.close()
 
 
 def editor_command(code, profile, workspace, initial_file=None, *, software=False, recovery=False):
@@ -179,29 +335,21 @@ def editor_command(code, profile, workspace, initial_file=None, *, software=Fals
     return args
 
 
-def check_profile_owner(profile):
-    """Refuse singleton forwarding; clear only provably stale local symlinks.
-
-    Call under the profile flock. Never remove settings, sockets' targets,
-    or any lock owned by a live or unverifiable process.
-    """
-    lock = profile / "SingletonLock"
-    if not os.path.lexists(lock):
+def check_profile_owner(profile, code=None):
+    """Refuse singleton forwarding; clear only provably stale local symlinks."""
+    pid = singleton_lock_pid(profile)
+    if pid is None:
         return
-    if not lock.is_symlink():
-        raise RuntimeError("Embedded VS Code profile has an unrecognized lock; close the owning editor and retry.")
-    host, sep, pid_text = os.readlink(lock).rpartition("-")
-    if not sep or host != socket.gethostname() or not pid_text.isdecimal() or int(pid_text) < 1:
-        raise RuntimeError("Embedded VS Code profile has an unverifiable owner; close the owning editor and retry.")
-    pid = int(pid_text)
-    if pid_alive(pid):
-        raise RuntimeError("An existing process owns the embedded VS Code profile. Close the previous embedded session or open a separate recovery profile; no desktop editor was stopped.")
+    state = lock_owner_state(pid, profile, code) if code is not None else ("unknown" if pid_alive(pid) else "stale")
+    if state != "stale":
+        raise ProfileBusy(profile, pid, state)
+    if singleton_lock_pid(profile) != pid:
+        raise RuntimeError("VS Code singleton lock changed during inspection; retry.")
     for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
         marker = profile / name
         if marker.is_symlink():
             marker.unlink()
-    runtime_logs.record("vscode-native", "Removed stale singleton symlinks from the embedded profile")
-
+    runtime_logs.record("vscode-native", f"Removed stale singleton symlinks (PID {pid}); no process stopped")
 
 class EditorExited(RuntimeError):
     def __init__(self, code, elapsed):
@@ -304,7 +452,7 @@ class NativeVscodeSession:
             except BlockingIOError:
                 raise RuntimeError("This embedded VS Code profile is already active") from None
             check_code_lock(profile, code)
-            check_profile_owner(profile)
+            check_profile_owner(profile, code)
             self.directory = tempfile.TemporaryDirectory(prefix="tui-code-")
             private = Path(self.directory.name)
             authority = private / "Xauthority"
