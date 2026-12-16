@@ -26,7 +26,7 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog, Select, Static
+from textual.widgets import Button, DataTable, Header, Input, RichLog, Select, Static
 
 from .aws import history
 from .aws.app import AwsBrowser, TGPImage, SixelImage, native_backend
@@ -453,22 +453,11 @@ class PlatformWorkspace(AwsBrowser):
                 yield Button("Close", id="auth-close")
             yield Static("", id="auth-feedback", markup=False)
         with Vertical(id="workspace-main"):
-            bottom = []
-            explorer = None
-            for child in super().compose():
-                if isinstance(child, (Header, Footer)):
-                    continue
-                if child.id in ("split-y", "bottom-panel"):
-                    bottom.append(child)
-                elif child.id == "explorer-body":
-                    explorer = child
-                else:
-                    yield child
-            # One bounded viewport hosts every app; the shell toolbar and
-            # terminal remain outside so they retain their original layout.
+            # Compose each section inside its intended parent. Textual's
+            # context-managed containers are not yielded by super().compose().
             with AppView(id="app-view"):
-                if explorer is not None:
-                    yield explorer
+                yield from self.compose_toolbar()
+                yield from self.compose_explorer()
                 with Vertical(id="harbor-holder"):
                     yield HarborPane()
                 yield StacBrowser()
@@ -478,16 +467,14 @@ class PlatformWorkspace(AwsBrowser):
                             yield Static("Apps | Applications", id="apps-heading")
                             yield Static("Croft and VS Code TUI are separate terminal editors. Ctrl+Q returns to Apps.", id="apps-description")
                             yield HostAppsCatalog()
-            yield from bottom
+            yield from self.compose_bottom_panel()
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
     async def on_mount(self):
-        main = self.query_one("#workspace-main")
-        main.move_child(self.query_one("#split-y"), after=self.query_one("#app-view"))
-        main.move_child(self.query_one("#bottom-panel"), after=self.query_one("#split-y"))
         self.harbor_pane = self.query_one(HarborPane)
         surface = self.query_one("#app-view", AppView)
-        surface.register_app("aws", self.query_one("#explorer-body"))
+        surface.register_app("aws", self.query_one("#explorer-body"),
+                             toolbar=self.query_one("#toolbar"))
         surface.register_app("harbor", self.query_one("#harbor-holder"))
         surface.register_app("stac", self.query_one(StacBrowser))
         surface.register_app("code", self.query_one("#code-holder"))
@@ -584,7 +571,6 @@ class PlatformWorkspace(AwsBrowser):
             self.query_one("#activity-log").display = False
             self.query_one("#s3-terminal").display = True
             self.query_one("#terminal-prompt", Static).update("❯ TUI Platform command")
-        self.query_one("#toolbar").display = not harbor and not stac and not code
         self.query_one("#harbor-platform", Button).set_class(harbor, "active")
         self.query_one("#aws-platform", Button).set_class(not harbor and not stac and not code, "active")
         self.query_one("#stac-open", Button).set_class(stac, "active")

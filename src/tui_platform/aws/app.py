@@ -753,6 +753,13 @@ class AwsBrowser(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
+        yield from self.compose_toolbar()
+        yield from self.compose_explorer()
+        yield from self.compose_bottom_panel()
+        yield Footer()
+
+    def compose_toolbar(self) -> ComposeResult:
+        """Compose the S3-specific controls at the caller's current container."""
         with Vertical(id="toolbar"):
             yield Static("AWS / S3 Explorer", id="heading")
             yield Static(self._connection_label(), id="status", markup=False)
@@ -773,6 +780,9 @@ class AwsBrowser(App):
                 yield Button("Panel ^J", id="terminal-toggle")
                 yield Button("■ Stop", id="stop-operations", variant="error", disabled=True)
                 yield CopyableInput(placeholder="Filter rows", id="filter")
+
+    def compose_explorer(self) -> ComposeResult:
+        """Compose the explorer as one child of the caller's viewport."""
         with Horizontal(id="explorer-body"):
             with VerticalScroll(id="unified-sidebar"):
                 with Collapsible(title="S3 Explorer", collapsed=False, id="s3-explorer-section"):
@@ -988,6 +998,9 @@ class AwsBrowser(App):
                                 yield ClickableKitty(id="native-kitty")
                                 yield ClickableSixel(id="native-sixel")
                             yield Static("", id="pixel-inspector", markup=False)
+
+    def compose_bottom_panel(self) -> ComposeResult:
+        """Compose the shared terminal and its resize handle."""
         yield PaneDivider("y", id="split-y")
         with Vertical(id="bottom-panel"):
             with Horizontal(id="panel-tabs"):
@@ -1001,7 +1014,6 @@ class AwsBrowser(App):
                 yield RichLog(id="terminal-output", max_lines=1000, wrap=True, markup=False)
                 yield Static("❯ S3 command", id="terminal-prompt", markup=False)
                 yield TerminalInput(placeholder="Type a command · ↑ history · help", id="terminal-command")
-        yield Footer()
 
     async def cancellable_call(self, function, *args, **kwargs):
         token = Event()

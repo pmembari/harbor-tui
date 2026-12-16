@@ -36,6 +36,7 @@ class AppView(Vertical):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._apps: dict[str, Widget] = {}
+        self._toolbars: dict[str, Widget] = {}
         self.active_app: str | None = None
 
     @property
@@ -43,14 +44,20 @@ class AppView(Vertical):
         """Application identifiers in registration order."""
         return tuple(self._apps)
 
-    def register_app(self, name: str, widget: Widget) -> None:
-        """Register a direct child; this does not remount or relayout it."""
+    def register_app(self, name: str, widget: Widget, *, toolbar: Widget | None = None) -> None:
+        """Register a direct child and optional app-specific toolbar."""
         if not name or not isinstance(name, str):
             raise ValueError("An application needs a non-empty identifier")
         if widget.parent is not self:
             raise ValueError("Application widgets must be direct AppView children")
         if name in self._apps and self._apps[name] is not widget:
             raise ValueError("Application identifier is already registered: " + name)
+        if toolbar is not None:
+            if toolbar is widget or toolbar.parent is not self:
+                raise ValueError("Application toolbars must be separate direct AppView children")
+            if name in self._toolbars and self._toolbars[name] is not toolbar:
+                raise ValueError("Application toolbar is already registered: " + name)
+            self._toolbars[name] = toolbar
         self._apps[name] = widget
 
     def show_app(self, name: str, *, companion: str | None = None) -> None:
@@ -63,6 +70,9 @@ class AppView(Vertical):
             raise ValueError("Unregistered application: " + ", ".join(sorted(unknown)))
         for key, widget in self._apps.items():
             widget.display = key in visible
+        # Toolbars belong to the primary app, not its optional companion.
+        for key, toolbar in self._toolbars.items():
+            toolbar.display = key == name
         self.active_app = name
 
     def app_widget(self, name: str) -> Widget:

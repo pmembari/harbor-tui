@@ -11,8 +11,8 @@ PlatformWorkspace
 ├── Platform toolbar / context actions
 ├── Authentication overlay
 ├── workspace-main
-│   ├── Workspace toolbar (S3 controls)
 │   ├── AppView (fixed allocation, clipped children)
+│   │   ├── toolbar           [S3-specific controls]
 │   │   ├── explorer-body     [AWS, S3, GeoKit]
 │   │   ├── harbor-holder     [Harbor]
 │   │   ├── StacBrowser       [STAC, inline map, calendar]
@@ -23,7 +23,11 @@ PlatformWorkspace
 ```
 
 All four existing applications remain mounted once, directly under the same
-`AppView`. The workspace calls `register_app` for their already-mounted widgets
+`AppView`. The S3 toolbar is a separate direct child registered with the AWS
+application, so hiding its controls cannot resize the shared rendering box.
+The AWS composition helpers explicitly mount the toolbar, explorer, and terminal
+in their intended parents; no context-managed containers are extracted from a
+generator after composition. The workspace calls `register_app` for their already-mounted widgets
 and `show_app` for navigation. Switching only changes visibility, so the
 viewport maintains its width and height while each application retains its
 navigation, selection, and graphical state. No nested Textual App is created.
