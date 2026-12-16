@@ -82,13 +82,60 @@ def test_runtime_logs_redact_endpoint_urls_and_sensitive_values():
 
 
 def test_shared_information_panel_exposes_consistent_log_controls():
-    source = (Path(__file__).parents[1] / "src/tui_platform/information_panel.py").read_text()
+    source = (Path(__file__).parents[1] / "src/tui_platform/shared/information_panel.py").read_text()
     for control in ("information-log-source", "information-log-level",
                     "information-log-autoscroll", "information-clear"):
         assert control in source
     assert 'runtime_logs.format_logs(self._filtered_logs())' in source
-    assert "from .clipboard import copy_text" in source
+    assert "from ..clipboard import copy_text" in source
     workspace = (Path(__file__).parents[1] / "src/tui_platform/workspace.py").read_text()
     assert 'yield Button("Logs", id="workspace-logs")' in workspace
     assert 'Binding("ctrl+alt+l", "show_logs", "Logs")' in workspace
     assert 'Binding("ctrl+alt+shift+l", "copy_logs", "Copy logs")' in workspace
+
+
+def test_fragmented_textual_print_and_subprocess_streams():
+    import asyncio
+    runtime_logs.clear()
+    runtime_logs.capture_print("stdout", "workflow ")
+    runtime_logs.capture_print("stdout", "finished\n")
+    runtime_logs.capture_print("stderr", 'password="two ')
+    runtime_logs.capture_print("stderr", 'words"\n')
+    async def child():
+        import sys
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "import sys; print('native out'); print('native error', file=sys.stderr)",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        await asyncio.gather(
+            runtime_logs.capture_pipe(proc.stdout, "stdout:vscode-native:Code"),
+            runtime_logs.capture_pipe(proc.stderr, "stderr:vscode-native:Code"))
+        assert await proc.wait() == 0
+    asyncio.run(child())
+    assert runtime_logs.snapshot(source="Stdout")[0]["message"] == "workflow finished"
+    assert runtime_logs.snapshot(source="Stderr")[0]["message"] == "password=[REDACTED]"
+    native = runtime_logs.format_logs(runtime_logs.snapshot(source="Microsoft VS Code"))
+    assert "native out" in native and "native error" in native
+    assert "stdout:vscode-native:Code" in native and "stderr:vscode-native:Code" in native
+    assert "two words" not in runtime_logs.format_logs(runtime_logs.snapshot())
+    runtime_logs.clear()
+
+
+def test_workspace_captures_textual_print_events_not_button_history():
+    import asyncio
+    import sys
+    from tui_platform.workspace import PlatformWorkspace
+
+    async def scenario():
+        runtime_logs.clear()
+        app = PlatformWorkspace()
+        async with app.run_test(size=(120, 40)) as pilot:
+            print("actual workspace stdout")
+            print("actual workspace stderr", file=sys.stderr)
+            app.log_event("button", "clicked")
+            await pilot.pause()
+            logs = runtime_logs.snapshot()
+            assert any(item["source"] == "stdout" and item["message"] == "actual workspace stdout" for item in logs)
+            assert any(item["source"] == "stderr" and item["message"] == "actual workspace stderr" for item in logs)
+            assert not any(item["message"] == "clicked button" for item in logs)
+        runtime_logs.clear()
+    asyncio.run(scenario())

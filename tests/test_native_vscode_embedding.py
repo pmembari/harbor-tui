@@ -150,6 +150,59 @@ def test_generic_desktop_launcher_cannot_detach_microsoft_vscode():
         process.assert_not_called()
 
 
+def test_kitty_geometry_ignores_textual_redirected_stdout(monkeypatch):
+    import fcntl
+    import pty
+    import sys
+    import termios
+    from tui_platform.desktop import vscode_view
+
+    master, slave = pty.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 1000, 800))
+        class Redirected:
+            def fileno(self):
+                raise ValueError("Textual stream has no terminal descriptor")
+        with monkeypatch.context() as patch:
+            patch.setenv("KITTY_WINDOW_ID", "1")
+            patch.setattr(sys, "stdout", Redirected())
+            patch.setattr(vscode_view.os, "open", lambda *args: os.dup(slave))
+            assert vscode_view.kitty_cell_size() == (10, 20)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_renderer_exception_reason_and_stack_are_logged():
+    from unittest.mock import patch, AsyncMock
+    from tui_platform.workspace import PlatformWorkspace
+    from tui_platform.desktop.vscode_view import NativeVscodePane, NativeVscodeSurface
+    from tui_platform.shared import runtime_logs
+
+    async def scenario():
+        runtime_logs.clear()
+        app = PlatformWorkspace()
+        async with app.run_test(size=(120, 40)) as pilot:
+            app.switch_platform("code")
+            pane = app.query_one(NativeVscodePane)
+            with patch.object(NativeVscodeSurface, "set_active"):
+                pane.open()
+                await pilot.pause()
+            surface = pane.query_one(NativeVscodeSurface)
+            with patch.object(surface, "geometry", return_value=(0, 0, 100, 20, 10, 20)), \
+                    patch("tui_platform.desktop.vscode_view.NativeVscodeSession.start",
+                          new=AsyncMock(side_effect=ValueError("bad geometry password=secretfixture"))):
+                await surface.run_editor()
+            logs = runtime_logs.format_logs(runtime_logs.snapshot(source="Microsoft VS Code"))
+            assert "ValueError: bad geometry" in logs
+            assert "starting the private Microsoft VS Code session" in logs
+            assert "vscode_view.py:" in logs
+            assert "secretfixture" not in logs
+            assert "password=[REDACTED]" in logs
+        runtime_logs.clear()
+    asyncio.run(scenario())
+
+
 def test_key_chords_are_native_x11_keysyms():
     from tui_platform.desktop.vscode_view import keysyms
     assert keysyms("ctrl+shift+p") == [0xffe3, 0xffe1, ord("p")]

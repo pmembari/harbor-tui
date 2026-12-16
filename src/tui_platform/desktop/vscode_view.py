@@ -6,8 +6,8 @@ import fcntl
 import os
 from pathlib import Path
 import struct
-import sys
 import termios
+from ..shared import runtime_logs
 
 from textual import events
 from textual.app import ComposeResult
@@ -55,12 +55,19 @@ def keysyms(key, character=None):
 def kitty_cell_size():
     if not (os.environ.get("KITTY_WINDOW_ID") or os.environ.get("TERM") == "xterm-kitty"):
         raise RuntimeError("Microsoft VS Code embedding requires native Kitty")
-    if not sys.stdout.isatty() or not Path("/dev/shm").is_dir():
+    if not Path("/dev/shm").is_dir():
         raise RuntimeError("The local Kitty shared-memory transport is unavailable")
-    rows, cols, px, py = struct.unpack("HHHH", fcntl.ioctl(
-        sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8))
+    # Textual replaces sys.stdout with a PrintCapture object which may report
+    # a closed/non-file descriptor. Read the actual controlling terminal.
+    # Do not open a window or write any escape sequences to this fd.
+    fd = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+    try:
+        rows, cols, px, py = struct.unpack("HHHH", fcntl.ioctl(
+            fd, termios.TIOCGWINSZ, b"\0" * 8))
+    finally:
+        os.close(fd)
     if not (rows and cols and px >= cols and py >= rows):
-        raise RuntimeError("Kitty did not report its pixel cell geometry")
+        raise RuntimeError(f"Kitty did not report usable pixel geometry ({cols}x{rows} cells, {px}x{py} pixels)")
     return px // cols, py // rows
 
 
@@ -150,11 +157,13 @@ class NativeVscodeSurface(Static, can_focus=True):
                 return
             self._requested_size = None
             self.tiles.render(client.frame, [], geometry)
-        except (OSError, RuntimeError) as exc:
-            self.status("Rendering unavailable: " + str(exc))
+        except (OSError, RuntimeError, ValueError) as exc:
+            message = runtime_logs.record_exception("vscode-native", "refreshing viewport", exc)
+            self.status(f"Rendering unavailable: {message} · See Logs")
             self.set_active(False)
 
     async def run_editor(self):
+        phase = "measuring Kitty viewport"
         try:
             self.status("Starting installed Microsoft VS Code on a private display…")
             for _ in range(40):
@@ -166,18 +175,23 @@ class NativeVscodeSurface(Static, can_focus=True):
                 raise RuntimeError("The AppView has no usable rendering area")
             _, _, cols, rows, cw, ch = geometry
             self.tiles = KittyTiles(self.write)
+            runtime_logs.record("vscode-native", f"AppView geometry: {cols}x{rows} cells, {cols*cw}x{rows*ch} pixels")
+            phase = "starting the private Microsoft VS Code session"
             self.session = await NativeVscodeSession.start(Path.cwd(), cols * cw, rows * ch)
             client = self.session.client
             client.clipboard = self.copy_from_editor
             self.status("Microsoft VS Code · Private local renderer")
+            runtime_logs.record("vscode-native", "Private editor connected to local framebuffer")
             client.request(False)
             while True:
+                phase = "receiving framebuffer updates"
                 dirty = await client.update()
                 if self.session.editor.returncode is not None:
                     raise RuntimeError("Microsoft VS Code has exited")
                 if self.active and self.uncovered():
                     geometry = self.geometry()
                     if geometry:
+                        phase = "uploading Kitty graphics"
                         self.tiles.render(client.frame, dirty, geometry)
                 # No capture requests while hidden; editor, terminals and
                 # files remain live in the same native process.
@@ -185,18 +199,26 @@ class NativeVscodeSurface(Static, can_focus=True):
                 client.request(True)
         except asyncio.CancelledError:
             raise
-        except (OSError, RuntimeError, asyncio.IncompleteReadError) as exc:
-            self.status("Microsoft VS Code unavailable: " + str(exc).splitlines()[0])
         except Exception as exc:
-            self.status("Microsoft VS Code renderer failed (" + type(exc).__name__ + ")")
+            message = runtime_logs.record_exception("vscode-native", phase, exc)
+            self.status(f"Microsoft VS Code: {type(exc).__name__}: {message[:180]} · See Logs")
         finally:
-            if self.tiles:
-                self.tiles.close()
+            try:
+                if self.tiles:
+                    self.tiles.close()
+            except Exception as exc:
+                runtime_logs.record_exception("vscode-native", "removing Kitty graphics", exc)
+            finally:
                 self.tiles = None
-            if self.session:
-                await self.session.close()
+            try:
+                if self.session:
+                    await self.session.close()
+            except Exception as exc:
+                runtime_logs.record_exception("vscode-native", "closing private editor", exc)
+            finally:
                 self.session = None
-            self._worker = None
+                self.active = False
+                self._worker = None
 
     def metrics(self):
         if not self.accepting_input:

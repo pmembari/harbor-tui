@@ -140,7 +140,7 @@ def main(argv=None):
             if not remainder:
                 from .workspace import PlatformWorkspace
                 from .runtime_logs import install as capture_runtime_output
-                capture_runtime_output()
+                capture_runtime_output(mirror_streams=False)
                 PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url, "aws").run()
                 return 0
             cloud = Cloud(args.profile, args.region, args.endpoint_url)
@@ -149,7 +149,7 @@ def main(argv=None):
             if not remainder:
                 from .workspace import PlatformWorkspace
                 from .runtime_logs import install as capture_runtime_output
-                capture_runtime_output()
+                capture_runtime_output(mirror_streams=False)
                 PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url, "harbor").run()
                 return 0
             if not args.registry:
@@ -160,7 +160,7 @@ def main(argv=None):
         else:
             from .workspace import PlatformWorkspace
             from .runtime_logs import install as capture_runtime_output
-            capture_runtime_output()
+            capture_runtime_output(mirror_streams=False)
             PlatformWorkspace(args.registry, args.profile, args.region, args.endpoint_url).run()
             return 0
         if isinstance(result, int):

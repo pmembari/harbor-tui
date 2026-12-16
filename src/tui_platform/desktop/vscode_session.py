@@ -14,6 +14,7 @@ import struct
 import tempfile
 
 from .vscode_rfb import RfbClient, checked_size
+from ..shared import runtime_logs
 
 
 def is_microsoft_vscode(item):
@@ -97,6 +98,20 @@ class NativeVscodeSession:
     def __init__(self):
         self.editor = self.wm = self.display = self.client = None
         self.directory = self.profile_lock = None
+        self._log_tasks = []
+
+    async def _spawn(self, component, *args, **kwargs):
+        # Drain both pipes concurrently. Child diagnostics must never write
+        # on the TUI graphics stream or be silently discarded.
+        process = await asyncio.create_subprocess_exec(
+            *args, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True, **kwargs)
+        for channel in ("stdout", "stderr"):
+            self._log_tasks.append(asyncio.create_task(runtime_logs.capture_pipe(
+                getattr(process, channel), f"{channel}:vscode-native:{component}")))
+        runtime_logs.record("vscode-native", f"Started {component}")
+        return process
 
     @classmethod
     async def start(cls, workspace, width, height, *, profile=None, initial_file=None):
@@ -130,14 +145,12 @@ class NativeVscodeSession:
             write_authority(authority, number)
             display = f":{number}"
             env = private_environment(display, authority)
-            self.display = await asyncio.create_subprocess_exec(
-                server, display, "-geometry", f"{width}x{height}", "-depth", "24",
+            self.display = await self._spawn(
+                "Xvnc", server, display, "-geometry", f"{width}x{height}", "-depth", "24",
                 "-auth", str(authority), "-nolisten", "tcp", "-rfbport", "-1",
                 "-rfbunixpath", str(socket_path), "-rfbunixmode", "0600",
                 "-SecurityTypes", "None", "-FrameRate", "100",
                 "-SendPrimary=0", "-SetPrimary=0",
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
             )
             for _ in range(120):
                 if self.display.returncode is not None:
@@ -160,11 +173,7 @@ class NativeVscodeSession:
     <decor>no</decor><maximized>yes</maximized>
   </application></applications>
 </openbox_config>""")
-            self.wm = await asyncio.create_subprocess_exec(
-                wm, "--config-file", str(config), env=env,
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
-            )
+            self.wm = await self._spawn("Openbox", wm, "--config-file", str(config), env=env)
             args = [str(code), "--ozone-platform=x11", "--new-window",
                     "--user-data-dir", str(profile), "--skip-welcome",
                     "--skip-release-notes", str(workspace)]
@@ -173,11 +182,7 @@ class NativeVscodeSession:
                 if not initial_file.is_relative_to(workspace):
                     raise RuntimeError("Editor file must belong to the selected workspace")
                 args.append(str(initial_file))
-            self.editor = await asyncio.create_subprocess_exec(
-                *args, cwd=str(workspace), env=env,
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
-            )
+            self.editor = await self._spawn("Microsoft Code", *args, cwd=str(workspace), env=env)
             return self
         except BaseException:
             await self.close()
@@ -188,8 +193,17 @@ class NativeVscodeSession:
             await self.client.close()
             self.client = None
         # The private display and window manager belong only to this session.
-        for process in (self.editor, self.wm, self.display):
-            await stop_process(process)
+        for component, process in (("Microsoft Code", self.editor), ("Openbox", self.wm), ("Xvnc", self.display)):
+            if process is not None:
+                await stop_process(process)
+                runtime_logs.record("vscode-native", f"{component} stopped (exit {process.returncode})")
+        # Children can inherit pipes. Do not hang shutdown waiting on them.
+        if self._log_tasks:
+            _, pending = await asyncio.wait(self._log_tasks, timeout=1)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*self._log_tasks, return_exceptions=True)
+            self._log_tasks.clear()
         self.editor = self.wm = self.display = None
         if self.directory:
             self.directory.cleanup()

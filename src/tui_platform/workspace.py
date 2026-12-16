@@ -285,15 +285,11 @@ class PlatformWorkspace(AwsBrowser):
         }
         self.history_index = 0
 
-    def log_event(self, action, outcome, **fields):
-        """Mirror structured workspace actions into one safe cross-app log."""
-        super().log_event(action, outcome, **fields)
+    def on_print(self, event):
+        """Capture real Python stdout/stderr while Textual owns the terminal."""
         from . import runtime_logs
-        source = {"aws": "s3", "harbor": "harbor", "stac": "stac",
-                  "code": "croft"}.get(getattr(self, "active_platform", ""), "runtime")
-        # Never pass free-form paths, object keys, URLs or credential-bearing
-        # fields into the copyable global log. The detailed S3 RichLog remains.
-        runtime_logs.record(source, f"{outcome} {action}", level=outcome)
+        runtime_logs.capture_print("stderr" if event.stderr else "stdout", event.text)
+        event.stop()
 
     def _diagnostic_snapshot(self):
         # Never serialize widget text, URLs, credentials, resource names or raw logs.
@@ -473,6 +469,9 @@ class PlatformWorkspace(AwsBrowser):
         yield Static("Ready  ·  Information / Commands", id="compact-status")
 
     async def on_mount(self):
+        # Textual replaces sys.stdout/stderr during App.run(); its Print
+        # event captures application output without mirroring screen escapes.
+        self.begin_capture_print(self, stdout=True, stderr=True)
         self.harbor_pane = self.query_one(HarborPane)
         surface = self.query_one("#app-view", AppView)
         surface.register_app("aws", self.query_one("#explorer-body"),

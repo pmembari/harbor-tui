@@ -39,7 +39,7 @@ class InformationPanel(Vertical):
         with Horizontal(id="information-log-controls"):
             yield Select(
                 [(source, source) for source in (
-                    "All", "Harbor", "S3", "STAC", "Code Space", "Runtime")],
+                    "All", "Harbor", "S3", "STAC", "Code Space", "Microsoft VS Code", "Stdout", "Stderr", "Runtime")],
                 value="All", allow_blank=False, id="information-log-source")
             yield Select(
                 [(level, level) for level in (
@@ -116,6 +116,7 @@ class InformationPanel(Vertical):
         self.query_one("#information-log-controls").display = logging_mode
         self.query_one("#information-clear", Button).display = logging_mode
         self.query_one("#information-copy", Button).label = "Copy logs" if logging_mode else "Copy view"
+        self.query_one("#information-all", Button).label = "Copy all logs" if logging_mode else "Copy all"
         if logging_mode:
             entries = self._filtered_logs()
             content = runtime_logs.format_logs(entries)
@@ -166,7 +167,9 @@ class InformationPanel(Vertical):
                     "Clipboard: " + ("terminal fallback (unverified)" if provider == "terminal-unverified" else provider))
         elif key == "all":
             from ..clipboard import copy_text
-            copy_text(self.workspace, json.dumps(self.report(), indent=2))
+            text = (runtime_logs.format_logs(runtime_logs.snapshot()) if self.mode == "logs"
+                    else json.dumps(self.report(), indent=2))
+            copy_text(self.workspace, text)
         elif key == "clear":
             if self.mode == "logs":
                 runtime_logs.clear()

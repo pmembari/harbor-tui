@@ -7,6 +7,10 @@ on:
       - 'src/tui_platform/desktop/host_apps_widget.py'
       - 'src/tui_platform/workspace.py'
       - 'tests/test_native_vscode_embedding.py'
+      - 'tests/test_runtime_logs.py'
+      - 'tests/kitty_native_smoke.py'
+      - 'src/tui_platform/shared/runtime_logs.py'
+      - 'src/tui_platform/shared/information_panel.py'
       - '.github/workflows/native-vscode-embedding.yml'
 permissions:
   contents: read
@@ -22,11 +26,19 @@ jobs:
       - name: Install native display and official stable Microsoft VS Code
         run: |
           sudo apt-get update
-          sudo apt-get install -y tigervnc-standalone-server openbox
+          sudo apt-get install -y tigervnc-standalone-server openbox kitty xvfb xauth libgl1-mesa-dri
           curl --fail --location --retry 3 https://update.code.visualstudio.com/latest/linux-deb-x64/stable -o /tmp/code.deb
           sudo apt-get install -y /tmp/code.deb
       - run: python -m pip install -e . 'pytest>=8,<10'
       - name: Native editor input, file write, and transport benchmark
         env:
           TUI_NATIVE_VSCODE_LIVE: '1'
-        run: pytest -q -s tests/test_native_vscode_embedding.py
+        run: pytest -q -s tests/test_native_vscode_embedding.py tests/test_runtime_logs.py
+      - name: Real Kitty window and shared-memory presentation
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          result="$RUNNER_TEMP/kitty-smoke.json"
+          timeout 90s xvfb-run -a -s '-screen 0 1280x1024x24' kitty --config NONE -o linux_display_server=x11 -o shell_integration=disabled -o initial_window_width=1000 -o initial_window_height=750 -o confirm_os_window_close=0 python tests/kitty_native_smoke.py "$result"
+          cat "$result"
+          python -c 'import json,sys; assert json.load(open(sys.argv[1]))["ok"]' "$result"
