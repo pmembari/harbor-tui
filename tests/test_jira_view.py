@@ -79,6 +79,7 @@ def test_jira_widget_switch_preserves_running_child(monkeypatch, tmp_path):
             assert not app.query_one("#jira-install", Button).disabled
             assert app.query_one("#jira-open", Button).disabled
             assert not app.query_one("#auth-toggle", Button).disabled
+            pane._show_view("issues")
             await terminal.launch([sys.executable, "-u", "-c",
                                    "import time; print('Jira test'); time.sleep(20)"], dict(os.environ))
             try:
@@ -96,4 +97,5 @@ def test_jira_widget_switch_preserves_running_child(monkeypatch, tmp_path):
                 await terminal.stop()
             assert terminal.session is None
     asyncio.run(scenario())
+
 

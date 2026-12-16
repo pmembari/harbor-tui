@@ -78,8 +78,8 @@ class JiraAuthPanel(VerticalScroll):
     def _buttons(self):
         busy = self._request is not None
         self.query_one("#jira-auth-test", Button).disabled = busy
-        self.query_one("#jira-auth-connect", Button).disabled = busy or self.pane.terminal_running or self.pane.busy
-        self.query_one("#jira-auth-disconnect", Button).disabled = busy or self.pane.busy or (
+        self.query_one("#jira-auth-connect", Button).disabled = busy or self.pane.terminal_running or self.pane.busy or self.pane.board_busy
+        self.query_one("#jira-auth-disconnect", Button).disabled = busy or self.pane.busy or self.pane.board_busy or (
             not self.pane.credentials and not self.pane.terminal_running
         )
         for field in self.query(Input):
@@ -96,7 +96,7 @@ class JiraAuthPanel(VerticalScroll):
         if self._request is not None:
             return
         if key == "jira-auth-disconnect":
-            if self.pane.busy:
+            if self.pane.busy or self.pane.board_busy:
                 self.status("Wait for the current Jira operation to finish.")
                 return
             self._disconnecting = True
@@ -104,8 +104,8 @@ class JiraAuthPanel(VerticalScroll):
             self._request = self.run_worker(self._disconnect(), group="jira-auth", exit_on_error=False)
             self._buttons()
             return
-        if key == "jira-auth-connect" and (self.pane.busy or self.pane.terminal_running):
-            self.status("Stop the running Jira session before connecting with different credentials.")
+        if key == "jira-auth-connect" and (self.pane.busy or self.pane.terminal_running or self.pane.board_busy):
+            self.status("Wait for the current Jira operation or stop JiraTUI before changing credentials.")
             return
         try:
             credentials = JiraCredentials.from_fields(
@@ -133,13 +133,12 @@ class JiraAuthPanel(VerticalScroll):
                                 level="INFO" if result.ok else "WARNING")
             if result.ok and connect:
                 if not self.pane.accept_credentials(credentials):
-                    self.status("Stop the running Jira session, then connect again.")
+                    self.status("Wait for the board operation or stop the running JiraTUI session, then connect again.")
                     return
                 self.query_one("#jira-auth-password", Input).value = ""
                 self._request = None
                 self.owner.close_jira_auth(cancel=False)
-                # The explicit Connect click may open the already installed client,
-                # but must never trigger dependency installation.
+                # Connect opens the native board without installing or launching JiraTUI.
                 self.pane.open_authenticated()
         finally:
             if generation == self._generation:
@@ -157,3 +156,4 @@ class JiraAuthPanel(VerticalScroll):
             self._request = None
             if self.is_attached:
                 self._buttons()
+

@@ -22,6 +22,7 @@ from textual.widgets import Button, Static
 from ..chromium_controls import ChromiumControlStrip
 from .jira_pty import JIRATUI_VERSION, PtySession, config_path, data_root, executable
 from .jira_auth import JiraCredentials, SessionConfig
+from .jira_board_view import JiraBoard
 
 KEYS = {
     "enter": "\r", "tab": "\t", "shift+tab": "\x1b[Z", "escape": "\x1b",
@@ -314,18 +315,22 @@ class JiraPane(Vertical):
         self.credentials: JiraCredentials | None = None
         self._session_config: SessionConfig | None = None
         self._allow_legacy = True
+        self.view_mode = "board"
 
     def compose(self):
         with Horizontal():
             yield ChromiumControlStrip(self, group="jira", id="chromium-jira-controls")
+            yield Button("Board", id="jira-board-tab", variant="primary")
             yield Button("Install JiraTUI", id="jira-install")
             yield Button("Configure Jira", id="jira-configure")
-            yield Button("Open Jira", id="jira-open", variant="primary")
+            yield Button("Issues (JiraTUI)", id="jira-open")
             yield Button("Stop Jira", id="jira-stop")
-        yield Static("JiraTUI · Authenticate using the top Authentication button; install once to open Jira.", id="jira-status", markup=False)
+        yield Static("Jira · Authenticate to view your Kanban boards. JiraTUI is optional for advanced issue management.", id="jira-status", markup=False)
+        yield JiraBoard()
         yield JiraTerminal()
 
     def on_mount(self):
+        self._show_view("board")
         self._buttons()
 
     def _buttons(self):
@@ -333,9 +338,12 @@ class JiraPane(Vertical):
         ready = executable() is not None
         for name, disabled in (("install", ready or self.busy or running),
                                ("configure", self.busy),
-                               ("open", not ready or self.busy or running),
+                               ("open", not ready or self.busy),
                                ("stop", not running or self.busy)):
             self.query_one("#jira-" + name, Button).disabled = disabled
+        self.query_one("#jira-board-tab", Button).set_class(self.view_mode == "board", "active")
+        self.query_one("#jira-open", Button).set_class(self.view_mode == "issues", "active")
+        self.query_one("#chromium-jira-controls", ChromiumControlStrip).update_state(active=self.view_mode)
         panels = self.app.query("#jira-auth-panel")
         if panels and panels.first().is_mounted and panels.first().display:
             panels.first()._buttons()
@@ -345,32 +353,47 @@ class JiraPane(Vertical):
 
     def set_active(self, value):
         self.active = value
-        self.query_one(JiraTerminal).set_active(value)
+        self.query_one(JiraTerminal).set_active(value and self.view_mode == "issues")
+
+    def _show_view(self, mode):
+        self.view_mode = mode
+        self.query_one(JiraBoard).display = mode == "board"
+        self.query_one(JiraTerminal).display = mode == "issues"
+        self.query_one(JiraTerminal).set_active(self.active and mode == "issues")
+        self._buttons()
+
+    @property
+    def board_busy(self):
+        return self.query_one(JiraBoard).busy
 
     @property
     def terminal_running(self):
         return self.query_one(JiraTerminal).running
 
     def accept_credentials(self, credentials):
-        if self.busy or self.terminal_running:
+        if self.busy or self.terminal_running or self.board_busy:
             return False
         self.credentials = credentials
         self._allow_legacy = False
-        self.status("Authenticated. Open Jira." if executable() else "Authenticated. Install JiraTUI to open Jira.")
+        self.status("Authenticated. Choose a Jira board; JiraTUI is optional for detailed issue management.")
         self._buttons()
         return True
 
     def open_authenticated(self):
-        if self.credentials and executable() and not self.busy and not self.terminal_running:
-            self._start_action("jira-open")
+        if self.credentials:
+            self._show_view("board")
+            self.query_one(JiraBoard).start_session()
 
     async def disconnect(self):
         # Clear the parent credential reference even if the child has to be stopped.
         self.busy = True
         self.credentials = None
         self._allow_legacy = False
+        board = self.query_one(JiraBoard)
+        board.reset()
         self._buttons()
         try:
+            await board.query_one("#jira-board-columns").remove_children()
             await self.query_one(JiraTerminal).stop()
             self._cleanup_session_config()
             self.status("Disconnected. Use Authentication to sign in.")
@@ -396,14 +419,21 @@ class JiraPane(Vertical):
 
     def on_button_pressed(self, event):
         key = event.button.id
-        if key not in {"jira-install", "jira-configure", "jira-open", "jira-stop"}:
+        if key not in {"jira-board-tab", "jira-install", "jira-configure", "jira-open", "jira-stop"}:
             return
         event.stop()
+        if key == "jira-board-tab":
+            self._show_view("board")
+            return
         if key == "jira-configure":
             self.app.open_jira_auth()
             return
         if self.busy:
             return
+        if key == "jira-open":
+            self._show_view("issues")
+            if self.terminal_running:
+                return
         if key == "jira-stop":
             self.run_worker(self.query_one(JiraTerminal).stop(), group="jira-stop", exclusive=True, exit_on_error=False)
             return
@@ -494,4 +524,5 @@ class JiraPane(Vertical):
             self.busy = False
             if self.is_attached:
                 self._buttons()
+
 

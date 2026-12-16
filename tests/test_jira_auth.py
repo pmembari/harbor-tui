@@ -71,6 +71,7 @@ def test_top_authentication_opens_jira_inline_and_clears_password(monkeypatch, t
     from textual.widgets import Button, Input
     from tui_platform.desktop.jira_auth_panel import JiraAuthPanel
     from tui_platform.desktop.jira_view import JiraPane
+    from tui_platform.desktop.jira_board_view import JiraBoard
     from tui_platform.desktop import jira_auth_panel
     from tui_platform.desktop.jira_auth import ConnectionResult
     from tui_platform.workspace import PlatformWorkspace
@@ -78,6 +79,9 @@ def test_top_authentication_opens_jira_inline_and_clears_password(monkeypatch, t
     async def successful(_):
         return ConnectionResult(True, "Jira API authentication successful.")
 
+    async def no_network(self, api):
+        self.status("Test board catalog loaded.")
+    monkeypatch.setattr(JiraBoard, "_load_boards", no_network)
     monkeypatch.setattr(jira_auth_panel, "test_connection", successful)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     async def scenario():
@@ -116,3 +120,4 @@ def test_top_authentication_opens_jira_inline_and_clears_password(monkeypatch, t
             assert pane.credentials is None
             assert app.screen is screen
     asyncio.run(scenario())
+

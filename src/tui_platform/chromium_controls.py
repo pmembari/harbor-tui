@@ -187,10 +187,22 @@ BUTTON_SETS = {
         ("context-close", "Close", "close", "utility"),
     ),
     "jira": (
+        ("jira-board-tab", "Board", "grid", "primary"),
         ("jira-install", "Install JiraTUI", "download", "utility"),
         ("jira-configure", "Configure Jira", "settings", "utility"),
-        ("jira-open", "Open Jira", "folder", "primary"),
+        ("jira-open", "Issues (JiraTUI)", "folder", "utility"),
         ("jira-stop", "Stop Jira", "close", "utility"),
+    ),
+    "jira_board": (
+        ("jira-board-list", "Boards", "grid", "utility"),
+        ("jira-board-load", "Load board", "folder", "primary"),
+        ("jira-board-refresh", "Refresh", "refresh", "utility"),
+        ("jira-board-more", "Load more", "arrow-right", "utility"),
+        ("jira-board-create", "Create issue", "plus", "utility"),
+    ),
+    "jira_detail": (
+        ("jira-detail-save", "Save", "check", "primary"),
+        ("jira-detail-close", "Close", "close", "utility"),
     ),
     "jira_auth": (
         ("jira-auth-test", "Test connection", "shield", "utility"),
@@ -342,7 +354,7 @@ window.toolbarSet=next=>{
  state=Object.assign({},state,next||{});
  for(const b of host.querySelectorAll("button")){
   const id=b.dataset.control;
-  const target={"harbor-platform":"harbor","aws-platform":"aws","stac-open":"stac","code-platform":"code","jira-platform":"jira"}[id];
+  const target={"harbor-platform":"harbor","aws-platform":"aws","stac-open":"stac","code-platform":"code","jira-platform":"jira","jira-board-tab":"board","jira-open":"issues"}[id];
   b.classList.toggle("active",target===state.active);
   b.classList.toggle("open",id==="auth-toggle"?!!state.auth:id==="context-actions"?!!state.actions:id==="stac-auth"?!!state.stacAuth:false);
   b.style.display=(state.hidden&&state.hidden.includes(id))?"none":"";
@@ -707,5 +719,6 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
 
     async def on_unmount(self):
         await self._close_browser()
+
 
 

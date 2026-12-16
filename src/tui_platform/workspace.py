@@ -974,7 +974,7 @@ class PlatformWorkspace(AwsBrowser):
         self._render_platform()
         if self.active_platform == "jira":
             terminal = self.query_one(JiraTerminal)
-            if terminal.running:
+            if terminal.running and terminal.active:
                 terminal.focus()
             else:
                 button = self.query_one("#auth-toggle", Button)
@@ -1410,5 +1410,6 @@ class PlatformWorkspace(AwsBrowser):
                                title="❯ " + name, border_style="cyan"))
         except Exception as exc:
             output.write(Panel("Request failed: " + type(exc).__name__, title="❯ " + name, border_style="yellow"))
+
 
 
