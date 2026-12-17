@@ -71,7 +71,7 @@ class StacResultsController:
         }
         self.selection_anchor = None
 
-    def _update_selection_marks(self):
+    def _update_selection_marks(self, selection_only=False):
         # Updating cells in place preserves the cursor and avoids synthetic
         # highlight events caused by clearing and recreating the tables.
         page_size = display_page_size(self.document)
@@ -87,7 +87,7 @@ class StacResultsController:
                 label = self._row_label(row)
                 if table.get_cell_at(coordinate) != label:
                     table.update_cell_at(coordinate, label)
-        self._graphic_refresh()
+        self._graphic_refresh(selection_only=selection_only)
 
     def _selected(self, event) -> dict | None:
         if event.data_table.id not in ("stac-table", "stac-table-right"):
@@ -137,12 +137,14 @@ class StacResultsController:
                 rows.append(preview_row)
         features = []
         for row in rows:
-            features.extend(footprints(row.get("inline") or row["details"])["features"])
+            if "_footprints" not in row:
+                row["_footprints"] = footprints(row.get("inline") or row["details"])["features"]
+            features.extend(row["_footprints"])
         target = {"type": "FeatureCollection", "features": features}
-        if not coordinates(footprints(target)):
+        if not features:
             if clear:
                 self.map_doc = target
-                self._map_action("refresh")
+                self._paint_selection_only()
             else:
                 self.query_one("#stac-status", Static).update("No geometry for highlighted item; previous map retained.")
             return False
@@ -152,7 +154,7 @@ class StacResultsController:
             self._map_action("fit")
         else:
             self.map_fit = False
-            self._refresh_map_view()
+            self._paint_selection_only()
         return True
 
     def _zoom_row(self, row, quiet=False):
@@ -178,26 +180,26 @@ class StacResultsController:
         self.selected_href = row["href"]
         self._inspect(row["details"])
         if row["kind"] == "Item":
-            self._remember()
-            index = self.selected_index
-            if shift and self.selection_anchor is not None and index is not None:
-                lo, hi = sorted((self.selection_anchor, index))
-                self.selected_items.update(r["href"] for r in self.rows[lo:hi+1] if r["kind"] == "Item")
-            else:
-                if row["href"] in self.selected_items:
-                    self.selected_items.remove(row["href"])
-                else:
-                    self.selected_items.add(row["href"])
-                self.selection_anchor = index
-            self.preview_href = None
-            self._update_selection_marks()
-            self.selected_index = index
-            self.selected_href = row["href"]
-            self._zoom_selection(clear=not self.selected_items, fit=False)
+            self._toggle_footprint(row, self.selected_index, shift=shift)
         elif row["kind"] == "Asset" and self._is_raster_asset(row):
             self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
         else:
             self._open_row(row)
+
+    def _toggle_footprint(self, row, index, shift=False):
+        self._remember(selection_only=True)
+        if shift and self.selection_anchor is not None and index is not None:
+            lo, hi = sorted((self.selection_anchor, index))
+            self.selected_items.update(r["href"] for r in self.rows[lo:hi+1] if r["kind"] == "Item")
+        else:
+            if row["href"] in self.selected_items:
+                self.selected_items.remove(row["href"])
+            else:
+                self.selected_items.add(row["href"])
+            self.selection_anchor = index
+        self.preview_href = None
+        self._update_selection_marks(selection_only=True)
+        self._zoom_selection(clear=not self.selected_items, fit=False)
 
     def _is_raster_asset(row):
         media = str(row.get("details", {}).get("type", "")).lower()

@@ -38,10 +38,15 @@ class StacPreviewController:
         if "\r" in profile or "\n" in profile:
             message.update("Invalid AWS profile name.")
             return False
-        self.preview_settings = {"source": source, "auth": mode, "origin": origin, "profile": profile}
+        new_settings = {"source": source, "auth": mode, "origin": origin, "profile": profile}
+        changed = new_settings != self.preview_settings or secrets != self.preview_secrets
+        self.preview_settings = new_settings
         self.preview_secrets.clear()
         self.preview_secrets.update(secrets)
-        self.preview_version += 1
+        if changed:
+            self.preview_version += 1
+            self._reset_layers()
+            self._refresh_map_view()
         self._graphic_refresh()
         message.update("Preview settings applied. Open Collections / Items to view thumbnails.")
         return True

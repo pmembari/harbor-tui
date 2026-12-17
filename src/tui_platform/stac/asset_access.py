@@ -17,11 +17,13 @@ AUTH_MODES = frozenset({"inherit", "public", "bearer", "basic", "signed", "aws"}
 
 def selected_candidates(item: dict, item_url: str, source: str = "auto") -> list[dict]:
     """Filter independent STAC candidate generators without URL inference."""
-    if source not in SOURCES:
+    if source not in SOURCES and source != "list-image":
         raise ValueError("Unsupported preview source")
     options = candidates(item, item_url)
     if source == "auto":
         return options
+    if source == "list-image":
+        return [c for c in options if c["kind"] == "image"][:2]
     if source in ("thumbnail", "overview"):
         expected = source
         return [c for c in options if c["kind"] == "image" and any(

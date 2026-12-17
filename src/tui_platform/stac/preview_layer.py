@@ -18,12 +18,14 @@ from ..stac_asset_access import selected_candidates
 
 def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = "auto",
                   auth_headers=None, asset_key: str | None = None,
-                  palette: str = "auto", opacity: float = 0.8):
+                  palette: str = "auto", opacity: float = 0.8, band: int = 1):
     """Render a declared COG asset's georeferenced overview, never a thumbnail."""
     if palette not in ("auto", "gray", "red", "viridis", "terrain"):
         raise ValueError("Unsupported raster palette")
     if not isinstance(opacity, (float, int)) or not 0 <= opacity <= 1:
         raise ValueError("Opacity must be between 0 and 1")
+    if type(band) is not int or band < 1:
+        raise ValueError("Invalid raster band")
     import numpy as np
     import rasterio
     from rasterio.enums import Resampling
@@ -66,15 +68,15 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
                 options["GDAL_HTTP_HEADER_FILE"] = header_path
             with rasterio.Env(**options):
                 with rasterio.open("/vsicurl/" + url) as src:
-                    if not src.crs or src.count < 1:
+                    if not src.crs or src.count < band:
                         continue
                     if (src.width * src.height > 2_000_000 and
-                            (not src.is_tiled or not src.overviews(1))):
+                            (not src.is_tiled or not src.overviews(band))):
                         continue
                     factor = min(1.0, max_side / max(src.width, src.height))
                     width = max(1, round(src.width * factor))
                     height = max(1, round(src.height * factor))
-                    bands = [1] if asset_key is not None else ([1, 2, 3] if src.count >= 3 else [1])
+                    bands = [band] if asset_key is not None else ([1, 2, 3] if src.count >= 3 else [1])
                     data = src.read(indexes=bands, out_shape=(len(bands), height, width),
                                     masked=True, resampling=Resampling.average)
                     transform = src.transform * Affine.scale(src.width / width,
@@ -106,7 +108,7 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
             Image.fromarray(rgba).save(output, "PNG")
             return {"png": output.getvalue(), "crs": crs,
                     "transform": tuple(transform)[:6], "item_url": item_url,
-                    "source_name": name, "palette": palette, "opacity": float(opacity)}
+                    "source_name": name, "band": band, "palette": palette, "opacity": float(opacity)}
         except (OSError, ValueError, ImportError, RuntimeError):
             continue
         finally:
@@ -118,8 +120,8 @@ def prepare_layer(item: dict, item_url: str, max_side: int = 384, source: str = 
     return None
 
 
-def composite_2d(base: Image.Image, layer: dict, center, zoom: float,
-                 bearing: float, fraction: float = 1.0, opacity: float = 0.8):
+def warp_2d(base: Image.Image, layer: dict, center, zoom: float,
+            bearing: float, fraction: float = 1.0):
     """Warp a small georeferenced local preview onto the current 2D OSM view."""
     import numpy as np
     from affine import Affine
@@ -128,7 +130,7 @@ def composite_2d(base: Image.Image, layer: dict, center, zoom: float,
 
     from ..stac_tiles import mercator
     if not layer or "png" not in layer:
-        return base
+        return Image.new("RGBA", base.size)
     w, h = base.size
     cx, cy = mercator(*center)
     scale = 512 * 2 ** max(-2, min(19, zoom + math.log2(max(0.01, fraction))))
@@ -155,14 +157,32 @@ def composite_2d(base: Image.Image, layer: dict, center, zoom: float,
                   src_nodata=None, dst_nodata=0,
                   resampling=Resampling.nearest if channel == 3 else Resampling.bilinear,
                   num_threads=1)
-    output[:, :, 3] = (output[:, :, 3].astype(np.float32) *
-                       max(0.0, min(1.0, opacity))).astype(np.uint8)
-    layer_image = Image.fromarray(output, "RGBA")
-    result = base.convert("RGBA")
-    result.alpha_composite(layer_image)
+    return Image.fromarray(output, "RGBA")
+
+
+def compose_layers(base, overlays, position="below", opacity=1.0):
+    """Composite cached local band images in bottom-to-top order."""
+    result = Image.new("RGBA", base.size, "#263d50")
+    def add(image, alpha):
+        rgba = image.convert("RGBA")
+        if alpha != 1:
+            rgba.putalpha(rgba.getchannel("A").point(lambda x: round(x * alpha)))
+        result.alpha_composite(rgba)
+    if position == "below":
+        add(base, opacity)
+    for image, alpha in overlays:
+        add(image, alpha)
+    if position == "above":
+        add(base, opacity)
     rgb = result.convert("RGB")
     rgb.info.update(base.info)
     return rgb
+
+
+def composite_2d(base, layer, center, zoom, bearing, fraction=1.0, opacity=0.8):
+    if not layer or "png" not in layer:
+        return base
+    return compose_layers(base, [(warp_2d(base, layer, center, zoom, bearing, fraction), opacity)])
 
 
 def terrain_texture(layer):

@@ -235,6 +235,11 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         self._undo_history = []
         self._graphic_seen_urls = set()
         self._preview_layer = None
+        self._preview_layers = []
+        self._layer_cache = OrderedDict()
+        self._layer_serial = 0
+        self._basemap_position = "below"
+        self._basemap_opacity = 1.0
         self._preview_layer_loading = False
         self.preview_settings = {'source': 'auto', 'auth': 'inherit', 'origin': '', 'profile': ''}
         self.preview_secrets = {}
@@ -330,6 +335,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                                     yield Button("Clear selection", id="stac-menu-clear")
                                 with StacHoverMenu("⚒", id="stac-menu-tools"):
                                     yield ChromiumControlStrip(self, group="auto", id="stac-map-tools-icons", classes="chromium-auto-menu")
+                                    yield Button("Layers / Preview", id="stac-menu-layers")
                                     yield Button("GeoKit", id="stac-menu-geokit")
                                     yield Button("History", id="stac-menu-history")
                                     yield Button("Copy diagnostics", id="stac-menu-copy")
@@ -346,7 +352,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
                         yield Button("Information", id="stac-info-tab")
                         yield Button("AOI / WKT", id="stac-aoi-tab")
-                        yield Button("Preview", id="stac-preview-tab")
+                        yield Button("Layers / Preview", id="stac-preview-tab")
                         yield Button("×", id="stac-inspector-close")
                     with Vertical(id="stac-list-panel"):
                         yield Static("Collections / STAC items / Assets", id="stac-list-title")
@@ -380,10 +386,25 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                         with VerticalScroll(id="stac-info-scroll"):
                             yield Static("Item and asset metadata", id="stac-details", markup=False)
                     with VerticalScroll(id="stac-preview-panel"):
+                        yield Static("Map layers · bottom to top", classes="preview-label")
+                        yield Select([("No band layers", "none")], value="none", id="stac-layer-choice", allow_blank=False)
+                        with Horizontal(classes="chromium-auto-row"):
+                            yield Button("Raise", id="stac-layer-raise")
+                            yield Button("Lower", id="stac-layer-lower")
+                            yield Button("Show / Hide", id="stac-layer-toggle")
+                            yield Button("Remove", id="stac-layer-remove")
+                        yield Input(value="80", placeholder="Band opacity (%)", id="stac-layer-opacity")
+                        yield Button("Apply band opacity", id="stac-layer-apply")
+                        yield Static("OSM basemap position", classes="preview-label")
+                        yield Select([("Below bands", "below"), ("Above bands", "above"), ("Hidden", "hidden")],
+                                     value="below", id="stac-basemap-position", allow_blank=False)
+                        yield Input(value="100", placeholder="Basemap opacity (%)", id="stac-basemap-opacity")
+                        yield Button("Apply basemap", id="stac-layer-basemap")
+                        yield Static("Open a COG asset in the item inspector and choose Add band to map. Maximum six layers.", id="stac-layer-status")
                         yield Static("STAC asset preview", classes="preview-label")
                         yield Static("Choose how imagery thumbnails are read. Only declared STAC assets are used.")
                         yield Select([
-                            ("Automatic (thumbnail, renders, COG)", "auto"),
+                            ("Automatic (fast declared images; COG on demand)", "auto"),
                             ("Thumbnail asset", "thumbnail"),
                             ("Overview asset", "overview"),
                             ("STAC Render Extension", "renders"),
@@ -521,7 +542,13 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                     "stac-aoi-source-epsg", "stac-aoi-target-epsg")
     _undo_editors = ("stac-aoi-input", "stac-aoi-result")
 
-    def _remember(self):
+    def _remember(self, selection_only=False):
+        if selection_only:
+            state = ({"selected_items": set(self.selected_items),
+                      "selection_anchor": self.selection_anchor}, {}, {}, {}, self.page_index)
+            self._undo_history.append(state)
+            del self._undo_history[:-50]
+            return
         state = (
             {k: getattr(self,k) if k == "map_doc" else deepcopy(getattr(self, k)) for k in self._undo_fields},
             {k: self.query_one("#"+k).display for k in self._undo_panels},
@@ -538,6 +565,15 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             self.query_one("#stac-status", Static).update("Nothing to undo. Use Back for document navigation.")
             return
         fields, panels, inputs, editors, page = self._undo_history.pop()
+        if not panels:
+            if page != self.page_index:
+                self.page_index = page
+                self._show_page(fit_footprints=False)
+            for k, v in fields.items():
+                setattr(self, k, v)
+            self._update_selection_marks(selection_only=True)
+            self._zoom_selection(clear=True, fit=False)
+            return
         camera_changed = any(getattr(self, k) != v for k,v in fields.items() if k.startswith("map_"))
         for k,v in fields.items():
             setattr(self,k,v)
@@ -591,6 +627,14 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         control = event.button.id
+        if control and control.startswith("stac-layer-"):
+            self._layer_control(control)
+            return
+        if control == "stac-menu-layers":
+            self.query_one("#stac-inspector").display = True
+            self._inspector_tab(False, preview=True)
+            self.call_after_refresh(self._refresh_map_view)
+            return
         if control == "stac-inspector-close":
             self.query_one("#stac-inspector").display = False
             self.query_one("#stac-focus-map", Button).label = "Restore"
@@ -634,8 +678,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         elif control == "stac-preview-map":
             if self._apply_preview_settings():
                 # Preview panel means replace/re-render; the list button still toggles.
-                self._preview_layer = None
-                self.run_worker(self.graphic_action({"type":"layer","index":self.selected_index}), group="stac-preview-map", exclusive=True)
+                self.run_worker(self.graphic_action({"type":"layer","index":self.selected_index,"add":True}), group="stac-preview-map", exclusive=True)
         elif control and control.startswith("stac-aoi-"):
             self._aoi_operation(control)
         elif control == "stac-sort-nearby":
@@ -644,14 +687,14 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             self._show_page()
         elif control == "stac-select-page":
             self._select_page_items()
-            self._update_selection_marks()
-            self._zoom_selection()
+            self._update_selection_marks(selection_only=True)
+            self._zoom_selection(fit=False)
         elif control in ("stac-clear-selection", "stac-deselect-all"):
             self.selected_items.clear()
             self.preview_href = None
             self.selection_anchor = None
-            self._update_selection_marks()
-            self._zoom_selection(clear=True)
+            self._update_selection_marks(selection_only=True)
+            self._zoom_selection(clear=True, fit=False)
         elif control == "stac-zoom-footprint":
             if self.selected_items and self._zoom_selection():
                 return
@@ -1088,6 +1131,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             self.workers.cancel_group(self, "stac-page-preload")
             self.workers.cancel_group(self, "stac-page-navigation")
             self._document_cache.clear()
+            self._reset_layers()
             self.preview_version += 1
             old_client, self._catalog_client = self._catalog_client, None
             if old_client is not None:
@@ -1124,6 +1168,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
 
     def _open_entered(self) -> None:
         url = self.query_one("#stac-url", Input).value.strip()
+        self._document_cache.clear()
         self.run_worker(self._navigate(url, fresh=True), group="stac-preload", exclusive=True)
 
     def _client(self):
@@ -1138,13 +1183,13 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             cached = self._document_cache.get(url)
             if cached is not None and time.monotonic()-cached[0] < 120:
                 self._document_cache.move_to_end(url)
-                return cached[1]
+                return {**cached[1], **{k: list(cached[1][k]) for k in ("features","collections","links") if isinstance(cached[1].get(k), list)}}
         document = await fetch_stac(url, auth=auth, client=self._client(),
                                     method="POST" if body is not None else "GET", json_body=body)
-        if auth is self.auth and body is None and not any(isinstance(document.get(k),list) for k in ("features","collections")):
-            self._document_cache[url] = (time.monotonic(),document)
+        if auth is self.auth and body is None and all(len(document[k]) <= BATCH_SIZE for k in ("features", "collections") if isinstance(document.get(k), list)):
+            self._document_cache[url] = (time.monotonic(), {**document, **{k: list(document[k]) for k in ("features","collections","links") if isinstance(document.get(k), list)}})
             self._document_cache.move_to_end(url)
-            while len(self._document_cache) > 16:
+            while len(self._document_cache) > 8:
                 self._document_cache.popitem(last=False)
         return document
 
@@ -1153,6 +1198,11 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         self.workers.cancel_group(self, "stac-page-navigation")
         self.workers.cancel_group(self, "stac-preload")
         self._document_cache.clear()
+        from .stac_map import release
+        try:
+            await asyncio.to_thread(release)
+        except (RuntimeError, TimeoutError):
+            pass
         if self._catalog_client is not None:
             await self._catalog_client.aclose()
 
@@ -1251,7 +1301,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         self.workers.cancel_group(self, "stac-page-preload")
         self._page_prefetching = False
         self._graphic_seen_urls = {url}
-        self._preview_layer = None
+        self._reset_layers()
         if getattr(self.app, "stac_raster_open", False):
             self.app.close_raster()
         self._undo_history.clear()
@@ -1374,7 +1424,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             "previewVersion": self.preview_version,
         }
 
-    def _graphic_refresh(self):
+    def _graphic_refresh(self, selection_only=False):
         view = next(iter(self.query(StacGraphicInspector)), None)
         if view is None or not view.is_mounted:
             return
@@ -1384,7 +1434,10 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         else:
             # One pending snapshot, consumed by the capture loop. Avoid spawning
             # competing Playwright page.evaluate workers on every highlighted row.
-            view.queue_payload(self.graphic_payload())
+            if selection_only:
+                view.queue_selection(list(self.selected_items))
+            else:
+                view.queue_payload(self.graphic_payload())
 
     async def _append_next_page(self, source_document):
         """One pooled, cancellable request; append without rebuilding visible rows."""
@@ -1395,7 +1448,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             if url in self._graphic_seen_urls:
                 self.next_batch_url = None
                 return False
-            document = await self._read_document(url, fresh=True)
+            document = await self._read_document(url)
             if not self.is_mounted or self.document is not source_document:
                 return False
             self._graphic_seen_urls.add(url)
@@ -1420,7 +1473,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                 if not await self._append_next_page(source_document):
                     break
                 status.update(f"{len(self.rows)} metadata records ready")
-                await asyncio.sleep(0)
+                await asyncio.sleep(.05)
         except (ValueError,httpx.HTTPError):
             if self.document is source_document:
                 status.update("Prefetch paused · use Next to retry")
@@ -1469,20 +1522,119 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             if len(self.rows) < limit:
                 self.run_worker(self._prefetch_pages(source_document,limit),group="stac-page-preload",exclusive=True)
 
-    async def _specific_asset_layer(self, row, asset_name, palette, opacity):
+    def _reset_layers(self):
+        self._preview_layers.clear()
+        self._layer_cache.clear()
+        self._preview_layer = None
+        self._map_render_generation = getattr(self, "_map_render_generation", 0) + 1
+        self._map_scene = self._tile_base = None
+        self._warped_layers = {}
+        self._sync_layers()
+
+    def _sync_layers(self, selected=None):
+        if not self.is_mounted:
+            return
+        choice = self.query_one("#stac-layer-choice", Select)
+        old = selected or choice.value
+        options = [(f"{i+1}. {layer['source_name']} · band {layer.get('band',1)}"
+                    + ("" if layer.get("visible", True) else " (hidden)"), layer["id"])
+                   for i, layer in enumerate(self._preview_layers)]
+        choice.set_options(options or [("No band layers", "none")])
+        ids = [v for _, v in options]
+        choice.value = old if old in ids else (ids[-1] if ids else "none")
+        self._preview_layer = self._preview_layers[-1] if self._preview_layers else None
+
+    def on_select_changed(self, event: Select.Changed):
+        if event.select.id == "stac-layer-choice":
+            layer = next((v for v in self._preview_layers if v["id"] == event.value), None)
+            if layer:
+                self.query_one("#stac-layer-opacity", Input).value = str(round(layer["opacity"]*100))
+        elif event.select.id == "stac-basemap-position":
+            # A useful default when the opaque basemap is placed OVER bands.
+            self.query_one("#stac-basemap-opacity", Input).value = "55" if event.value == "above" else "100"
+
+    def _add_map_layer(self, layer):
+        # Keep distinct bands and palettes; re-adding a matching cached band
+        # moves it to the top without another network read.
+        if "id" not in layer:
+            self._layer_serial += 1
+            layer["id"] = f"stac-band-{self._layer_serial}"
+        if len(self._preview_layers) >= 6 and not any(l["id"] == layer["id"] for l in self._preview_layers):
+            self.query_one("#stac-layer-status", Static).update("Six layers already loaded. Remove one before adding another.")
+            return False
+        self._preview_layers = [l for l in self._preview_layers if l["id"] != layer["id"]]
+        self._preview_layers.append({**layer, "visible": True})
+        self._sync_layers(layer["id"])
+        self._refresh_map_view()
+        return True
+
+    def _layer_control(self, control):
+        status = self.query_one("#stac-layer-status", Static)
+        if control == "stac-layer-basemap":
+            try:
+                opacity = int(self.query_one("#stac-basemap-opacity", Input).value)
+                position = self.query_one("#stac-basemap-position", Select).value
+                if not 0 <= opacity <= 100 or position not in ("below", "above", "hidden"):
+                    raise ValueError
+            except ValueError:
+                status.update("Basemap opacity must be 0–100.")
+                return
+            self._basemap_position, self._basemap_opacity = position, opacity / 100
+        else:
+            lid = self.query_one("#stac-layer-choice", Select).value
+            index = next((i for i,l in enumerate(self._preview_layers) if l["id"] == lid), None)
+            if index is None:
+                status.update("Add a band first.")
+                return
+            layer = self._preview_layers[index]
+            if control == "stac-layer-remove":
+                self._preview_layers.pop(index)
+            elif control == "stac-layer-toggle":
+                layer["visible"] = not layer.get("visible", True)
+            elif control == "stac-layer-raise" and index+1 < len(self._preview_layers):
+                self._preview_layers[index:index+2] = [self._preview_layers[index+1], layer]
+            elif control == "stac-layer-lower" and index > 0:
+                self._preview_layers[index-1:index+1] = [layer, self._preview_layers[index-1]]
+            elif control == "stac-layer-apply":
+                try:
+                    value = int(self.query_one("#stac-layer-opacity", Input).value)
+                    if not 0 <= value <= 100:
+                        raise ValueError
+                except ValueError:
+                    status.update("Band opacity must be 0–100.")
+                    return
+                layer["opacity"] = value / 100
+            self._sync_layers(lid)
+        status.update("Layer composition updated.")
+        self._graphic_refresh()
+        self._refresh_map_view()
+
+    async def _specific_asset_layer(self, row, asset_name, palette, opacity, band=1):
         """Read only one declared item asset; credentials never reach Chromium."""
         from .stac_preview_layer import prepare_layer
         from .stac_thumbnails import _asset, _is_cog
 
-        document = await self.preview_asset_item(row.get("details") or {})
+        key = (self.preview_version, row["href"], asset_name, palette, band)
+        if key in self._layer_cache:
+            self._layer_cache.move_to_end(key)
+            return {**self._layer_cache[key], "opacity": opacity}
+        original = row.get("details") or {}
+        document = await self.preview_asset_item({**original, "assets": {asset_name: original["assets"][asset_name]}})
         entry = _asset(document, asset_name, row["href"])
         if entry is None or not _is_cog(entry[1], entry[2]):
             return None
         headers = await self.preview_asset_headers(entry[2])
         scoped = {entry[2]: headers} if headers else {}
-        return await asyncio.to_thread(
+        layer = await asyncio.to_thread(
             prepare_layer, document, row["href"], 384, "cog", scoped,
-            asset_name, palette, opacity)
+            asset_name, palette, opacity, band)
+        if layer is not None and key[0] == self.preview_version:
+            self._layer_serial += 1
+            layer["id"] = f"stac-band-{self._layer_serial}"
+            self._layer_cache[key] = layer
+            while len(self._layer_cache) > 12:
+                self._layer_cache.popitem(last=False)
+        return layer
 
     async def _graphic_asset_action(self, payload):
         """Preview or map-render the exact selected GeoTIFF asset."""
@@ -1493,36 +1645,38 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         asset = payload.get("asset")
         palette = payload.get("palette", "gray")
         opacity = payload.get("opacity", .8)
+        band = payload.get("band", 1)
         if (type(index) is not int or index < 0 or index >= len(self.rows)
                 or self.rows[index]["kind"] != "Item"
                 or not isinstance(asset, str)
                 or asset not in (self.rows[index].get("details") or {}).get("assets", {})
                 or palette not in ("gray", "red", "viridis", "terrain")
                 or type(opacity) not in (int, float)
-                or not 0 <= opacity <= 1):
+                or not 0 <= opacity <= 1 or type(band) is not int or band < 1):
             return
         if self._preview_layer_loading:
             return
 
         row = self.rows[index]
         source = self.document
+        version = self.preview_version
         self._preview_layer_loading = True
         self._graphic_refresh()
         layer = None
         try:
-            layer = await self._specific_asset_layer(row, asset, palette, opacity)
-            if source is not self.document or not self.is_mounted:
+            layer = await self._specific_asset_layer(row, asset, palette, opacity, band)
+            if source is not self.document or version != self.preview_version or not self.is_mounted:
                 return
             if layer is None:
                 self.query_one("#stac-status", Static).update(
                     "Selected asset is not an accessible, georeferenced GeoTIFF overview.")
             elif kind == "asset-layer":
-                self._preview_layer = layer
-                self.selected_index = index
-                self._zoom_selection(include_preview=True, preview_row=row)
-                self.query_one("#stac-status", Static).update(
-                    "Map layer: " + asset + " · " + palette + " · " +
-                    str(round(opacity * 100)) + "% opacity")
+                if self._add_map_layer(layer):
+                    self.selected_index = index
+                    self.query_one("#stac-map").display = True
+                    self._zoom_selection(include_preview=True, preview_row=row, fit=getattr(self, "_map_scene", None) is None and self.map_fit)
+                    self.query_one("#stac-status", Static).update(
+                        f"Added {asset} · band {band} · {round(opacity*100)}% opacity. Manage in Layers / Preview.")
             else:
                 view = next(iter(self.query(StacGraphicInspector)), None)
                 if view and view.page is not None:
@@ -1564,28 +1718,25 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                                  self.selected_index < len(self.rows) else None)
             return
         if kind == "select-all":
-            self._remember()
+            self._remember(selection_only=True)
             self._select_page_items()
-            self._update_selection_marks()
-            self._zoom_selection()
+            self._update_selection_marks(selection_only=True)
+            self._zoom_selection(fit=False)
             return
         if kind in ("clear", "deselect-all"):
-            self._remember()
+            self._remember(selection_only=True)
             self.selected_items.clear()
             self.selection_anchor = None
-            self._update_selection_marks()
-            self._zoom_selection(clear=True)
-            self._graphic_refresh()
+            self._update_selection_marks(selection_only=True)
+            self._zoom_selection(clear=True, fit=False)
             return
         if kind == "sort":
             self._sort_nearby()
             self.page_index = 0
             self._show_page()
             return
-        if kind == "layer" and self._preview_layer is not None:
-            self._preview_layer = None
-            self._graphic_refresh()
-            self._refresh_map_view()
+        if kind == "layer" and self._preview_layers and not payload.get("add"):
+            self._inspector_tab(False, preview=True)
             return
         index = payload.get("index", self.selected_index)
         if kind == "open" and index is None:
@@ -1599,6 +1750,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             self._preview_layer_loading = True
             self._graphic_refresh()
             current_document = self.document
+            version = self.preview_version
             try:
                 from .stac_preview_layer import prepare_layer
                 from .stac_asset_access import selected_candidates
@@ -1614,14 +1766,13 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                                 authorized[url] = secret_headers
                 layer = await asyncio.to_thread(
                     prepare_layer, details, row["href"], 384, source, authorized)
-                if current_document is not self.document or not self.is_mounted:
+                if current_document is not self.document or version != self.preview_version or not self.is_mounted:
                     return
                 if layer is None:
                     self.query_one("#stac-status", Static).update(
                         "No georeferenced COG matched this source or access method; check Preview settings.")
-                else:
-                    self._preview_layer = layer
-                    self._zoom_selection(include_preview=True, preview_row=row)
+                elif self._add_map_layer(layer):
+                    self._zoom_selection(include_preview=True, preview_row=row, fit=getattr(self, "_map_scene", None) is None and self.map_fit)
                     self.query_one("#stac-status", Static).update(
                         "Georeferenced imagery layer enabled: " + layer["source_name"])
             finally:
@@ -1645,6 +1796,6 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                 # as selectable satellite imagery footprints.
                 self._open_row(row)
         elif kind == "toggle" and row["kind"] == "Item":
-            self.selected_index = index
-            self._activate_row(row)
+            self._toggle_footprint(row, index)
+            return
         self._graphic_refresh()

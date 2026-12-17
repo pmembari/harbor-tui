@@ -210,10 +210,19 @@ class StacMapController:
         if base is None:
             return
         from PIL import ImageDraw
-        image = base.copy()
+        from ..stac_tiles import copy_scene
+        image = copy_scene(base)
         for ring in (self.aoi_polygons + [self.aoi_points]) if grid else []:
             pixels = []
             for lon, lat in ring:
+                if "projection" in base.info:
+                    from ..stac_tiles import mercator
+                    cx,cy,c,s,scale = base.info["projection"]
+                    x,y = mercator(lon,lat)
+                    dx,dy = (x-cx+.5)%1-.5, y-cy
+                    pixels.append((image.width/2+(c*dx+s*dy)*scale,
+                                   image.height/2+(-s*dx+c*dy)*scale))
+                    continue
                 def distance(entry):
                     x,y,p = entry
                     return ((p[0]-lon+180)%360-180)**2 + (p[1]-lat)**2
@@ -313,6 +322,39 @@ class StacMapController:
                 timer.stop()
             self._resize_map_timer = self.set_timer(.25, self._refresh_map_view)
 
+    def _selection_geometry(self):
+        from ..stac_map import footprints
+        geometry = footprints(self.map_doc)
+        if self._search_area_bbox is not None:
+            geometry = {**geometry, "features": [*geometry["features"],
+                        bbox_feature(self._search_area_bbox)]}
+        return geometry
+
+    def _scene_key(self, size):
+        return (id(self.document), tuple(self.map_center), self.map_zoom,
+                self.map_bearing, self.map_percent, size)
+
+    def _paint_selection_only(self):
+        """Keep raster pixels and camera fixed while selecting footprints."""
+        if not self.display or not self.query_one("#stac-map").display:
+            return
+        scene = getattr(self, "_map_scene", None)
+        if (self.map_mode == "2D" and scene is not None and not self.map_fit
+                and self._map_scene_key == self._scene_key(scene.size)
+                and self._map_scene_generation == getattr(self, "_map_render_generation", 0)
+                and "projection" in scene.info):
+            from ..stac_tiles import paint_footprints
+            geometry = self._selection_geometry()
+            self._map_base_image = paint_footprints(scene, geometry)
+            self._paint_aoi()
+            self.query_one("#stac-status", Static).update(
+                f"STAC footprints: {len(geometry['features'])} · 2D · {self.map_percent}%")
+        elif self.map_mode == "2D" and getattr(self, "_map_render_running", False):
+            # The pending camera/layer job paints the latest selection on completion.
+            return
+        else:
+            self._refresh_map_view()
+
     def _refresh_map_view(self):
         if not self.display or not self.query_one("#stac-map").display:
             return
@@ -359,33 +401,52 @@ class StacMapController:
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
-            source = self.map_doc
-            geometry = footprints(source)
-            if self._search_area_bbox is not None:
-                # The selected spatial filter is geographic, not a satellite asset.
-                geometry = {**geometry, "features": [*geometry["features"],
-                            bbox_feature(self._search_area_bbox)]}
-            layer = self._preview_layer
-            texture = None
-            if self.map_mode == "3D" and layer is not None:
+            geometry = self._selection_geometry()
+            layers = [layer for layer in self._preview_layers if layer.get("visible", True)]
+            scene = None
+            if self.map_mode == "2D":
+                from ..stac_tiles import render_background, paint_footprints
+                from ..stac_map import coordinates
+                from ..stac_preview_layer import warp_2d, compose_layers
+                key = self._scene_key(size)
+                base = getattr(self, "_tile_base", None)
+                if self.map_fit or base is None or getattr(self, "_tile_base_key", None) != key:
+                    base = await asyncio.to_thread(render_background, geometry, self.map_zoom,
+                        self.map_bearing, list(self.map_center), size, self.map_fit,
+                        self.map_percent / 100, coordinates(geometry))
+                    self._tile_base = base
+                    self._tile_base_key = None
+                    self._warped_layers = {}
+                if "projection" in base.info:
+                    warped = getattr(self, "_warped_layers", {})
+                    overlays = []
+                    for layer in layers:
+                        lid = layer["id"]
+                        if lid not in warped:
+                            warped[lid] = await asyncio.to_thread(warp_2d, base, layer,
+                                base.info["camera_center"], base.info["camera_zoom"],
+                                self.map_bearing, self.map_percent / 100)
+                        overlays.append((warped[lid], layer.get("opacity", .8)))
+                    self._warped_layers = {l["id"]: warped[l["id"]] for l in self._preview_layers if l["id"] in warped}
+                    scene = await asyncio.to_thread(compose_layers, base, overlays,
+                        self._basemap_position, self._basemap_opacity)
+                    geometry = self._selection_geometry()
+                    image = paint_footprints(scene, geometry)
+                else:
+                    image = base
+            else:
+                texture = []
                 from ..stac_preview_layer import terrain_texture
-                texture = await asyncio.to_thread(terrain_texture, layer)
-                texture["opacity"] = layer.get("opacity", 0.8)
-            image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [], texture)
-            if (self.map_doc is not source or self._preview_layer is not layer or
-                    (generation is not None and generation != self._map_render_generation)):
+                for layer in layers:
+                    if "_texture" not in layer:
+                        layer["_texture"] = await asyncio.to_thread(terrain_texture, layer)
+                    texture.append({**layer["_texture"], "id": layer["id"], "opacity": layer.get("opacity", .8)})
+                image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom,
+                    self.map_bearing, list(self.map_center), size, self.map_fit,
+                    self.map_percent / 100, self.map_pitch, self.map_height, [], texture,
+                    self._basemap_position, self._basemap_opacity)
+            if generation is not None and generation != self._map_render_generation:
                 return
-            layer = self._preview_layer
-            if (self.map_mode == "2D" and layer is not None and
-                    image.info.get("camera_center") is not None):
-                from ..stac_preview_layer import composite_2d
-                image = await asyncio.to_thread(
-                    composite_2d, image, layer, image.info["camera_center"],
-                    image.info["camera_zoom"], self.map_bearing, self.map_percent / 100,
-                    layer.get("opacity", 0.8))
-                if (self.map_doc is not source or self._preview_layer is not layer or
-                        (generation is not None and generation != self._map_render_generation)):
-                    return
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
@@ -397,6 +458,11 @@ class StacMapController:
                 self.map_center = image.info["camera_center"]
                 self.map_zoom = image.info["camera_zoom"]
                 self.map_fit = False
+            self._map_scene = scene
+            if scene is not None:
+                self._map_scene_key = self._scene_key(size)
+                self._map_scene_generation = getattr(self, "_map_render_generation", 0)
+                self._tile_base_key = self._scene_key(size)
             self._map_base_image = image
             self.aoi_grid = image.info.get("aoi_grid")
             self._paint_aoi()

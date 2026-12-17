@@ -73,3 +73,31 @@ Unit tests for local geometry operations:
 ```bash
 python -m pytest tests/test_geo_operations.py -v
 ```
+
+### Fast selection and band layers
+
+Automatic list previews now use only declared JPEG/PNG/WebP imagery (thumbnail,
+overview, preview or visual assets). A missing thumbnail does not trigger a
+remote COG read. To generate COG previews explicitly, choose the desired COG or
+Render Extension source in Layers / Preview. Metadata is preloaded independently
+of these images; a checkbox changes only the footprint selection. Use **Fit map**
+to recenter explicitly.
+
+For georeferenced imagery, open an item's Assets section, expand a COG asset,
+choose its **Band** number (one-based), palette and opacity, then choose
+**Add band to map**. Repeat for other bands/assets. The preview is a bounded
+local overview; the original product is not downloaded. If a band does not
+exist or a source lacks valid CRS/transform, no fabricated overlay is added.
+
+Open **Layers / Preview** (also available from the map Tools menu) to manage up
+to six band layers, listed from bottom to top. Raise or Lower changes stacking;
+Show / Hide, Remove and Apply band opacity do not read the COG again. Select the
+OSM basemap position below bands, above bands or hidden, set its opacity, and
+choose Apply basemap. When above, the default is 55% so bands remain visible.
+Use the same stack in 2D and 3D; the latter still depends on DEM tile availability.
+
+The 2D camera background and local warped band images are cached in memory.
+Footprint edits only repaint the vectors and navigation overlay. The headless
+3D renderer reuses an in-memory MapLibre session and never persists screenshots
+of private imagery. Changing document or asset credentials clears the band
+stack; the explicit Open URL action refreshes catalog data.

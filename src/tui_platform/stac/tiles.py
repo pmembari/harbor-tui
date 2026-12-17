@@ -77,7 +77,7 @@ def _cached_tile(z, x, y, bucket):
         return cached
 
 
-def render(data, zoom, bearing, center, size, fit, fraction, points):
+def render_background(data, zoom, bearing, center, size, fit, fraction, points):
     w,h = size
     cx,cy = mercator(*center)
     angle = math.radians(bearing)
@@ -117,6 +117,30 @@ def render(data, zoom, bearing, center, size, fit, fraction, points):
                 mosaic.paste(im,((x-left)*256,(y-top)*256))
     k=world/scale
     image=mosaic.transform(size,Image.Transform.AFFINE,(c*k,-s*k,cx*world-left*256-(c*w-s*h)*k/2,s*k,c*k,cy*world-top*256-(s*w+c*h)*k/2),resample=Image.Resampling.BILINEAR,fillcolor="#263d50")
+    image.info["projection"]=(cx,cy,c,s,scale)
+    image.info["aoi_grid"]=[[inverse(*unproject(w*x/100,h*y/100)) for x in range(101)] for y in range(101)]
+    image.info["camera_center"]=inverse(cx,cy)
+    image.info["camera_zoom"]=zoom
+    if any(im is None for im in tiles.values()):
+        image.info["render_error"]="Some OSM tiles unavailable; cached imagery and footprints shown"
+    return image
+
+
+def copy_scene(base):
+    """Copy the pixels, not the immutable 101×101 coordinate lookup grid."""
+    image = Image.new(base.mode, base.size)
+    image.paste(base)
+    image.info = base.info.copy()
+    return image
+
+
+def paint_footprints(base, data):
+    """Selection changes draw only vectors over the cached scene."""
+    image=copy_scene(base)
+    if "projection" not in base.info:
+        return image
+    cx,cy,c,s,scale=base.info["projection"]
+    w,h=image.size
     draw=ImageDraw.Draw(image,"RGBA")
     def pixel(p):
         x,y=mercator(*p[:2])
@@ -141,14 +165,10 @@ def render(data, zoom, bearing, center, size, fit, fraction, points):
     for feature in data.get("features",[]):
         g=feature.get("geometry") or {}
         shape(g.get("type"),g.get("coordinates",[]))
-    if polar:
-        draw.rectangle((0,0,w,18),fill=(0,0,0,190))
-        draw.text((5,3),"Polar footprint outside OSM coverage | use 3D globe",fill="white")
     draw.rectangle((0,h-16,w,h),fill=(0,0,0,170))
     draw.text((5,h-14),"© OpenStreetMap contributors",fill="white")
-    image.info["aoi_grid"]=[[inverse(*unproject(w*x/100,h*y/100)) for x in range(101)] for y in range(101)]
-    image.info["camera_center"]=inverse(cx,cy)
-    image.info["camera_zoom"]=zoom
-    if any(im is None for im in tiles.values()):
-        image.info["render_error"]="Some OSM tiles unavailable; cached imagery and footprints shown"
     return image
+
+
+def render(data, zoom, bearing, center, size, fit, fraction, points):
+    return paint_footprints(render_background(data,zoom,bearing,center,size,fit,fraction,points),data)

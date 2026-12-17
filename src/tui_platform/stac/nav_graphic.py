@@ -6,6 +6,7 @@ drawn controls. No extra Textual image widget, browser, or background panel.
 from __future__ import annotations
 
 from PIL import Image, ImageDraw, ImageFont
+from functools import lru_cache
 
 WIDTH, HEIGHT = 112, 214
 OFFSET = (12, 12)
@@ -24,6 +25,7 @@ def _font(size):
     return ImageFont.load_default()
 
 
+@lru_cache(maxsize=32)
 def artwork(percent: int, step: float = 5) -> Image.Image:
     """Render the approved compass, split zoom button and slim zoom slider."""
     image = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
@@ -68,12 +70,12 @@ def artwork(percent: int, step: float = 5) -> Image.Image:
 def compose(image: Image.Image, percent: int, step: float = 5) -> Image.Image:
     """Draw controls in map pixels; keep the geographic image metadata."""
     art = artwork(percent, step)
-    base = image.convert("RGBA")
     if image.width < WIDTH+OFFSET[0] or image.height < HEIGHT+OFFSET[1]:
         return image
-    base.alpha_composite(art,OFFSET)
-    result = base.convert("RGB")
-    result.info.update(image.info)
+    result = Image.new("RGB", image.size)
+    result.paste(image)
+    result.paste(art, OFFSET, art.getchannel("A"))
+    result.info = image.info.copy()
     return result
 
 

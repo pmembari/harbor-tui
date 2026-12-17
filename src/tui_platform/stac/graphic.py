@@ -76,6 +76,7 @@ details[open]>summary:before{transform:rotate(90deg)}
 .asset-render .asset-actions{display:flex;gap:5px}
 .asset-render button{flex:1;font-size:11px;padding:6px;border-radius:8px}
 .asset-render select{background:#172630;border:1px solid #536671;color:#f5fbfc;border-radius:7px;padding:6px;min-width:0;flex:1;font-size:11px}
+.asset-render input[type=number]{background:#172630;border:1px solid #536671;color:#f5fbfc;border-radius:7px;padding:5px;width:65px}
 .asset-render input[type=range]{accent-color:#5eead4;width:100%}
 .asset-render .asset-style{display:flex;align-items:center;gap:6px}
 .asset-render .asset-visual{margin-top:5px;max-width:100%;border-radius:8px;display:none}
@@ -111,14 +112,14 @@ async function requestThumb(item,slot){
  if(thumbInFlight>=2)await new Promise(resolve=>thumbWaiters.push(resolve));
  thumbInFlight++;
  try{
-  if(!slot.isConnected)return;
+  if(!slot.isConnected || version!==data.previewVersion)return;
   const url=await window.stacThumbnail({index:item.index,href:item.href,version});
   if(version!==data.previewVersion)return;
   if(url && url.startsWith("data:image/png;base64,")){
    previewCache.set(key,url);
    if(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);
    if(slot.isConnected)showThumb(slot,url);
-  }else{previewCache.set(key,null);slot.classList.add("failed");}
+  }else{previewCache.set(key,null);if(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);slot.classList.add("failed");}
  }catch(error){slot.classList.add("failed");}
  finally{thumbInFlight--;const next=thumbWaiters.shift();if(next)next();}
  window.__stacDirty=true;
@@ -174,6 +175,10 @@ function assetPanel(parent,item,key){
      const option=el("option",null,label);option.value=value;picker.appendChild(option);
     }
     line.appendChild(picker);tools.appendChild(line);
+    const bandLine=el("div","asset-style");bandLine.appendChild(el("span","small","Band"));
+    const band=el("input","asset-band");band.type="number";band.min="1";band.step="1";band.value="1";
+    band.title="One-based raster band number";bandLine.appendChild(band);tools.appendChild(bandLine);
+    band.oninput=()=>{window.__stacDirty=true;};
     const colors=el("div","asset-shades");tools.appendChild(colors);
     function swatch(){
      const ramps={gray:["#000000","#555555","#aaaaaa","#ffffff"],red:["#000000","#530000","#ba1111","#ffcccc"],
@@ -186,10 +191,10 @@ function assetPanel(parent,item,key){
     op.oninput=()=>{caption.textContent="Opacity "+op.value+"%";window.__stacDirty=true;};
     tools.appendChild(caption);tools.appendChild(op);
     const actions=el("div","asset-actions");
-    for(const [label,type] of [["Preview","asset-preview"],["Render on map","asset-layer"]]){
+    for(const [label,type] of [["Preview","asset-preview"],["Add band to map","asset-layer"]]){
      const button=el("button",null,label);button.dataset.stacAction=type;
      button.dataset.stacIndex=String(item.index);button.dataset.stacAsset=name;
-     button.onclick=e=>{e.stopPropagation();send(type,{index:item.index,asset:name,palette:picker.value,opacity:Number(op.value)/100});};
+     button.onclick=e=>{e.stopPropagation();send(type,{index:item.index,asset:name,palette:picker.value,opacity:Number(op.value)/100,band:Number(band.value)||1});};
      actions.appendChild(button);
     }
     tools.appendChild(actions);
@@ -298,7 +303,7 @@ function updateLabels(){
  byId("range").textContent="Page "+data.page+" · "+data.items.length+" loaded";
  byId("more").textContent=data.more?"More results available":"End of results";
  byId("notice").textContent=data.notice||"";
- byId("layer").textContent=data.layerLoading?"Loading layer…":data.layerActive?"Hide imagery":"◈ Map layer";
+ byId("layer").textContent=data.layerLoading?"Loading layer…":data.layerActive?"Manage layers":"◈ Map layer";
  byId("layer").disabled=!!data.layerLoading||!data.items.some(x=>x.kind==="Item");
 }
 window.stacShowAssetPreview=(name,png,error)=>{
@@ -311,6 +316,9 @@ window.stacShowAssetPreview=(name,png,error)=>{
  window.__stacDirty=true;
 };
 window.__stacDirty=true;
+window.stacSelect=(checked)=>{
+ data.checked=checked;updateRows();updateLabels();window.__stacDirty=true;
+};
 window.stacSet=(payload)=>{
  const key=String(payload.page)+"|"+payload.items.map(x=>String(x.href)+"#"+String(x.kind)).join("|");
  const changed=key!==currentBatchKey || payload.previewVersion!==data.previewVersion;
@@ -349,6 +357,8 @@ window.stacHit = coords => {
   const box=node.closest(".asset-render");
   action.palette=box?.querySelector(".asset-palette")?.value||"gray";
   action.opacity=Number(box?.querySelector('input[type="range"]')?.value||80)/100;
+  const band=Number(box?.querySelector(".asset-band")?.value||1);
+  if(band!==1)action.band=band;
  }
  return action;
 };
@@ -382,6 +392,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self.last_capture = 0.0
         self.started = False
         self._pending_payload = None
+        self._pending_selection = None
         self._pressed_point = None
 
     def compose(self):
@@ -448,14 +459,27 @@ class StacGraphicInspector(Vertical, can_focus=True):
             return None
         from ..stac_thumbnails import thumbnail_data_uri
         from ..stac_asset_access import selected_candidates
+        setting = self.owner.preview_settings
+        preview_source = setting.get("source", "auto")
+        details = row.get("details") or {}
+        if preview_source == "auto":
+            # Browsing the list must not initiate GDAL reads or sign every data band.
+            from ..stac_thumbnails import _PREVIEW_KEYS, _is_image
+            details = {**details, "assets": {
+                key: value for key, value in (details.get("assets") or {}).items()
+                if isinstance(value, dict) and
+                (str(key).lower() in (*_PREVIEW_KEYS, "visual") or
+                 any(str(role).lower() in ("thumbnail", "overview") for role in value.get("roles") or []))
+                and _is_image(value, str(value.get("href") or ""))}}
+            preview_source = "list-image"
         try:
-            details = await self.owner.preview_asset_item(row.get("details") or {})
+            details = await self.owner.preview_asset_item(details)
         except Exception:
             return None
         setting = self.owner.preview_settings
         if version != self.owner.preview_version:
             return None
-        options = selected_candidates(details, href, setting.get("source", "auto"))
+        options = selected_candidates(details, href, preview_source)
         headers = {}
         # Credentials are resolved in Python, per asset, and never forwarded to
         # Chromium page state, screenshots, thumbnails, or diagnostic history.
@@ -469,7 +493,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
                         headers[url] = authorized
         if version != self.owner.preview_version:
             return None
-        result = await thumbnail_data_uri(details, href, setting["source"], headers,
+        result = await thumbnail_data_uri(details, href, preview_source, headers,
                                           private=setting.get("auth") == "aws")
         if not self.is_mounted or version != self.owner.preview_version or index >= len(self.owner.rows):
             return None
@@ -487,6 +511,13 @@ class StacGraphicInspector(Vertical, can_focus=True):
     def queue_payload(self, payload):
         """Coalesce rapid changes; only one browser update per capture."""
         self._pending_payload = payload
+        self._pending_selection = None
+
+    def queue_selection(self, checked):
+        if self._pending_payload is not None:
+            self._pending_payload["checked"] = checked
+        else:
+            self._pending_selection = checked
 
     async def refresh_data(self):
         if self.page and self.is_mounted:
@@ -516,12 +547,15 @@ class StacGraphicInspector(Vertical, can_focus=True):
                 self.viewport=size
             payload=self._pending_payload
             self._pending_payload=None
-            dirty=await self.page.evaluate("""data=>{
+            selection=self._pending_selection
+            self._pending_selection=None
+            dirty=await self.page.evaluate("""([data,checked])=>{
                 if(data)window.stacSet(data);
+                if(checked!==null)window.stacSelect(checked);
                 const dirty=window.__stacDirty;
                 window.__stacDirty=false;
                 return dirty;
-            }""",payload)
+            }""",[payload,selection])
             if not dirty and not resized:
                 return
             raw=await self.page.screenshot(type="jpeg",quality=78,timeout=4000)
