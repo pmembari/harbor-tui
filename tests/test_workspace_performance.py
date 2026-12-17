@@ -87,7 +87,7 @@ def test_pull_routes_artifact_to_local_directory_or_image_store(tmp_path):
     assert "sudo" not in artifact
 
 
-def test_stac_first_page_is_usable_while_metadata_preloads():
+def test_stac_publishes_one_complete_batch_and_pages_locally():
     from unittest.mock import patch
     from tui_platform.workspace import PlatformWorkspace
     from tui_platform.stac_browser import StacBrowser
@@ -109,19 +109,24 @@ def test_stac_first_page_is_usable_while_metadata_preloads():
             async with app.run_test(size=(140,50)) as pilot:
                 app.switch_platform("stac")
                 browser=app.query_one(StacBrowser)
-                await browser._navigate("https://example.test/items")
-                assert len(browser.rows)==200 and not browser.preload_running
+                loading=asyncio.create_task(browser._navigate("https://example.test/items"))
+                async def waiting_for_continuation():
+                    while len(requests)<2:
+                        await asyncio.sleep(.01)
+                await asyncio.wait_for(waiting_for_continuation(),timeout=3)
+                assert not browser.rows and browser.preload_running
+                permit.set()
+                await asyncio.wait_for(loading,timeout=3)
+                assert len(browser.rows)==1000 and not browser.preload_running
+                assert len(requests)==5
                 assert "limit=200" in requests[0]
                 await browser._graphic_page(3)
                 assert browser.page_index==2
                 assert browser.query_one("#stac-table",DataTable).row_count==50
-                permit.set()
-                async def loaded():
-                    while len(browser.rows)<1000:
-                        await asyncio.sleep(.01)
-                await asyncio.wait_for(loaded(),timeout=3)
-                assert len(requests)==5
-                assert browser.page_index==2
+                await browser._graphic_page(20)
+                assert browser.page_index==19
+                await browser._graphic_page(21)
+                assert browser.page_index==19 and len(requests)==5
     asyncio.run(scenario())
 
 

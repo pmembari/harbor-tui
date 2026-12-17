@@ -195,6 +195,23 @@ def test_real_chromium_clicks_and_incremental_updates():
                 assert actions[-1]["type"] == "open"
                 await page.locator("#back").click()
                 assert actions[-1]["type"] == "back"
+
+                # A published batch reports the full cache rather than just the
+                # 50 displayed rows. Revisiting an inspected item reuses its DOM.
+                cached = {**enriched, "batchRevision": 3, "loaded": 1000,
+                          "pages": 20, "selected": 0, "previews": False}
+                await page.evaluate("(payload) => window.stacSet(payload)", cached)
+                assert "1000 cached" in await page.locator("#range").inner_text()
+                await page.evaluate("window.__cachedTree=document.querySelector('.inspector-body')")
+                await page.evaluate("(f)=>window.stacFocus(f)", {
+                    "revision":3,"index":1,"details":state["items"][1]["details"]})
+                await page.evaluate("(f)=>window.stacFocus(f)", {
+                    "revision":3,"index":0,"details":item})
+                assert await page.evaluate("window.__cachedTree===document.querySelector('.inspector-body')")
+                assert await page.locator("#loadMore").inner_text()=="Load next 1000"
+                await page.locator("#loadMore").click()
+                assert actions[-1]["type"]=="load-more"
+
             finally:
                 await browser.close()
 

@@ -101,3 +101,33 @@ Footprint edits only repaint the vectors and navigation overlay. The headless
 3D renderer reuses an in-memory MapLibre session and never persists screenshots
 of private imagery. Changing document or asset credentials clears the band
 stack; the explicit Open URL action refreshes catalog data.
+
+### Metadata batches and fast local browsing
+
+Open an item or collection listing to load a batch of 1,000 complete metadata
+records (or all available records if fewer). The app follows advertised
+pagination with a pooled connection before publishing the result; normally
+five 200-record responses. A server page crossing the target is retained
+whole rather than losing records. The footer distinguishes displayed page
+size from the number of cached records.
+
+All nested STAC properties, geometry, assets, bands and links returned in the
+listing stay in memory. Selecting an item, expanding its asset tree, navigating
+cached pages, going Back, and checking/deselecting footprints require no
+additional STAC metadata request. Page changes keep the current footprint
+selection and map camera. Item and asset controls are instantiated lazily; the
+renderer retains recently inspected trees, so it avoids creating thousands of
+invisible widgets.
+
+To fetch more, choose **Load next 1000**. Existing results remain usable during
+the next batch and are not cleared on a failed continuation. The native
+fallback offers the same action at the last cached page. A linked catalog
+without embedded item metadata still requires a request when opening that
+link; the app never crawls every collection's child catalog or downloads every
+satellite asset.
+
+For maximum responsiveness, list thumbnails are initially off. Choose
+**Previews off** to enable visible-row thumbnail fetching; actual COG previews
+and band rendering remain explicit actions. The preview cache is in memory.
+Use **Fit map** to reposition the camera. The list filter applies to the
+current cached page.

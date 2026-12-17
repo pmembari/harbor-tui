@@ -89,12 +89,12 @@ details[open]>summary:before{transform:rotate(90deg)}
 </style></head><body>
 <div class="shell">
 <div class="top"><div style="min-width:0"><div class="title" id="heading">STAC Explorer</div><div class="sub" id="subtitle">Choose an item</div></div><div class="bulk"><span class="count" id="selectedCount"></span><button class="clear" id="selectAll" title="Select all items on this page">Select all</button><button class="clear" id="clear" title="Deselect all item footprints">Deselect all</button></div></div>
-<div class="searchline"><input id="filter" type="search" placeholder="Search loaded items..." autocomplete="off"><button id="filterButton">Filter</button></div><div class="filters" id="filterRow"><span>Max cloud %</span><input id="cloud" type="number" min="0" max="100" placeholder="Any"><button id="sort">Sort nearby</button></div>
+<div class="searchline"><input id="filter" type="search" placeholder="Filter this page..." autocomplete="off"><button id="filterButton">Filter</button><button id="previews" title="Request thumbnails for visible items">Previews off</button></div><div class="filters" id="filterRow"><span>Max cloud %</span><input id="cloud" type="number" min="0" max="100" placeholder="Any"><button id="sort">Sort nearby</button></div>
 <div class="content">
 <section class="panel"><div class="heading"><span>IMAGERY / ITEMS</span><span id="rowCount">0</span></div><div class="list" id="items"></div></section>
 <section class="panel"><div class="heading">ITEM INSPECTOR</div><div class="details" id="inspector"></div></section>
 </div>
-<div class="footer"><div class="page-line"><span id="range"></span><span id="more"></span></div>
+<div class="footer"><div class="page-line"><span id="range"></span><button id="loadMore">Load next 1000</button></div>
 <div class="pager" id="pager"></div>
 <div class="jump"><span>Go to page</span><input type="number" min="1" id="jump" value="1"><button id="go">Go</button><span class="small" id="notice"></span></div>
 <div class="actions"><button id="back">Back</button><button id="fit">Fit map</button><button id="layer">Map layer</button><button id="open" class="primary">Open item</button></div>
@@ -103,23 +103,29 @@ details[open]>summary:before{transform:rotate(90deg)}
 "use strict";
 let data={items:[],page:1,pages:1,more:false,selected:-1,checked:[],document:{},title:"STAC Explorer"};
 let expanded={};let filterText="";let maxCloud=null;let currentBatchKey="";let lastSelected=-99;
+const inspectorCache=new Map();
+let itemIndex=new Map();let checkedSet=new Set();
+function refreshIndexes(){itemIndex=new Map(data.items.map(x=>[x.index,x]));checkedSet=new Set(data.checked);}
+function cacheKey(item){return String(data.batchRevision)+"|"+item.href;}
+function replaceChecked(checked){data.checked=checked;checkedSet=new Set(checked);}
+function setText(node,value){if(node.textContent!==String(value))node.textContent=String(value);}
 const previewCache=new Map();let thumbnailObserver=null;let lastRenderedPage=0;
 let thumbInFlight=0;const thumbWaiters=[];
 async function requestThumb(item,slot){
- if(!slot.isConnected || item.kind!=="Item")return;
+ if(!slot.isConnected || item.kind!=="Item" || data.previews===false)return;
  const version=data.previewVersion;const key=String(version)+"|"+item.href;
  if(previewCache.has(key)){const cached=previewCache.get(key);if(cached)showThumb(slot,cached);else slot.classList.add("failed");return;}
  if(thumbInFlight>=2)await new Promise(resolve=>thumbWaiters.push(resolve));
  thumbInFlight++;
  try{
-  if(!slot.isConnected || version!==data.previewVersion)return;
+  if(!slot.isConnected || version!==data.previewVersion || data.previews===false)return;
   const url=await window.stacThumbnail({index:item.index,href:item.href,version});
   if(version!==data.previewVersion)return;
   if(url && url.startsWith("data:image/png;base64,")){
    previewCache.set(key,url);
-   if(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);
+   if(previewCache.size>256)previewCache.delete(previewCache.keys().next().value);
    if(slot.isConnected)showThumb(slot,url);
-  }else{previewCache.set(key,null);if(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);slot.classList.add("failed");}
+  }else{previewCache.set(key,null);if(previewCache.size>256)previewCache.delete(previewCache.keys().next().value);slot.classList.add("failed");}
  }catch(error){slot.classList.add("failed");}
  finally{thumbInFlight--;const next=thumbWaiters.shift();if(next)next();}
  window.__stacDirty=true;
@@ -167,6 +173,8 @@ function assetPanel(parent,item,key){
    const row=el("details","nested asset-entry");row.open=expanded[itemKey]===true;
    row.appendChild(el("summary",null,name+" · "+(cog?"COG / GeoTIFF":"Asset")));
    const body=el("div","section-body");row.appendChild(body);
+   function fillAsset(){
+   if(body.childElementCount)return;
    if(cog){
     const tools=el("div","asset-render");
     const line=el("div","asset-style");line.appendChild(el("span","small","Palette"));
@@ -203,7 +211,10 @@ function assetPanel(parent,item,key){
     const image=el("img","asset-visual");image.alt="Preview of "+name;image.dataset.assetPreview=name;tools.appendChild(image);
     body.appendChild(tools);
    }
-   renderValue(body,asset,itemKey,1);row.addEventListener("toggle",()=>{expanded[itemKey]=row.open;window.__stacDirty=true;});
+   renderValue(body,asset,itemKey,1);
+   }
+   row.addEventListener("toggle",()=>{expanded[itemKey]=row.open;if(row.open)fillAsset();window.__stacDirty=true;});
+   if(row.open)fillAsset();
    host.appendChild(row);
   }
  }
@@ -211,12 +222,26 @@ function assetPanel(parent,item,key){
  if(container.open)fill();
 }
 function renderInspector(){
- const host=byId("inspector");host.replaceChildren();
- const item=data.items.find(x=>x.index===data.selected)||data.items[0];
- if(!item){host.appendChild(el("div","note","Choose a STAC item to inspect its metadata."));return;}
+ const host=byId("inspector");
+ const item=itemIndex.get(data.selected)||data.items[0];
+ const treeKey=item&&cacheKey(item);
+ if(item&&data.batchRevision!==undefined&&inspectorCache.has(treeKey)){
+  const entry=inspectorCache.get(treeKey);
+  inspectorCache.delete(treeKey);inspectorCache.set(treeKey,entry);
+  host.replaceChildren(entry);host.scrollTop=Number(entry.dataset.scroll||0);
+  return;
+ }
+ host.replaceChildren();
+ const body=el("div","inspector-body");host.appendChild(body);
+ if(item&&data.batchRevision!==undefined){
+  inspectorCache.set(treeKey,body);
+  if(inspectorCache.size>32)inspectorCache.delete(inspectorCache.keys().next().value);
+ }
+ host.scrollTop=0;
+ if(!item){body.appendChild(el("div","note","Choose a STAC item to inspect its metadata."));return;}
  const doc=item.details||{};let head=el("div","detail-top");head.appendChild(el("div","detail-id",item.id));
- let props=doc.properties||{};head.appendChild(el("div","detail-sub",item.kind==="Item"?[props.platform,formatDate(props.datetime||props.start_datetime),doc.collection].filter(Boolean).join(" · "):item.kind+" · Open to browse"));host.appendChild(head);
- let sections=el("div","sections");host.appendChild(sections);const key=item.href||item.id;
+ let props=doc.properties||{};head.appendChild(el("div","detail-sub",item.kind==="Item"?[props.platform,formatDate(props.datetime||props.start_datetime),doc.collection].filter(Boolean).join(" · "):item.kind+" · Open to browse"));body.appendChild(head);
+ let sections=el("div","sections");body.appendChild(sections);const key=item.href||item.id;
  if(item.kind!=="Item"){
   const link={title:item.id,kind:item.kind,relation:doc.rel,description:doc.description,url:item.href,type:doc.type};
   for(const k of Object.keys(link))if(link[k]===undefined)delete link[k];
@@ -244,7 +269,7 @@ function renderInspector(){
 function applyFilters(){
  let visible=0;
  for(const row of byId("items").querySelectorAll(".item")){
-  const item=data.items.find(x=>x.index===Number(row.dataset.stacIndex));
+  const item=itemIndex.get(Number(row.dataset.stacIndex));
   if(!item)continue;
   const props=item.details&&item.details.properties||{};
   const matches=(item.id+" "+(item.details&&item.details.collection||"")).toLowerCase().includes(filterText)
@@ -261,7 +286,7 @@ function renderItems(){
  const rows=data.items;
  for(const item of rows){let row=el("div","item"+(item.index===data.selected?" active":""));row.title=item.id;row.dataset.stacAction=item.kind==="Item"?"highlight":"navigate";row.dataset.stacIndex=String(item.index);
  if(item.kind==="Item"){
- let check=el("input");check.type="checkbox";check.checked=data.checked.includes(item.href);check.setAttribute("aria-label","Select footprint "+item.id);check.dataset.stacAction="toggle";check.dataset.stacIndex=String(item.index);
+ let check=el("input");check.type="checkbox";check.checked=checkedSet.has(item.href);check.setAttribute("aria-label","Select footprint "+item.id);check.dataset.stacAction="toggle";check.dataset.stacIndex=String(item.index);
  check.addEventListener("click",ev=>{ev.stopPropagation();send("toggle",{index:item.index});});row.appendChild(check);
  }else{row.appendChild(el("span","link-glyph","›"));}
  let slot=el("div","thumb");slot.dataset.previewIndex=String(item.index);row.appendChild(slot);
@@ -272,19 +297,19 @@ function renderItems(){
  applyFilters();
  host.scrollTop=scroll;
  thumbnailObserver=new IntersectionObserver((entries)=>{for(const entry of entries){if(entry.isIntersecting){thumbnailObserver.unobserve(entry.target);
- const index=Number(entry.target.dataset.previewIndex);const item=data.items.find(x=>x.index===index);
+ const index=Number(entry.target.dataset.previewIndex);const item=itemIndex.get(index);
  if(item)requestThumb(item,entry.target);}}},{root:host,rootMargin:"50px",threshold:0});
  for(const row of host.querySelectorAll(".item")){
-  const slot=row.querySelector(".thumb");const item=data.items.find(x=>x.index===Number(row.dataset.stacIndex));
-  if(slot && item && item.kind==="Item")thumbnailObserver.observe(slot);
+  const slot=row.querySelector(".thumb");const item=itemIndex.get(Number(row.dataset.stacIndex));
+  if(data.previews!==false && slot && item && item.kind==="Item")thumbnailObserver.observe(slot);
  }
 }
 function renderPager(){
  const p=byId("pager");p.replaceChildren();let page=data.page;
  const btn=(label,n,disabled=false,active=false)=>{let b=el("button",active?"active":"",label);b.disabled=disabled;b.dataset.stacAction="page";b.dataset.stacPage=String(n);b.onclick=()=>send("page",{page:n});p.appendChild(b);};
  btn("«",1,page===1);btn("‹",page-1,page===1);
- for(let i=Math.max(1,page-2);i<=Math.max(1,page-2)+4;i++){if(i>data.pages+Number(data.more))break;btn(String(i),i,false,i===page);}
- btn("›",page+1,!data.more&&page>=data.pages);byId("jump").value=String(page);
+ for(let i=Math.max(1,page-2);i<=Math.max(1,page-2)+4;i++){if(i>data.pages)break;btn(String(i),i,false,i===page);}
+ btn("›",page+1,page>=data.pages);byId("jump").value=String(page);
 }
 function updateRows(){
  const selected=data.selected;
@@ -292,19 +317,24 @@ function updateRows(){
   const index=Number(row.dataset.stacIndex);
   row.classList.toggle("active",index===selected);
   const input=row.querySelector('input[type="checkbox"]');
-  if(input){const item=data.items.find(x=>x.index===index);if(item)input.checked=data.checked.includes(item.href);}
+  if(input){const item=itemIndex.get(index);if(item)input.checked=checkedSet.has(item.href);}
  }
 }
 function updateLabels(){
- byId("heading").textContent=data.title||"STAC Explorer";
- byId("subtitle").textContent=data.subtitle||"STAC items and assets";
- byId("selectedCount").textContent=data.checked.length+" / "+data.items.filter(x=>x.kind==="Item").length+" selected";
- byId("rowCount").textContent=data.items.length;
- byId("range").textContent="Page "+data.page+" · "+data.items.length+" loaded";
- byId("more").textContent=data.more?"More results available":"End of results";
- byId("notice").textContent=data.notice||"";
- byId("layer").textContent=data.layerLoading?"Loading layer…":data.layerActive?"Manage layers":"◈ Map layer";
- byId("layer").disabled=!!data.layerLoading||!data.items.some(x=>x.kind==="Item");
+ setText(byId("heading"),data.title||"STAC Explorer");
+ setText(byId("subtitle"),data.subtitle||"STAC items and assets");
+ const items=data.items.filter(x=>x.kind==="Item");
+ setText(byId("selectedCount"),items.filter(x=>checkedSet.has(x.href)).length+" / "+items.length+" selected");
+ setText(byId("rowCount"),data.items.length);
+ setText(byId("range"),"Page "+data.page+"/"+data.pages+" · "+(data.loaded??data.items.length)+" cached");
+ const more=byId("loadMore");
+ setText(more,data.batchLoading?"Loading metadata…":"Load next 1000");
+ more.disabled=!!data.batchLoading||!data.more;
+ more.hidden=!data.more&&!data.batchLoading;
+ setText(byId("notice"),data.notice||"");
+ setText(byId("previews"),data.previews===false?"Previews off":"Previews on");
+ setText(byId("layer"),data.layerLoading?"Loading layer…":data.layerActive?"Manage layers":"◈ Map layer");
+ byId("layer").disabled=!!data.layerLoading||!items.length;
 }
 window.stacShowAssetPreview=(name,png,error)=>{
  const images=Array.from(document.querySelectorAll(".asset-visual"));
@@ -317,19 +347,29 @@ window.stacShowAssetPreview=(name,png,error)=>{
 };
 window.__stacDirty=true;
 window.stacSelect=(checked)=>{
- data.checked=checked;updateRows();updateLabels();window.__stacDirty=true;
+ replaceChecked(checked);updateRows();updateLabels();window.__stacDirty=true;
+};
+window.stacFocus=(focus)=>{
+ if(focus.revision!==data.batchRevision)return;
+ const item=itemIndex.get(focus.index);
+ if(!item)return;
+ if(focus.details)item.details=focus.details;
+ data.selected=focus.index;updateRows();
+ if(lastSelected!==focus.index){renderInspector();lastSelected=focus.index;}
+ window.__stacDirty=true;
 };
 window.stacSet=(payload)=>{
  const key=String(payload.page)+"|"+payload.items.map(x=>String(x.href)+"#"+String(x.kind)).join("|");
- const changed=key!==currentBatchKey || payload.previewVersion!==data.previewVersion;
+ const changed=key!==currentBatchKey || payload.previewVersion!==data.previewVersion || payload.previews!==data.previews;
  const focused=payload.selected!==lastSelected;
  const pagerChanged=changed||payload.more!==data.more||payload.pages!==data.pages;
  const previewChanged=payload.previewVersion!==data.previewVersion;
- data=payload;updateLabels();
- if(previewChanged)previewCache.clear();
- if(changed){renderItems();currentBatchKey=key;}else{updateRows();}
- if(changed||focused){renderInspector();lastSelected=data.selected;}
- if(pagerChanged)renderPager();
+ const catalogChanged=payload.batchRevision!==data.batchRevision;
+ data=payload;refreshIndexes();updateLabels();
+ if(previewChanged||catalogChanged){previewCache.clear();inspectorCache.clear();expanded={};}
+ if(changed||catalogChanged){renderItems();currentBatchKey=key;}else{updateRows();}
+ if(changed||focused||catalogChanged){renderInspector();lastSelected=data.selected;}
+ if(pagerChanged||catalogChanged)renderPager();
  window.__stacDirty=true;
 };
 byId("filter").addEventListener("input",e=>{filterText=e.target.value.toLowerCase();applyFilters();});
@@ -341,8 +381,9 @@ byId("sort").onclick=()=>send("sort");
 byId("selectAll").onclick=()=>send("select-all");
 byId("clear").onclick=()=>send("deselect-all");
 document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a"&&event.target.tagName!=="INPUT"){event.preventDefault();send(event.shiftKey?"deselect-all":"select-all");}});
+byId("loadMore").onclick=()=>send("load-more");byId("previews").onclick=()=>send("previews");
 byId("back").onclick=()=>send("back");byId("fit").onclick=()=>send("fit");byId("layer").onclick=()=>send("layer",{index:data.selected});byId("open").onclick=()=>send("open");
-document.addEventListener("scroll",()=>window.__stacDirty=true,true);
+document.addEventListener("scroll",e=>{window.__stacDirty=true;if(e.target===byId("inspector")&&e.target.firstElementChild)e.target.firstElementChild.dataset.scroll=e.target.scrollTop;},true);
 window.stacSet(data);
 window.stacHit = coords => {
  const node=document.elementFromPoint(coords[0],coords[1])?.closest('[data-stac-action]');
@@ -362,7 +403,22 @@ window.stacHit = coords => {
  }
  return action;
 };
-for(const [id,type] of [["back","back"],["fit","fit"],["open","open"],["layer","layer"],["clear","deselect-all"],["selectAll","select-all"],["sort","sort"],["go","jump"]]){
+window.stacInteract = coords => {
+ const action=window.stacHit(coords);
+ if(!action)return null;
+ action.revision=data.batchRevision;
+ // Optimistic footprint marks appear on the next local frame while map work runs.
+ if(action.type==="toggle"){
+  const item=itemIndex.get(action.index);
+  if(item){if(checkedSet.has(item.href))checkedSet.delete(item.href);else checkedSet.add(item.href);
+   data.checked=Array.from(checkedSet);updateRows();updateLabels();}
+ }else if(action.type==="highlight"){
+  const item=itemIndex.get(action.index);
+  if(item&&inspectorCache.has(cacheKey(item))){data.selected=action.index;updateRows();renderInspector();lastSelected=data.selected;}
+ }
+ window.__stacDirty=true;return action;
+};
+for(const [id,type] of [["loadMore","load-more"],["previews","previews"],["back","back"],["fit","fit"],["open","open"],["layer","layer"],["clear","deselect-all"],["selectAll","select-all"],["sort","sort"],["go","jump"]]){
  const button=byId(id);if(button)button.dataset.stacAction=type;
 }
 </script></body></html>"""
@@ -393,6 +449,9 @@ class StacGraphicInspector(Vertical, can_focus=True):
         self.started = False
         self._pending_payload = None
         self._pending_selection = None
+        self._pending_focus = None
+        self._cdp = None
+        self._next_poll = 0.0
         self._pressed_point = None
 
     def compose(self):
@@ -405,7 +464,18 @@ class StacGraphicInspector(Vertical, can_focus=True):
             yield Static("Graphical STAC requires Kitty or Sixel.", id="stac-graphic-frame")
 
     def on_mount(self):
-        self.set_interval(.08, self.capture)
+        self.set_interval(.033, self._capture_tick)
+
+    def _capture_tick(self):
+        if not self.is_mounted or self.busy or not self.page or not self.display or self.parent is None or not self.parent.display:
+            return
+        now = time.monotonic()
+        pending = self._pending_payload is not None or self._pending_selection is not None or self._pending_focus is not None
+        if not pending and now < self._next_poll:
+            return
+        self.busy = True
+        self.run_worker(self.capture(), group="stac-graphic-frame", exclusive=False)
+
 
     def ensure_started(self):
         """Start Chromium on first STAC result, not at application startup."""
@@ -423,6 +493,10 @@ class StacGraphicInspector(Vertical, can_focus=True):
             self.driver = await async_playwright().start()
             self.browser = await self.driver.chromium.launch(headless=True)
             self.page = await self.browser.new_page(viewport={"width":640, "height":800})
+            try:
+                self._cdp = await self.page.context.new_cdp_session(self.page)
+            except Exception:
+                self._cdp = None
             await self.page.expose_binding("stacAction", self.dispatch)
             await self.page.expose_binding("stacThumbnail", self.thumbnail_request)
             await self.page.set_content(PAGE_HTML, wait_until="domcontentloaded")
@@ -445,7 +519,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
 
     async def thumbnail_request(self, source, request):
         """Generate the visible item's image in Python, never via a browser URL."""
-        if not isinstance(request, dict) or not self.is_mounted:
+        if not isinstance(request, dict) or not self.is_mounted or not self.owner._list_previews:
             return None
         version = self.owner.preview_version
         if request.get("version",version) != version:
@@ -455,8 +529,11 @@ class StacGraphicInspector(Vertical, can_focus=True):
         if not isinstance(index, int) or not 0 <= index < len(self.owner.rows):
             return None
         row = self.owner.rows[index]
-        if row.get("kind") != "Item" or row.get("href") != href:
+        from .catalog import graphic_href
+        if row.get("kind") != "Item" or graphic_href(row.get("href")) != href:
             return None
+        href = row["href"]  # browser receives only the safe display identity
+
         from ..stac_thumbnails import thumbnail_data_uri
         from ..stac_asset_access import selected_candidates
         setting = self.owner.preview_settings
@@ -502,7 +579,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
     async def dispatch(self, source, payload):
         if not isinstance(payload, dict) or not self.is_mounted:
             return
-        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","select-all","deselect-all","layer","asset-layer","asset-preview"}:
+        if payload.get("type") not in {"toggle","highlight","navigate","open","fit","back","page","sort","clear","select-all","deselect-all","layer","asset-layer","asset-preview","load-more","previews"}:
             return
         self.last_activity = time.monotonic()
         self.owner.run_worker(self.owner.graphic_action(payload),
@@ -512,12 +589,19 @@ class StacGraphicInspector(Vertical, can_focus=True):
         """Coalesce rapid changes; only one browser update per capture."""
         self._pending_payload = payload
         self._pending_selection = None
+        self._pending_focus = None
+        self._capture_tick()
 
     def queue_selection(self, checked):
         if self._pending_payload is not None:
             self._pending_payload["checked"] = checked
         else:
             self._pending_selection = checked
+        self._capture_tick()
+
+    def queue_focus(self, focus):
+        self._pending_focus = focus
+        self._capture_tick()
 
     async def refresh_data(self):
         if self.page and self.is_mounted:
@@ -529,13 +613,10 @@ class StacGraphicInspector(Vertical, can_focus=True):
                 self._pending_payload = self.owner.graphic_payload()
 
     async def capture(self):
-        if self.busy or not self.page or not self.display or not self.parent.display:
-            return
         now=time.monotonic()
-        if now-self.last_capture < .08:
-            return
-        self.busy=True
         try:
+            if not self.is_mounted or not self.page or not self.display or self.parent is None or not self.parent.display:
+                return
             widget=self.query_one("#stac-graphic-frame")
             region=widget.content_region
             if region.width<4 or region.height<3:
@@ -549,19 +630,34 @@ class StacGraphicInspector(Vertical, can_focus=True):
             self._pending_payload=None
             selection=self._pending_selection
             self._pending_selection=None
-            dirty=await self.page.evaluate("""([data,checked])=>{
+            focus=self._pending_focus
+            self._pending_focus=None
+            dirty=await self.page.evaluate("""([data,checked,focus])=>{
                 if(data)window.stacSet(data);
                 if(checked!==null)window.stacSelect(checked);
+                if(focus!==null)window.stacFocus(focus);
                 const dirty=window.__stacDirty;
                 window.__stacDirty=false;
                 return dirty;
-            }""",[payload,selection])
+            }""",[payload,selection,focus])
+            self._next_poll = now + (.033 if now-self.last_activity < .6 else .15)
             if not dirty and not resized:
                 return
-            raw=await self.page.screenshot(type="jpeg",quality=78,timeout=4000)
+            raw = None
+            if self._cdp is not None:
+                try:
+                    import base64
+                    frame = await self._cdp.send("Page.captureScreenshot", {
+                        "format":"jpeg","quality":78,"fromSurface":True,"optimizeForSpeed":True})
+                    raw = base64.b64decode(frame["data"])
+                except Exception:
+                    self._cdp = None
+            if raw is None:
+                raw=await self.page.screenshot(type="jpeg",quality=78,timeout=4000)
             digest=hashlib.blake2b(raw,digest_size=16).digest()
             if digest!=self.last_digest:
-                widget.image=Image.open(io.BytesIO(raw)).copy()
+                import asyncio
+                widget.image=await asyncio.to_thread(lambda: Image.open(io.BytesIO(raw)).copy())
                 self.last_digest=digest
             self.last_capture=now
         except Exception:
@@ -596,16 +692,18 @@ class StacGraphicInspector(Vertical, can_focus=True):
             # Do not interpret a scrollbar drag as a click.
             return
         self.last_activity=time.monotonic()
+        self._next_poll=0.0
         try:
             # Native Textual input -> one browser hit-test -> Python action.
             # Do not wait for a Chromium click -> exposed binding round trip.
-            action=await self.page.evaluate("(pos)=>window.stacHit(pos)",list(pos))
+            action=await self.page.evaluate("(pos)=>window.stacInteract(pos)",list(pos))
             if action:
                 self.owner.run_worker(self.owner.graphic_action(action),
                                       group="stac-graphic-event",exclusive=False)
             else:
                 # Native HTML accordion, search field and page-number input.
                 await self.page.mouse.click(*pos)
+            self._capture_tick()
         except Exception as exc:
             self.owner.query_one("#stac-status",Static).update(
                 "STAC graphical click failed: "+type(exc).__name__)
@@ -621,12 +719,14 @@ class StacGraphicInspector(Vertical, can_focus=True):
         event.stop()
         event.prevent_default()
         self.last_activity=time.monotonic()
+        self._next_poll=0.0
         # The screenshot has no native browser pointer. Resolve the actual
         # scrollable panel under the terminal mouse for every wheel event.
         await self.page.evaluate("""([x,y,delta])=>{
             const panel=document.elementFromPoint(x,y)?.closest('.list,.details');
             if(panel){panel.scrollTop+=delta;window.__stacDirty=true;}
         }""",[*pos,delta])
+        self._capture_tick()
 
     async def on_mouse_scroll_down(self,event:events.MouseScrollDown):
         await self._scroll_at(event,125)
@@ -640,6 +740,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         event.stop()
         event.prevent_default()
         self.last_activity=time.monotonic()
+        self._next_poll=0.0
         if event.character and event.character.isprintable():
             await self.page.keyboard.type(event.character)
         else:

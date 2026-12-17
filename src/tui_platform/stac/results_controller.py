@@ -9,21 +9,23 @@ from .catalog import display_page_size
 class StacResultsController:
     """Mixin implemented by the unified STAC browser; no separate app or window."""
 
-    def _show_page(self, *, fit_footprints=True):
+    def _show_page(self, *, fit_footprints=True, preserve_selection=False):
         self._table_generation = getattr(self, "_table_generation", 0) + 1
         self.selected_index = None
         self.selected_href = self.current_url
         page_size = display_page_size(self.document)
         table = self.query_one("#stac-table", DataTable)
-        with table.prevent(DataTable.RowHighlighted):
-            table.clear()
-        self._select_page_items()
+        if not self._graphic_list_active():
+            with table.prevent(DataTable.RowHighlighted):
+                table.clear()
+        if not preserve_selection:
+            self._select_page_items()
         self._append_visible_rows()
         self._update_pagination_controls()
         start = self.page_index * page_size
         # A new results page starts with its Item footprints selected.  The
         # map document and fit are updated once per page, not per row.
-        if self.selected_items:
+        if self.selected_items and not preserve_selection:
             if fit_footprints:
                 self._zoom_selection()
             else:
@@ -35,6 +37,10 @@ class StacResultsController:
                     if row["kind"] == "Item"
                 ]}
                 self._refresh_map_view()
+        if start < len(self.rows):
+            self.selected_index = start
+            self.selected_href = self.rows[start]["href"]
+            self._inspect(self.rows[start]["details"])
         self._graphic_refresh()
 
     def _row_label(self, row):
@@ -43,7 +49,12 @@ class StacResultsController:
             label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
         return ("✓ " if row["href"] in self.selected_items else "  ") + str(label)
 
+    def _graphic_list_active(self):
+        return self.query_one("#stac-list-panel").has_class("stac-graphic-active")
+
     def _append_visible_rows(self):
+        if self._graphic_list_active():
+            return
         table = self.query_one("#stac-table", DataTable)
         size = display_page_size(self.document)
         start = self.page_index*size
@@ -58,8 +69,8 @@ class StacResultsController:
         self.query_one("#stac-list-back",Button).disabled = not self.back_stack
         self.query_one("#stac-page-prev",Button).disabled = self.page_index==0
         button = self.query_one("#stac-page-next",Button)
-        button.disabled = self.page_index+1>=pages and not self.next_batch_url
-        button.label = "Next results" if self.page_index+1>=pages and self.next_batch_url else "Next"
+        button.disabled = self.page_index+1>=pages and (not self.next_batch_url or self._batch_loading)
+        button.label = "Load next 1000" if self.page_index+1>=pages and self.next_batch_url else "Next"
 
     def _select_page_items(self):
         """Select only Item rows visible on the current result page."""
@@ -74,6 +85,9 @@ class StacResultsController:
     def _update_selection_marks(self, selection_only=False):
         # Updating cells in place preserves the cursor and avoids synthetic
         # highlight events caused by clearing and recreating the tables.
+        if self._graphic_list_active():
+            self._graphic_refresh(selection_only=selection_only)
+            return
         page_size = display_page_size(self.document)
         start = self.page_index * page_size
         for offset, name in ((0, "stac-table"),):
@@ -126,6 +140,7 @@ class StacResultsController:
                 return math.sin((y-b)/2)**2 + math.cos(b)*math.cos(y)*math.sin((x-a)/2)**2
             return (0, min(angular(p) for p in pts))
         self.rows.sort(key=distance)
+        self._batch_revision += 1
         self.selection_anchor = None
 
     def _zoom_selection(self, include_preview=False, preview_row=None, clear=False, fit=True):

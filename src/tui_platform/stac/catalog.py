@@ -269,7 +269,7 @@ def append_listing_rows(source, rows, page, url):
     next_url = next_batch_url(page,url)
     seen = {row["href"] for row in rows}
     fresh = []
-    for row in catalog_rows(page,url):
+    for row in catalog_rows(page,url,limit=max([BATCH_SIZE]+[len(page[k]) for k in ("features","collections") if isinstance(page.get(k),list)])):
         if row["href"] not in seen:
             fresh.append(row)
             seen.add(row["href"])
@@ -305,3 +305,91 @@ def summary(document: dict) -> str:
     return "\n".join(lines)[:3600]
 
 
+
+
+async def stage_listing_batch(document, url, read_page, *, rows=None, continuation=None,
+                              limit=BATCH_SIZE, on_progress=None):
+    """Build one metadata batch off-screen and publish it atomically.
+
+    All nested item/collection metadata, assets and links are retained. The
+    original document and rows remain untouched during pagination, including
+    on cancellation. No detail/asset request is made for listed features.
+    Retain whole server pages when a page crosses the target, rather than
+    silently dropping items. The next URL can be used only on explicit demand.
+    """
+    import asyncio
+    source = {**document, **{k: list(document[k]) for k in ("features","collections","links")
+                             if isinstance(document.get(k), list)}}
+    listing = any(isinstance(source.get(k), list) for k in ("features","collections"))
+    if rows is None:
+        count = max([limit] + [len(source[k]) for k in ("features","collections")
+                               if isinstance(source.get(k), list)])
+        staged = await asyncio.to_thread(catalog_rows, source, url, limit=count)
+        next_url = next_batch_url(source, url) if listing else None
+        target = limit
+    else:
+        staged = list(rows)
+        next_url = continuation if listing else None
+        target = len(staged) + limit
+    seen = {url}
+    error = None
+    if on_progress and listing:
+        on_progress(len(staged), target)
+    expected_key = next((k for k in ("features","collections") if isinstance(source.get(k), list)), None)
+    for _ in range(100):
+        if not next_url or len(staged) >= target:
+            break
+        if next_url in seen:
+            next_url = None
+            error = "Repeated continuation link"
+            break
+        page_url = next_url
+        try:
+            page = await read_page(page_url)
+            if not isinstance(page.get(expected_key), list):
+                raise ValueError("Continuation is not a matching listing")
+            next_url, _ = await asyncio.to_thread(append_listing_rows, source, staged, page, page_url)
+        except (ValueError, httpx.HTTPError, OSError) as exc:
+            # Preserve the last successful batch and its retry cursor.
+            next_url = page_url
+            error = type(exc).__name__
+            break
+        seen.add(page_url)
+        if on_progress:
+            on_progress(len(staged), target)
+        await asyncio.sleep(0)
+    if listing:
+        # Keep a canonical continuation on the aggregate document for Back.
+        source["links"] = [l for l in source.get("links", []) if isinstance(l,dict) and l.get("rel") != "next"]
+        if next_url:
+            source["links"].append({"rel":"next","href":next_url})
+    return source, staged, next_url, error
+
+
+def graphic_href(value):
+    """Keep transient authorization query strings out of browser metadata."""
+    from urllib.parse import parse_qsl
+    if not isinstance(value, str) or not value.lower().startswith(("http://", "https://", "s3://", "gs://")):
+        return value
+    try:
+        parts = urlsplit(value)
+        if parts.username is not None or parts.password is not None:
+            return "[credential-bearing URL withheld]"
+        keys = {k.lower() for k, _ in parse_qsl(parts.query, keep_blank_values=True)}
+        if any(k.startswith(("x-amz-", "x-goog-")) or
+               k in {"sig", "signature", "token", "access_token", "auth", "authorization", "awsaccesskeyid"}
+               for k in keys):
+            return parts._replace(query="", fragment="").geturl()
+    except ValueError:
+        return "[invalid URL withheld]"
+    return value
+
+
+def graphic_metadata(value):
+    """Browser-safe local detail tree; original documents remain in Python."""
+    if isinstance(value, dict):
+        return {k: graphic_metadata(v) for k,v in value.items()
+                if str(k).lower() not in ("authorization", "password", "access_token", "secret_access_key", "session_token")}
+    if isinstance(value, list):
+        return [graphic_metadata(v) for v in value]
+    return graphic_href(value)

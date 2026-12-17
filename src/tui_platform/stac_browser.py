@@ -139,7 +139,9 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     #stac-aoi-panel { display: none; height: 1fr; }
     #stac-preview-panel { display: none; height: 1fr; }
     #stac-preview-panel Select, #stac-preview-panel Input { width: 100%; }
-    #stac-preview-panel Button { min-width: 9; width: 1fr; }
+    #stac-preview-panel Button { min-width: 9; width: 1fr; height: 3; min-height: 3; }
+    #stac-layer-buttons-a, #stac-layer-buttons-b { height: 3; min-height: 3; }
+    #stac-layer-status { height: auto; }
     #stac-preview-panel .preview-label { color: #5eead4; height: 1; }
     #stac-preview-result { height: auto; color: #fbbf24; }
     #stac-preview-panel .preview-secret { height: 3; }
@@ -205,6 +207,10 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         self._document_cache = OrderedDict()
         self._inspection_rendered = None
         self._page_prefetching = False
+        self._batch_loading = False
+        self._batch_revision = 0
+        self._batch_notice = ""
+        self._list_previews = False
         self.auth = None
         self.search_url = ''
         self.search_post_url = ""
@@ -388,9 +394,10 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                     with VerticalScroll(id="stac-preview-panel"):
                         yield Static("Map layers · bottom to top", classes="preview-label")
                         yield Select([("No band layers", "none")], value="none", id="stac-layer-choice", allow_blank=False)
-                        with Horizontal(classes="chromium-auto-row"):
+                        with Horizontal(id="stac-layer-buttons-a", classes="chromium-auto-row"):
                             yield Button("Raise", id="stac-layer-raise")
                             yield Button("Lower", id="stac-layer-lower")
+                        with Horizontal(id="stac-layer-buttons-b", classes="chromium-auto-row"):
                             yield Button("Show / Hide", id="stac-layer-toggle")
                             yield Button("Remove", id="stac-layer-remove")
                         yield Input(value="80", placeholder="Band opacity (%)", id="stac-layer-opacity")
@@ -494,6 +501,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             self._graphic_refresh()
 
     def action_close(self) -> None:
+        self.workers.cancel_group(self, "stac-page-navigation")
         self.workers.cancel_group(self, "stac-page-preload")
         self.workers.cancel_group(self, "stac-preload")
         self.preload_running = False
@@ -503,6 +511,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     def action_back(self) -> None:
         if not self.back_stack:
             return
+        self.workers.cancel_group(self, "stac-page-navigation")
         self.workers.cancel_group(self, "stac-page-preload")
         if self.preload_running:
             self.workers.cancel_group(self, "stac-preload")
@@ -517,10 +526,12 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             column_rows = page_size
             offset = selected % page_size
             table = self.query_one("#stac-table", DataTable)
-            table.move_cursor(row=offset % column_rows)
+            if not self._graphic_list_active():
+                table.move_cursor(row=offset % column_rows)
             self.selected_index = selected
             self.selected_href = self.rows[selected]["href"]
             self._inspect(self.rows[selected]["details"])
+            self._graphic_refresh()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "stac-url":
@@ -603,7 +614,8 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         if getattr(self, "_map_drag", None) is not None:
             self._map_drag = None
             self.release_mouse()
-        elif self.preload_running or self._page_prefetching:
+        elif self.preload_running or self._batch_loading:
+            self.workers.cancel_group(self, "stac-page-navigation")
             self.workers.cancel_group(self, "stac-page-preload")
             self.workers.cancel_group(self, "stac-preload")
             self.preload_running = False
@@ -711,10 +723,10 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                 self.page_index += 1
             elif self.next_batch_url and not self.preload_running:
                 # Fetch the next batch only when the user explicitly requests it.
-                self.run_worker(self._graphic_page(self.page_index+2),
-                                group="stac-page-navigation", exclusive=True)
+                self.run_worker(self._load_next_batch(),
+                                group="stac-page-navigation", exclusive=False)
                 return
-            self._show_page()
+            self._show_page(fit_footprints=False, preserve_selection=True)
         elif control == "stac-auth":
             if not self.preload_running:
                 panel = self.query_one(StacProfiles)
@@ -1131,6 +1143,9 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             self.workers.cancel_group(self, "stac-page-preload")
             self.workers.cancel_group(self, "stac-page-navigation")
             self._document_cache.clear()
+            self._batch_revision += 1
+            self._batch_loading = False
+            self._batch_notice = ""
             self._reset_layers()
             self.preview_version += 1
             old_client, self._catalog_client = self._catalog_client, None
@@ -1265,6 +1280,10 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                         params["limit"] = str(COLLECTION_PAGE_SIZE if parts.path.rstrip("/").endswith("/collections") else PAGE_SIZE)
                         target = urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(params),""))
                     document = await self._read_document(target, body=search_body, fresh=True)
+            def progress(count, expected):
+                status.update(f"Loading metadata and asset trees · {count}/{expected}")
+            document, prepared_rows, continuation, batch_error = await _catalog_module.stage_listing_batch(
+                document, target, self._read_document, on_progress=progress)
             if item_search:
                 summary = search_result_summary(document)
                 if generation != self._search_generation:
@@ -1284,7 +1303,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             return
         if self.current_url:
             self.back_stack.append((self.current_url, self.document, self.page_index, self.selected_index))
-        self._show(target, document, item_search=item_search)
+        self._show(target, document, item_search=item_search, prepared_rows=prepared_rows)
         if item_search:
             label = (str(summary["matched"]) + " matched" if summary["matched"] is not None
                      else str(summary["returned"]) + " returned")
@@ -1295,11 +1314,16 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             if not summary["empty"]:
                 self._set_search_overlay(False)
         else:
-            status.update("Results ready")
+            status.update(f"{len(self.rows)} records and trees cached")
+        if batch_error:
+            status.update(f"{len(self.rows)} cached · continuation paused ({batch_error}); use Load next batch")
 
-    def _show(self, url: str, document: dict, *, item_search=False) -> None:
+    def _show(self, url: str, document: dict, *, item_search=False, prepared_rows=None) -> None:
         self.workers.cancel_group(self, "stac-page-preload")
         self._page_prefetching = False
+        self._batch_loading = False
+        self._batch_revision += 1
+        self._batch_notice = ""
         self._graphic_seen_urls = {url}
         self._reset_layers()
         if getattr(self.app, "stac_raster_open", False):
@@ -1332,7 +1356,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         if advertised:
             self.query_one("#stac-search-url", Input).value = advertised
         listing_size = max([BATCH_SIZE]+[len(document[k]) for k in ("features","collections") if isinstance(document.get(k),list)])
-        self.rows = catalog_rows(document, url, limit=listing_size)
+        self.rows = prepared_rows if prepared_rows is not None else catalog_rows(document, url, limit=listing_size)
         self.next_batch_url = next_batch_url(document, url) if (
             isinstance(document.get("features"), list)
             or isinstance(document.get("collections"), list)
@@ -1347,8 +1371,10 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             + "  |  " + url[:120]
         )
         self.page_index = 0
+        self.query_one("#stac-info-panel").display = False
         self._show_page(fit_footprints=not item_search)
-        self._inspect(document)
+        if not self.rows:
+            self._inspect(document)
         self._inspector_tab(False)
         self.query_one("#stac-inspector").display = True
         self.query_one("#stac-focus-map", Button).label = "Focus"
@@ -1364,8 +1390,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                else "No further results advertised.")
             if self.rows else "No browsable links or assets in this document."
         )
-        if self.next_batch_url and len(self.rows) < BATCH_SIZE:
-            self.run_worker(self._prefetch_pages(document), group="stac-page-preload", exclusive=True)
+        # No background pagination after publication. Only Load next batch reads the continuation.
 
     def graphic_payload(self):
         """One-page, JSON-safe snapshot for the local Chromium surface."""
@@ -1396,7 +1421,9 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             # 50 complete geometries and asset dictionaries on every click is
             # expensive and unnecessary for the thumbnail list.
             if i == selected:
-                view_details = details
+                if "_graphic_details" not in row:
+                    row["_graphic_details"] = _catalog_module.graphic_metadata(details)
+                view_details = row["_graphic_details"]
             else:
                 props = details.get("properties") or {}
                 view_details = {
@@ -1407,24 +1434,26 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                 }
             items.append({
                 "index": i, "id": str(details.get("id") or row["title"]),
-                "href": row["href"], "kind": row["kind"],
-                "details": view_details, "thumbnail": preview_url,
+                "href": _catalog_module.graphic_href(row["href"]), "kind": row["kind"],
+                "details": view_details, "thumbnail": _catalog_module.graphic_href(preview_url),
             })
         total = max(1, (len(self.rows) + size - 1) // size)
         return {
             "items": items, "page": self.page_index + 1,
             "pages": total, "more": bool(self.next_batch_url),
-            "selected": selected, "checked": list(self.selected_items),
+            "loaded": len(self.rows), "batchRevision": self._batch_revision,
+            "batchLoading": self._batch_loading, "previews": self._list_previews,
+            "selected": selected, "checked": [_catalog_module.graphic_href(h) for h in self.selected_items],
             "title": str(self.document.get("title") or self.document.get("id") or
                          self.document.get("collection") or "STAC Explorer")[:90],
             "subtitle": str(self.current_url.split("?")[0])[:100],
-            "notice": "Loading results..." if self.preload_running else "",
+            "notice": self._batch_notice or ("Loading results..." if self.preload_running else ""),
             "layerActive": bool(self._preview_layer),
             "layerLoading": self._preview_layer_loading,
             "previewVersion": self.preview_version,
         }
 
-    def _graphic_refresh(self, selection_only=False):
+    def _graphic_refresh(self, selection_only=False, focus_only=False):
         view = next(iter(self.query(StacGraphicInspector)), None)
         if view is None or not view.is_mounted:
             return
@@ -1435,92 +1464,72 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             # One pending snapshot, consumed by the capture loop. Avoid spawning
             # competing Playwright page.evaluate workers on every highlighted row.
             if selection_only:
-                view.queue_selection(list(self.selected_items))
+                view.queue_selection([_catalog_module.graphic_href(h) for h in self.selected_items])
+            elif focus_only and self.selected_index is not None and 0 <= self.selected_index < len(self.rows):
+                row = self.rows[self.selected_index]
+                if "_graphic_details" not in row:
+                    row["_graphic_details"] = _catalog_module.graphic_metadata(row["details"])
+                view.queue_focus({"index": self.selected_index, "details": row["_graphic_details"],
+                                  "revision": self._batch_revision})
             else:
                 view.queue_payload(self.graphic_payload())
 
-    async def _append_next_page(self, source_document):
-        """One pooled, cancellable request; append without rebuilding visible rows."""
-        async with self._page_lock:
-            if self.document is not source_document or not self.next_batch_url:
-                return False
-            url = self.next_batch_url
-            if url in self._graphic_seen_urls:
-                self.next_batch_url = None
-                return False
-            document = await self._read_document(url)
-            if not self.is_mounted or self.document is not source_document:
-                return False
-            self._graphic_seen_urls.add(url)
-            self.next_batch_url, added = _catalog_module.append_listing_rows(
-                source_document,self.rows,document,url)
-            if not added:
-                return bool(self.next_batch_url)
+    async def _load_next_batch(self):
+        """One explicit, atomic continuation; existing pages remain interactive."""
+        if self._batch_loading or self.preload_running or not self.next_batch_url:
+            return
+        self._batch_loading = True
+        source = self.document
+        previous_count = len(self.rows)
+        status = self.query_one("#stac-preload-status", Static)
+        self._batch_notice = "Loading next metadata batch…"
+        self._graphic_refresh()
+        def progress(count, target):
+            status.update(f"Loading next batch · {count-previous_count}/{target-previous_count}")
+        try:
+            document, staged, next_url, error = await _catalog_module.stage_listing_batch(
+                source, self.current_url, self._read_document, rows=self.rows,
+                continuation=self.next_batch_url, on_progress=progress)
+            if not self.is_mounted or self.document is not source:
+                return
+            # Keep current identity stable (map camera, selection and cached trees).
+            source.update(document)
+            self.rows = staged
+            self.next_batch_url = next_url
+            self._batch_notice = ("Continuation paused; retry Load next batch" if error else "")
             self._append_visible_rows()
             self._update_pagination_controls()
-            self._graphic_refresh()
-            return True
-
-    async def _prefetch_pages(self, source_document, limit=BATCH_SIZE):
-        self._page_prefetching = True
-        status = self.query_one("#stac-preload-status", Static)
-        try:
-            # Bounded by result count and number of requests even for a server
-            # returning empty/duplicate pages. No thumbnails or assets here.
-            for _ in range(100):
-                if self.document is not source_document or len(self.rows)>=limit or not self.next_batch_url:
-                    break
-                if not await self._append_next_page(source_document):
-                    break
-                status.update(f"{len(self.rows)} metadata records ready")
-                await asyncio.sleep(.05)
-        except (ValueError,httpx.HTTPError):
-            if self.document is source_document:
-                status.update("Prefetch paused · use Next to retry")
+            status.update(f"{len(self.rows)} records and trees cached" +
+                          (f" · {error}" if error else ""))
+        except asyncio.CancelledError:
+            if self.document is source:
+                self._batch_notice = "Batch cancelled"
+            raise
+        except (ValueError, httpx.HTTPError, OSError) as exc:
+            if self.document is source:
+                self._batch_notice = "Batch load failed; retry"
+                status.update("STAC batch load failed: " + type(exc).__name__)
         finally:
-            if self.document is source_document:
-                self._page_prefetching = False
+            if self.document is source:
+                self._batch_loading = False
                 self._update_pagination_controls()
                 self._graphic_refresh()
 
     async def _graphic_page(self, number):
-        """Visit loaded pages immediately; only request missing metadata."""
-        size = display_page_size(self.document)
-        page = max(1,int(number))
-        if page > max(1,(len(self.rows)+size-1)//size)+20:
-            self.query_one("#stac-status",Static).update("Page jump limited to 20 new pages at a time.")
-            return
+        """Page navigation is always local; never follow a continuation here."""
         if self.preload_running:
             return
-        source_document = self.document
-        missing = (page-1)*size >= len(self.rows)
-        if missing:
-            self.query_one("#stac-status",Static).update("Loading requested STAC page…")
-        self._page_request_generation = getattr(self,"_page_request_generation",0)+1
-        request_generation = self._page_request_generation
-        try:
-            for _ in range(100):
-                # If any records for this page are loaded, display them now.
-                if (page-1)*size < len(self.rows) or not self.next_batch_url:
-                    break
-                if not await self._append_next_page(source_document) or request_generation != self._page_request_generation:
-                    break
-        except (ValueError,httpx.HTTPError) as exc:
-            self.query_one("#stac-status",Static).update("STAC pagination failed: "+type(exc).__name__)
-        if not self.is_mounted or self.document is not source_document or request_generation != self._page_request_generation:
+        size = display_page_size(self.document)
+        available = max(1, (len(self.rows)+size-1)//size)
+        page = max(1, int(number))
+        if page > available:
+            self.query_one("#stac-status",Static).update(
+                "Page is not cached. Use Load next batch to fetch more.")
             return
-        self.page_index=min(page-1,max(0,(len(self.rows)-1)//size))
-        self._show_page()
-        i=self.page_index*size
-        if i<len(self.rows):
-            self.selected_index=i
-            self.selected_href=self.rows[i]["href"]
-            self._inspect(self.rows[i]["details"])
-        self._graphic_refresh()
-        if missing and self.next_batch_url and not self._page_prefetching:
-            limit = ((max(1,len(self.rows))-1)//BATCH_SIZE+1)*BATCH_SIZE
-            if len(self.rows) < limit:
-                self.run_worker(self._prefetch_pages(source_document,limit),group="stac-page-preload",exclusive=True)
+        if self.page_index == page-1:
+            return
+        self.page_index = page-1
+        self._show_page(fit_footprints=False, preserve_selection=True)
 
     def _reset_layers(self):
         self._preview_layers.clear()
@@ -1695,6 +1704,16 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     async def graphic_action(self, payload):
         """Dispatch graphical mouse actions to the original STAC state machine."""
         kind = payload.get("type")
+        if payload.get("revision", self._batch_revision) != self._batch_revision:
+            return
+        if kind == "load-more":
+            if not self._batch_loading:
+                self.run_worker(self._load_next_batch(), group="stac-page-navigation", exclusive=False)
+            return
+        if kind == "previews":
+            self._list_previews = not self._list_previews
+            self._graphic_refresh()
+            return
         if kind in ("asset-preview", "asset-layer"):
             await self._graphic_asset_action(payload)
             return
@@ -1785,12 +1804,15 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             if row.get("navigate"):
                 self._open_row(row)
         elif kind == "highlight":
+            if self.selected_index == index:
+                return
             self.selected_index = index
             self.selected_href = row["href"]
             self._inspect(row["details"])
             if row["kind"] == "Item":
-                # Highlighting only updates metadata; Fit remains an explicit action.
-                pass
+                # Full item metadata is already resident; send only the focused tree.
+                self._graphic_refresh(focus_only=True)
+                return
             elif row.get("navigate"):
                 # Catalogs/collections are navigational; do not treat them
                 # as selectable satellite imagery footprints.

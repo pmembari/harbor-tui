@@ -338,6 +338,29 @@ class StacMapController:
         """Keep raster pixels and camera fixed while selecting footprints."""
         if not self.display or not self.query_one("#stac-map").display:
             return
+        self._selection_paint_revision = getattr(self, "_selection_paint_revision", 0) + 1
+        timer = getattr(self, "_selection_paint_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._selection_paint_timer = self.set_timer(.035, self._start_selection_paint)
+
+    def _start_selection_paint(self):
+        if not getattr(self, "_selection_paint_running", False):
+            self._selection_paint_running = True
+            self.run_worker(self._flush_selection_paint(), group="stac-selection-paint", exclusive=False)
+
+    async def _flush_selection_paint(self):
+        revision = self._selection_paint_revision
+        try:
+            await self._render_selection_paint(revision)
+        finally:
+            self._selection_paint_running = False
+            if self.is_mounted and revision != self._selection_paint_revision:
+                self._start_selection_paint()
+
+    async def _render_selection_paint(self, revision):
+        if not self.display or not self.query_one("#stac-map").display:
+            return
         scene = getattr(self, "_map_scene", None)
         if (self.map_mode == "2D" and scene is not None and not self.map_fit
                 and self._map_scene_key == self._scene_key(scene.size)
@@ -345,7 +368,12 @@ class StacMapController:
                 and "projection" in scene.info):
             from ..stac_tiles import paint_footprints
             geometry = self._selection_geometry()
-            self._map_base_image = paint_footprints(scene, geometry)
+            painted = await asyncio.to_thread(paint_footprints, scene, geometry)
+            if (not self.is_mounted or revision != self._selection_paint_revision
+                    or self._map_scene is not scene
+                    or self._map_scene_generation != getattr(self, "_map_render_generation", 0)):
+                return
+            self._map_base_image = painted
             self._paint_aoi()
             self.query_one("#stac-status", Static).update(
                 f"STAC footprints: {len(geometry['features'])} · 2D · {self.map_percent}%")
