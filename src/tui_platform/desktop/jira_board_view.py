@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from rich.text import Text
 from textual import events
@@ -13,7 +14,7 @@ NO_SELECTION = getattr(Select, "NULL", getattr(Select, "BLANK", None))
 from ..chromium_controls import ChromiumControlStrip
 from ..shared import runtime_logs
 from .jira_board_api import (
-    JiraBoardAPI, JiraBoardError, IssueCard, Column, allowed_transitions,
+    JiraBoardAPI, JiraBoardError, IssueCard, IssueDetailCache, Column, allowed_transitions,
     columns_from_config, group_cards, parse_board_id,
 )
 
@@ -139,6 +140,12 @@ class JiraBoard(Vertical):
         self.busy = False
         self._worker = None
         self._generation = 0
+        self._api = None
+        self._closing_apis = set()
+        self._detail_cache = IssueDetailCache()
+        self._detail_worker = None
+        self._detail_generation = 0
+        self._detail_loading = False
         self._detail_key = None
         self._target = None
         self._detail = None
@@ -190,6 +197,7 @@ class JiraBoard(Vertical):
                 with Horizontal(id="jira-detail-move-actions"):
                     yield Select([], prompt="Workflow transition", id="jira-detail-transition")
                     yield Button("Move", id="jira-detail-move")
+                yield Button("Load transitions", id="jira-detail-transitions")
                 yield Static("Add comment", id="jira-detail-comment-label", classes="jira-detail-label")
                 yield TextArea(id="jira-detail-comment")
                 yield Button("Post comment", id="jira-detail-post")
@@ -211,24 +219,69 @@ class JiraBoard(Vertical):
                              ("refresh", ready and self.board_id is not None),
                              ("more", ready and self.more), ("create", ready)):
             self.query_one("#jira-board-" + key, Button).disabled = not enabled
-        self.query_one("#jira-detail-save", Button).disabled = not (ready and (self._creating or self._detail))
-        self.query_one("#jira-detail-move", Button).disabled = not (ready and self._detail and
+        editable = ready and not self._detail_loading and bool(self._creating or self._detail)
+        self.query_one("#jira-detail-summary", Input).disabled = not editable
+        self.query_one("#jira-detail-description", TextArea).read_only = not editable
+        self.query_one("#jira-detail-comment", TextArea).read_only = not (editable and self._detail)
+        self.query_one("#jira-detail-save", Button).disabled = not editable
+        transitions_button = self.query_one("#jira-detail-transitions", Button)
+        transitions_button.display = bool(self._detail and self._detail.transitions is None and not self._creating)
+        transitions_button.disabled = not (ready and not self._detail_loading)
+        self.query_one("#jira-detail-move", Button).disabled = not (ready and not self._detail_loading and self._detail and
             self.query_one("#jira-detail-transition", Select).value is not NO_SELECTION)
-        self.query_one("#jira-detail-post", Button).disabled = not (ready and self._detail)
+        self.query_one("#jira-detail-post", Button).disabled = not (ready and not self._detail_loading and self._detail)
         self.query_one("#jira-detail-close", Button).disabled = self.busy
         if self.parent is not None and self.is_mounted:
             panels = self.app.query("#jira-auth-panel")
             if panels and panels.first().is_mounted and panels.first().display:
                 panels.first()._buttons()
 
+    def _session_api(self, credentials):
+        if self._api is None:
+            self._api = JiraBoardAPI(credentials)
+        return self._api
+
+    def _close_api(self):
+        api, self._api = self._api, None
+        if api is not None:
+            task = asyncio.create_task(api.client.aclose())
+            self._closing_apis.add(task)
+            task.add_done_callback(self._api_closed)
+
+    def _api_closed(self, task):
+        self._closing_apis.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    def _cancel_detail(self):
+        self._detail_generation += 1
+        if self._detail_worker:
+            self._detail_worker.cancel()
+        self._detail_worker = None
+        self._detail_loading = False
+
+    async def on_unmount(self):
+        self._generation += 1
+        self._cancel_detail()
+        self._detail_cache.clear()
+        if self._worker:
+            self._worker.cancel()
+        self._close_api()
+        if self._closing_apis:
+            await asyncio.gather(*self._closing_apis, return_exceptions=True)
+
     def reset(self):
         self._generation += 1
+        self._cancel_detail()
+        self._detail_cache.clear()
+
         if self._render_timer:
             self._render_timer.stop()
             self._render_timer = None
         if self._worker:
             self._worker.cancel()
         self._worker = None
+        self._close_api()
         self.busy = False
         self.board_id = None
         self.board_name = ""
@@ -273,8 +326,7 @@ class JiraBoard(Vertical):
 
     async def _execute(self, function, credentials, generation, *args):
         try:
-            async with JiraBoardAPI(credentials) as api:
-                await function(api, *args)
+            await function(self._session_api(credentials), *args)
         except JiraBoardError as exc:
             if generation == self._generation:
                 self.status(str(exc))
@@ -306,11 +358,12 @@ class JiraBoard(Vertical):
     async def _load_board(self, api, board_id, append=False):
         self.status("Loading Jira board issues…" if not append else "Loading more issues…")
         if not append:
-            configuration = await api.configuration(board_id)
+            configuration, batch = await asyncio.gather(
+                api.configuration(board_id), api.issues(board_id, scope=self.scope))
             columns = columns_from_config(configuration)
         else:
             configuration, columns = {}, self.columns
-        batch = await api.issues(board_id, start=self.next_start if append else 0, scope=self.scope)
+            batch = await api.issues(board_id, start=self.next_start, scope=self.scope)
         if not append:
             self.board_id = board_id
             self.board_name = str(configuration.get("name") or f"Board {board_id}")
@@ -353,8 +406,7 @@ class JiraBoard(Vertical):
             if not self.columns or not self.credentials:
                 return
             generation = self._generation
-            cards = self._filtered()
-            groups = group_cards(self.columns, cards)
+            groups = group_cards(self.columns, self.issues)
             holder = self.query_one("#jira-board-columns", HorizontalScroll)
             await holder.remove_children()
             if generation != self._generation:
@@ -364,15 +416,30 @@ class JiraBoard(Vertical):
                 await holder.remove_children()
                 return
             holder.display = True
-            total = f" / {self.total}" if self.total is not None else ""
-            note = " · Load more for remaining issues" if self.more else ""
-            self.status(f"{self.board_name} · {len(cards)} visible · {len(self.issues)}{total} loaded{note}")
+            self._apply_filters()
+
+    def _apply_filters(self):
+        if not self.credentials or not self.columns:
+            return
+        visible = {card.key for card in self._filtered()}
+        for column in self.query(KanbanColumn):
+            count = 0
+            for card in column.query(KanbanCard):
+                show = card.issue.key in visible
+                if card.display != show:
+                    card.display = show
+                count += int(show)
+            column.query_one(".jira-column-heading", Static).update(
+                Text(f"{column.column.name}  ·  {count}", style="bold #a7e4dc"))
+        total = f" / {self.total}" if self.total is not None else ""
+        note = " · Load more for remaining issues" if self.more else ""
+        self.status(f"{self.board_name} · {len(visible)} visible · {len(self.issues)}{total} loaded{note}")
 
     def _schedule_filter(self):
         if self.board_id is not None and not self._refreshing_filters and not self.busy:
             if self._render_timer:
                 self._render_timer.stop()
-            self._render_timer = self.set_timer(.12, self._rebuild)
+            self._render_timer = self.set_timer(.12, self._apply_filters)
 
     def on_input_changed(self, event):
         if event.input.id == "jira-board-search":
@@ -425,7 +492,7 @@ class JiraBoard(Vertical):
         self._creating = creating
         for name in ("project", "project-label", "type", "type-label"):
             self.query_one("#jira-detail-" + name).display = creating
-        for name in ("move-actions", "comment-label", "comment", "post", "history"):
+        for name in ("move-actions", "transitions", "comment-label", "comment", "post", "history"):
             self.query_one("#jira-detail-" + name).display = not creating
         self.query_one("#jira-detail-save", Button).label = "Create" if creating else "Save"
         self.query_one("#jira-board-detail").display = True
@@ -433,32 +500,79 @@ class JiraBoard(Vertical):
     def open_issue(self, key, target=None):
         if self.busy or not self.credentials:
             return
+        if key == self._detail_key and target == self._target and (self._detail or self._detail_loading):
+            return
+        self._cancel_detail()
         self._detail_key = key
         self._detail = None
         self._target = target
         self._clear_detail_fields()
         self._detail_mode(False)
-        self.query_one("#jira-detail-title", Static).update(key)
-        self.detail_status("Loading current Jira issue and workflow transitions…")
-        self._start(self._load_detail, key)
+        card = next((card for card in self.issues if card.key == key), None)
+        self.query_one("#jira-detail-title", Static).update(f"{key} · {card.status_name}" if card else key)
+        if card is not None:
+            self.query_one("#jira-detail-summary", Input).value = card.summary
+            self.query_one("#jira-detail-description", TextArea).load_text(card.description)
+            cached = self._detail_cache.get(card)
+            if cached is not None:
+                self._render_detail(cached, key)
+                if target is not None and cached.transitions is None:
+                    self._start_detail(key, transitions_only=True)
+                self._buttons()
+                return
+        self._start_detail(key)
+
+    def _start_detail(self, key, transitions_only=False):
+        self._cancel_detail()
+        self._detail_loading = True
+        self.detail_status("Loading workflow transitions…" if transitions_only else
+                           "Showing loaded issue · fetching comments and history…")
+        self._buttons()
+        self._detail_worker = self.run_worker(
+            self._fetch_detail(self._session_api(self.credentials), key, self._detail_generation,
+                               transitions_only, self._detail, self._target),
+            group="jira-kanban-detail", exit_on_error=False)
+
+    async def _fetch_detail(self, api, key, generation, transitions_only, existing, target):
+        try:
+            detail = existing if transitions_only else await api.detail(key)
+            if detail.transitions is None and (transitions_only or target is not None):
+                detail = replace(detail, transitions=await api.transitions(key))
+            if generation == self._detail_generation and self.is_attached:
+                card = next((card for card in self.issues if card.key == key), None)
+                self._detail_cache.put(detail, card)
+                if transitions_only:
+                    # Do not replace edited fields or a draft comment while loading transitions.
+                    self._detail = detail
+                    self._render_transitions(detail)
+                else:
+                    self._render_detail(detail, key)
+        except JiraBoardError as exc:
+            if generation == self._detail_generation and self.is_attached:
+                self.detail_status(str(exc) + " Close and reopen the issue to retry.")
+        except Exception as exc:
+            if generation == self._detail_generation and self.is_attached:
+                self.detail_status(f"Could not load issue ({type(exc).__name__}). Close and reopen to retry.")
+                runtime_logs.record("Jira", "Kanban detail operation failed", level="WARNING")
+        finally:
+            if generation == self._detail_generation:
+                self._detail_loading = False
+                self._detail_worker = None
+                if self.is_attached:
+                    self._buttons()
 
     async def _load_detail(self, api, key):
         detail = await api.detail(key)
+        self._detail_cache.put(detail)
+        self._render_detail(detail, key)
+
+    def _render_detail(self, detail, key):
         self._detail = detail
         self._detail_key = key
         self.query_one("#jira-detail-title", Static).update(f"{key} · {detail.card.status_name}")
         self.query_one("#jira-detail-summary", Input).value = detail.card.summary
         self.query_one("#jira-detail-description", TextArea).load_text(detail.description)
-        transitions = allowed_transitions(detail.transitions, self._target)
-        self.query_one("#jira-detail-transition", Select).set_options(
-            [(f"{t.name} → {t.status_name}", t.id) for t in transitions])
-        if len(transitions) == 1:
-            self.query_one("#jira-detail-transition", Select).value = transitions[0].id
-        if self._target:
-            self.detail_status(f"Move to {self._target.name}: choose a permitted transition and press Move."
-                               if transitions else f"No permitted transition to {self._target.name}.")
-        else:
-            self.detail_status("Select a transition to move this issue.")
+        self._render_transitions(detail)
         lines = [f"Comments ({len(detail.comments)} of {detail.comment_total})"]
         for comment in detail.comments[-20:]:
             if isinstance(comment, dict):
@@ -474,8 +588,24 @@ class JiraBoard(Vertical):
                         lines.append(f"  {item.get('field', '')}: {item.get('fromString', '') or '—'} → {item.get('toString', '') or '—'}")
         self.query_one("#jira-detail-history", Static).update("\n\n".join(lines))
 
+    def _render_transitions(self, detail):
+        transitions = allowed_transitions(detail.transitions, self._target)
+        self.query_one("#jira-detail-transition", Select).set_options(
+            [(f"{t.name} → {t.status_name}", t.id) for t in transitions])
+        self.query_one("#jira-detail-transition", Select).value = NO_SELECTION
+        if len(transitions) == 1:
+            self.query_one("#jira-detail-transition", Select).value = transitions[0].id
+        if detail.transitions is None:
+            self.detail_status("Load transitions when you want to move this issue.")
+        elif self._target:
+            self.detail_status(f"Move to {self._target.name}: choose a permitted transition and press Move."
+                               if transitions else f"No permitted transition to {self._target.name}.")
+        else:
+            self.detail_status("Select a transition to move this issue.")
+
     async def _write(self, api, action, values):
         key = self._detail_key
+        self._detail_cache.invalidate(key)
         if action == "move":
             await api.move(key, values[0], destination_ids=self._target.statuses if self._target else ())
         elif action == "save":
@@ -491,7 +621,7 @@ class JiraBoard(Vertical):
         # Never retry a mutation automatically if the follow-up read fails.
         try:
             await self._load_detail(api, key)
-            if self.board_id is not None:
+            if self.board_id is not None and action != "comment":
                 await self._load_board(api, self.board_id)
             self.detail_status("Jira change saved.")
         except Exception:
@@ -500,6 +630,7 @@ class JiraBoard(Vertical):
             self.status("Change accepted; refresh the board to see the latest state.")
 
     def _create(self):
+        self._cancel_detail()
         self._detail_key = None
         self._detail = None
         self._target = None
@@ -530,12 +661,18 @@ class JiraBoard(Vertical):
                 return
             self._start(self._load_board, board_id)
         elif key == "jira-board-refresh" and self.board_id is not None:
+            self._cancel_detail()
+            self._detail_cache.clear()
+            self._detail = None
+            if self.query_one("#jira-board-detail").display and not self._creating:
+                self.detail_status("Refresh requested. Select the issue again for current details.")
             self._start(self._load_board, self.board_id)
         elif key == "jira-board-more" and self.board_id is not None and self.more:
             self._start(self._load_board, self.board_id, True)
         elif key == "jira-board-create" and self.credentials:
             self._create()
         elif key == "jira-detail-close":
+            self._cancel_detail()
             self._clear_detail_fields()
             self._detail = None
             self._detail_key = None
@@ -543,7 +680,10 @@ class JiraBoard(Vertical):
             self._creating = False
             self.query_one("#jira-board-detail").display = False
             self.query_one("#jira-board-search", Input).focus()
-        elif key == "jira-detail-save":
+            self._buttons()
+        elif key == "jira-detail-transitions" and self._detail and not self._detail_loading:
+            self._start_detail(self._detail_key, transitions_only=True)
+        elif key == "jira-detail-save" and not self._detail_loading:
             summary = self.query_one("#jira-detail-summary", Input).value
             description = self.query_one("#jira-detail-description", TextArea).text
             if self._creating:
@@ -551,9 +691,9 @@ class JiraBoard(Vertical):
                     self.query_one("#jira-detail-type", Input).value, summary, description))
             elif self._detail:
                 self._start(self._write, "save", (summary, description))
-        elif key == "jira-detail-post" and self._detail:
+        elif key == "jira-detail-post" and self._detail and not self._detail_loading:
             self._start(self._write, "comment", (self.query_one("#jira-detail-comment", TextArea).text,))
-        elif key == "jira-detail-move" and self._detail:
+        elif key == "jira-detail-move" and self._detail and not self._detail_loading:
             selected = self.query_one("#jira-detail-transition", Select).value
             if selected is not NO_SELECTION:
                 self._start(self._write, "move", (str(selected),))

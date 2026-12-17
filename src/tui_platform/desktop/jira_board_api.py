@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -10,14 +12,18 @@ import httpx
 
 from .jira_auth import JiraCredentials
 
-PAGE_SIZE = 50
+PAGE_SIZE = 200
 BATCH_SIZE = 200
 MAX_RESPONSE = 8 * 1024 * 1024
-ISSUE_FIELDS = "summary,status,assignee,priority,issuetype,project,labels,updated,epic,flagged"
+ISSUE_FIELDS = "summary,status,assignee,priority,issuetype,project,labels,updated,epic,flagged,description"
 
 
 class JiraBoardError(Exception):
     """User-safe error: never include request headers, credentials or response body."""
+
+
+class JiraResponseTooLarge(JiraBoardError):
+    pass
 
 
 def _dict(value):
@@ -78,6 +84,8 @@ class IssueCard:
     issue_type: str = ""
     epic: str = ""
     flagged: bool = False
+    description: str = ""
+    updated: str = ""
 
     @classmethod
     def from_json(cls, issue):
@@ -94,6 +102,7 @@ class IssueCard:
             _text(_dict(fields.get("issuetype")).get("name")),
             _text(epic.get("summary") or epic.get("name") or epic.get("key")),
             bool(fields.get("flagged")),
+            _text(fields.get("description")), _text(fields.get("updated")),
         )
 
 
@@ -121,7 +130,37 @@ class IssueDetails:
     comment_total: int
     history: tuple[dict, ...]
     history_total: int
-    transitions: tuple[Transition, ...]
+    transitions: tuple[Transition, ...] | None
+
+
+class IssueDetailCache:
+    """Bounded, in-memory cache for a single authenticated session."""
+    def __init__(self, capacity=128, ttl=120, clock=time.monotonic):
+        self.capacity, self.ttl, self.clock = capacity, ttl, clock
+        self.entries = OrderedDict()
+
+    def get(self, card):
+        entry = self.entries.get(card.key)
+        if entry is None:
+            return None
+        timestamp, version, detail = entry
+        if self.clock() - timestamp >= self.ttl or (card.updated and version != card.updated):
+            self.invalidate(card.key)
+            return None
+        self.entries.move_to_end(card.key)
+        return detail
+
+    def put(self, detail, card=None):
+        self.entries[detail.card.key] = (self.clock(), card.updated if card else detail.card.updated, detail)
+        self.entries.move_to_end(detail.card.key)
+        while len(self.entries) > self.capacity:
+            self.entries.popitem(last=False)
+
+    def invalidate(self, key):
+        self.entries.pop(key, None)
+
+    def clear(self):
+        self.entries.clear()
 
 
 def columns_from_config(config: dict) -> tuple[Column, ...]:
@@ -158,8 +197,8 @@ def group_cards(columns, cards):
 
 def allowed_transitions(transitions, column=None):
     if column is None:
-        return list(transitions)
-    return [transition for transition in transitions if transition.status_id in column.statuses]
+        return list(transitions or ())
+    return [transition for transition in (transitions or ()) if transition.status_id in column.statuses]
 
 
 class JiraBoardAPI:
@@ -201,7 +240,7 @@ class JiraBoardAPI:
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
                     if len(body) > MAX_RESPONSE:
-                        raise JiraBoardError("Jira response exceeded the safety limit. Try a narrower filter.")
+                        raise JiraResponseTooLarge("Jira response exceeded the safety limit. Try a narrower filter.")
                 if not body and method != "GET":
                     return {}
                 if "json" not in response.headers.get("content-type", "").lower():
@@ -247,11 +286,18 @@ class JiraBoardAPI:
         count = 0
         more = True
         total = None
+        page_size = PAGE_SIZE
         while count < limit and more:
-            params = {"startAt": start, "maxResults": min(PAGE_SIZE, limit-count), "fields": ISSUE_FIELDS}
+            params = {"startAt": start, "maxResults": min(page_size, limit-count), "fields": ISSUE_FIELDS}
             if query:
                 params["jql"] = query
-            data = await self.request("GET", f"rest/agile/1.0/board/{int(board_id)}/issue", params=params)
+            try:
+                data = await self.request("GET", f"rest/agile/1.0/board/{int(board_id)}/issue", params=params)
+            except JiraResponseTooLarge:
+                if params["maxResults"] <= 1:
+                    raise
+                page_size = max(1, params["maxResults"] // 2)
+                continue
             batch = _list(data.get("issues"))
             for item in batch:
                 if isinstance(item, dict):
@@ -271,6 +317,10 @@ class JiraBoardAPI:
 
     async def transitions(self, key):
         data = await self.request("GET", issue_path(key) + "/transitions")
+        return self._parse_transitions(data)
+
+    @staticmethod
+    def _parse_transitions(data):
         result = []
         for raw in _list(data.get("transitions")):
             raw = _dict(raw)
@@ -281,16 +331,16 @@ class JiraBoardAPI:
 
     async def detail(self, key):
         data = await self.request("GET", issue_path(key), params={
-            "fields": ISSUE_FIELDS + ",description,comment", "expand": "changelog", "updateHistory": "false"})
+            "fields": ISSUE_FIELDS + ",comment", "expand": "changelog,transitions", "updateHistory": "false"})
         fields = _dict(data.get("fields"))
         comments = _dict(fields.get("comment"))
         history = _dict(data.get("changelog"))
         return IssueDetails(IssueCard.from_json(data), _text(fields.get("description")),
-                            tuple(_list(comments.get("comments"))),
+                            tuple(_list(comments.get("comments"))[-20:]),
                             int(comments.get("total") or 0),
-                            tuple(_list(history.get("histories"))),
+                            tuple(_list(history.get("histories"))[-20:]),
                             int(history.get("total") or 0),
-                            await self.transitions(key))
+                            self._parse_transitions(data) if isinstance(data.get("transitions"), list) else None)
 
     async def move(self, key, transition_id, *, destination_ids=()):
         # Revalidate immediately before writing. A stale board must never invent a

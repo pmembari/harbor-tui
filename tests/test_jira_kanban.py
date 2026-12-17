@@ -1,13 +1,14 @@
 """Offline Jira Kanban data, workflow and in-window rendering regressions."""
 import asyncio
 import json
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from tui_platform.desktop.jira_auth import JiraCredentials
 from tui_platform.desktop.jira_board_api import (
-    Column, JiraBoardAPI, JiraBoardError, IssueCard, allowed_transitions, columns_from_config, group_cards, parse_board_id,
+    Column, JiraBoardAPI, JiraBoardError, IssueCard, IssueDetailCache, allowed_transitions, columns_from_config, group_cards, parse_board_id,
 )
 
 CONFIG = {"id": 77, "name": "Development", "columnConfig": {"columns": [
@@ -56,7 +57,7 @@ def test_paginated_board_data_and_server_scope():
             if path.endswith("/issue"):
                 assert request.url.params["jql"] == "assignee = currentUser()"
                 offset = int(request.url.params["startAt"])
-                assert int(request.url.params["maxResults"]) <= 50
+                assert int(request.url.params["maxResults"]) <= 200
                 # Server imposes a page size smaller than requested.
                 values = [issue(i) for i in range(offset, min(offset + min(2, int(request.url.params["maxResults"])), 5))]
                 return httpx.Response(200, json={"issues": values, "total": 5, "maxResults": 2})
@@ -77,21 +78,27 @@ def test_paginated_board_data_and_server_scope():
 def test_transitions_revalidated_and_writes_only_explicit():
     async def scenario():
         writes = []
+        reads = []
         def handler(request):
             path = request.url.path
             if request.method == "GET":
+                reads.append(path)
                 if path.endswith("/transitions"):
                     return httpx.Response(200, json={"transitions": [
                         {"id": "11", "name": "Review", "to": {"id": "3", "name": "Under review"}},
                         {"id": "22", "name": "Finish", "to": {"id": "4", "name": "Complete"}},
                     ]})
-                return httpx.Response(200, json=issue(1))
+                assert "transitions" in request.url.params["expand"]
+                return httpx.Response(200, json={**issue(1), "transitions": [
+                    {"id": "11", "name": "Review", "to": {"id": "3", "name": "Under review"}},
+                ]})
             payload = json.loads(request.content)
             writes.append((request.method, path, payload))
             return httpx.Response(201, json={"key": "DEV-8"}) if path.endswith("/issue") else httpx.Response(204)
         async with JiraBoardAPI(credentials(), transport=httpx.MockTransport(handler)) as api:
             detail = await api.detail("DEV-1")
             assert detail.description == "Example description"
+            assert len(reads) == 1
             assert [t.id for t in allowed_transitions(detail.transitions, Column("Review", ("3",)))] == ["11"]
             assert not writes
             with pytest.raises(JiraBoardError):
@@ -126,6 +133,56 @@ def test_api_does_not_follow_redirect_or_expose_error_body():
     asyncio.run(scenario())
 
 
+def test_large_board_prefetches_descriptions_in_one_page():
+    async def scenario():
+        reads = []
+        def handler(request):
+            reads.append(request)
+            assert int(request.url.params["maxResults"]) == 200
+            assert "description" in request.url.params["fields"].split(",")
+            assert "comment" not in request.url.params["fields"].split(",")
+            return httpx.Response(200, json={"issues": [issue(i) for i in range(137)], "total": 137})
+        async with JiraBoardAPI(credentials(), transport=httpx.MockTransport(handler)) as api:
+            batch = await api.issues(77)
+        assert len(reads) == 1
+        assert len(batch.issues) == 137 and not batch.more
+        assert batch.issues[-1].description == "Example description"
+    asyncio.run(scenario())
+
+
+def test_detail_cache_bounded_versioned_and_expires():
+    from tui_platform.desktop.jira_board_api import IssueDetails
+    now = [0]
+    cache = IssueDetailCache(capacity=2, ttl=120, clock=lambda: now[0])
+    cards = [replace(IssueCard.from_json(issue(i)), updated="v1") for i in range(3)]
+    def detail(card):
+        return IssueDetails(card, card.description, (), 0, (), 0, None)
+    cache.put(detail(cards[0]))
+    cache.put(detail(cards[1]))
+    assert cache.get(cards[0]) is not None
+    cache.put(detail(cards[2]))
+    assert cache.get(cards[1]) is None
+    assert cache.get(replace(cards[0], updated="v2")) is None
+    now[0] = 120
+    assert cache.get(cards[2]) is None
+    cache.put(detail(cards[0]))
+    cache.clear()
+    assert cache.get(cards[0]) is None
+
+
+def test_detail_does_not_make_transition_request_if_expansion_missing():
+    async def scenario():
+        reads = []
+        def handler(request):
+            reads.append(request.url.path)
+            return httpx.Response(200, json=issue(1))
+        async with JiraBoardAPI(credentials(), transport=httpx.MockTransport(handler)) as api:
+            detail = await api.detail("DEV-1")
+            assert detail.transitions is None
+            assert len(reads) == 1
+    asyncio.run(scenario())
+
+
 def test_board_view_loads_in_same_app_and_switch_retains_cards(monkeypatch, tmp_path):
     from textual.widgets import Input, Button
     from tui_platform.desktop.jira_board_view import JiraBoard, KanbanCard, KanbanColumn
@@ -134,17 +191,23 @@ def test_board_view_loads_in_same_app_and_switch_retains_cards(monkeypatch, tmp_
     from tui_platform.workspace import PlatformWorkspace
     from tui_platform.desktop.app_view import AppView
 
+    async def boards(self):
+        return []
     async def config(self, board_id):
         assert board_id == 77
         return CONFIG
     async def issues(self, board_id, **kwargs):
         return IssueBatch((IssueCard.from_json(issue(1)), IssueCard.from_json(issue(2, "3"))), 2, 2, False)
     writes = []
+    reads = []
     async def detail(self, key):
-        return IssueDetails(IssueCard.from_json(issue(1)), "Details", (), 0, (), 0,
+        reads.append(key)
+        await asyncio.sleep(.05)
+        return IssueDetails(IssueCard.from_json(issue(int(key.split("-")[-1]))), "Details", (), 0, (), 0,
                             (Transition("11", "Review", "3", "Under review"),))
     async def move(self, key, transition_id, *, destination_ids=()):
         writes.append((key, transition_id, destination_ids))
+    monkeypatch.setattr(JiraBoardAPI, "boards", boards)
     monkeypatch.setattr(JiraBoardAPI, "detail", detail)
     monkeypatch.setattr(JiraBoardAPI, "move", move)
     monkeypatch.setattr(JiraBoardAPI, "configuration", config)
@@ -167,8 +230,27 @@ def test_board_view_loads_in_same_app_and_switch_retains_cards(monkeypatch, tmp_
             assert len(board.query(KanbanColumn)) == 3
             assert len(board.query(KanbanCard)) == 2
             assert app.query_one(AppView).app_widget("jira") is pane
+            cards = list(board.query(KanbanCard))
+            board.query_one("#jira-board-search", Input).value = "DEV-1"
+            await pilot.pause(.2)
+            assert list(board.query(KanbanCard)) == cards
+            assert sum(card.display for card in cards) == 1
+            board.query_one("#jira-board-search", Input).value = ""
+            await pilot.pause(.2)
+            board.open_issue("DEV-1")
+            assert board.query_one("#jira-detail-summary", Input).value == "Issue 1"
+            assert not board.busy
+            board.open_issue("DEV-2")
+            assert board.query_one("#jira-detail-summary", Input).value == "Issue 2"
+            await pilot.pause(.15)
+            assert board._detail_key == "DEV-2"
+            requests = len(reads)
+            await pilot.click("#jira-detail-close")
+            board.open_issue("DEV-2")
+            assert not board._detail_loading
+            assert len(reads) == requests
             board.open_issue("DEV-1", board.columns[1])
-            await pilot.pause()
+            await pilot.pause(.15)
             assert board.query_one("#jira-board-detail").display
             assert not writes  # a drag/drop only selects a permitted transition
             await pilot.click("#jira-detail-move")
