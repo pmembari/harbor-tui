@@ -115,3 +115,54 @@ def test_chromium_toolbar_never_hides_native_buttons_before_first_frame():
     assert capture.index("widget.image =") < capture.index("self._toggle_native(False)")
     assert "self._toggle_native(True)" in capture
     assert "stderr:chromium-controls" in capture
+
+
+def test_kitty_toolbar_bounds_actual_image_cells_at_426_columns():
+    """The TGP renderer rejects coordinates outside its diacritic table."""
+    from types import SimpleNamespace
+    from textual.app import App
+    from textual.widgets import Static
+    from tui_platform.chromium_controls import kitty_control_cell_limit
+
+    class GuardedImage(Static):
+        def __init__(self, _image, **kwargs):
+            super().__init__("safe image frame", **kwargs)
+
+        def render_line(self, y):
+            limit = kitty_control_cell_limit()
+            assert self.size.width <= limit
+            assert self.size.height <= limit
+            return super().render_line(y)
+
+    class Fixture(App):
+        def compose(self):
+            yield ChromiumControlStrip(self, group="jira_detail", id="wide-strip")
+            yield Button("Save", id="jira-detail-save")
+            yield Button("Close", id="jira-detail-close")
+
+    async def scenario():
+        with patch("tui_platform.aws.app.native_backend", return_value="kitty"), \
+             patch("tui_platform.aws.app.TGPImage", GuardedImage), \
+             patch.object(ChromiumControlStrip, "_start_if_visible", lambda self: None):
+            app = Fixture()
+            async with app.run_test(size=(426, 118)) as pilot:
+                strip = app.query_one("#wide-strip", ChromiumControlStrip)
+                strip.display = True
+                await pilot.pause()
+                frame = strip.query_one("#chromium-control-frame")
+                limit = kitty_control_cell_limit()
+                assert 5 < frame.content_region.width <= limit
+                assert strip.size.width == 426
+                region = frame.content_region
+                near_right = SimpleNamespace(screen_x=region.right-1, screen_y=region.y)
+                assert 0 < strip.point(near_right)[0] < strip.viewport[0]
+                outside = SimpleNamespace(screen_x=region.right, screen_y=region.y)
+                assert strip.point(outside) is None
+                await pilot.resize_terminal(160, 50)
+                await pilot.pause()
+                assert frame.content_region.width <= 160
+                await pilot.resize_terminal(426, 118)
+                await pilot.pause()
+                assert frame.content_region.width <= limit
+
+    asyncio.run(scenario())

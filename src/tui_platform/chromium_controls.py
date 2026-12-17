@@ -395,6 +395,22 @@ def render_html(group: str, buttons=None, *, vertical=False) -> str:
             .replace("__GROUP__", json.dumps(group)))
 
 
+# Kitty's Unicode-placeholder transport encodes image row/column coordinates
+# with a finite diacritic table. Bounding the actual Textual image cells is
+# essential: bounding screenshot pixels alone does not bound Rich's cell size.
+KITTY_CONTROL_CELL_LIMIT = 256
+
+
+def kitty_control_cell_limit():
+    """Stay within the installed textual-image placeholder encoding limit."""
+    try:
+        from textual_image.renderable.tgp import _NUMBER_TO_DIACRITIC
+        return min(KITTY_CONTROL_CELL_LIMIT, len(_NUMBER_TO_DIACRITIC))
+    except (ImportError, TypeError):
+        # Conservative fallback for library versions which hide this table.
+        return 240
+
+
 class ChromiumControlStrip(Horizontal, can_focus=True):
     """Screenshot-backed SVG buttons; post original Textual Button.Pressed messages."""
 
@@ -430,13 +446,22 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self._automatic_buttons = ()
         self._frame_ready = False
         self._capture_failures = 0
+        self._kitty_cell_limit = None
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
         backend = native_backend()
         kind = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
         if kind is not None:
-            yield kind(Image.new("RGB", self.viewport, "#151d25"), id="chromium-control-frame")
+            frame = kind(Image.new("RGB", self.viewport, "#151d25"), id="chromium-control-frame")
+            if backend == "kitty":
+                # Apply before the first layout/render pass and retain on resize.
+                # The containing strip can still span the whole screen; its
+                # screenshot and pointer mapping use this bounded child region.
+                self._kitty_cell_limit = kitty_control_cell_limit()
+                frame.styles.max_width = self._kitty_cell_limit
+                frame.styles.max_height = self._kitty_cell_limit
+            yield frame
         else:
             yield Static("Graphical controls unavailable.", id="chromium-control-frame")
 
@@ -531,7 +556,10 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 if not self._automatic_buttons:
                     raise RuntimeError("No sibling buttons to render")
                 if self.has_class("chromium-auto-menu"):
-                    self.styles.height = len(self._automatic_buttons)*3
+                    rows = len(self._automatic_buttons)*3
+                    if self._kitty_cell_limit is not None and rows > self._kitty_cell_limit:
+                        raise RuntimeError("Graphical menu is too tall for the Kitty image renderer")
+                    self.styles.height = rows
             await self.page.set_content(
                 render_html(self.group, buttons=self._automatic_buttons if self.group=="auto" else None,
                             vertical=self.has_class("chromium-auto-menu")),
@@ -563,6 +591,13 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             widget = self.query_one("#chromium-control-frame")
             region = widget.content_region
             if region.width < 5 or region.height < 2:
+                return
+            if self._kitty_cell_limit is not None and max(region.width, region.height) > self._kitty_cell_limit:
+                # Defensive layout guard. Never submit an out-of-range frame.
+                self._frame_ready = False
+                self.display = False
+                self._toggle_native(True)
+                await self._close_browser()
                 return
             vertical = self.has_class("chromium-auto-menu")
             size = (max(145 if vertical else 220, min(1600, region.width * 7)),
