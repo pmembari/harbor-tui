@@ -899,10 +899,10 @@ class AwsBrowser(App):
                             control.tooltip = "Optional local elevation GeoTIFF or configured S3 URI."
                             yield control
                             control = Select([("Earth mode", "earth"), ("Raster mode 3D", "raster")], value="earth", allow_blank=False, id="terrain-reference")
-                            control.tooltip = "Earth mode uses the map reference scale; Raster mode uses the raster reference scale."
+                            control.tooltip = "Earth mode moves from globe to local terrain; Raster mode can zoom further to native raster scale."
                             yield control
                             control = PercentSlider(100, 1, "Zoom", id="terrain-zoom-percent")
-                            control.tooltip = "Drag to select zoom from 1 to 100 percent; release to apply."
+                            control.tooltip = "1% = whole Earth; 100% = local terrain detail. Use Fit full image for the raster extent."
                             yield control
                             control = Button("Apply zoom %", id="raster-zoom-percent")
                             control.tooltip = "Open or update the 3D map at the entered zoom percentage."
@@ -910,7 +910,7 @@ class AwsBrowser(App):
                             with Horizontal(classes="raster-row"):
                                 yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-9", classes="chromium-auto-row")
                                 control = Button("Load DEM", id="raster-terrain-load")
-                                control.tooltip = "Load elevation data for the current view."
+                                control.tooltip = "Load elevation data for the current view using native on-demand tiles in 3D."
                                 yield control
                                 control = Button("Surface", id="raster-terrain-surface")
                                 control.tooltip = "Cycle terrain visualization surfaces."
@@ -1694,7 +1694,8 @@ class AwsBrowser(App):
         if not ctx or not self.raster_result:
             return
         if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
-            ctx["maplibre_zoom_offset"] = max(-10,min(0,ctx.get("maplibre_zoom_offset",0)+steps))
+            ctx.pop("terrain_fit", None)
+            ctx["maplibre_zoom_offset"] = max(-9.9,min(0,ctx.get("maplibre_zoom_offset",0)+steps))
             self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{max(1,100+10*ctx['maplibre_zoom_offset']):g}"
             timer = getattr(self, "_wheel_timer", None)
             if timer is not None:
@@ -1739,11 +1740,13 @@ class AwsBrowser(App):
         if not w or not h:
             return
         if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" :
-            from rasterio.warp import transform_bounds
-            l,b,r,t = transform_bounds(info["crs"],"EPSG:4326",*info["bounds"])
-            lon,lat = ctx.get("globe_center",((l+r)/2,(b+t)/2))
-            zoom = ctx.get("globe_zoom",2.5)
-            ctx["globe_center"] = ((lon-dx/w*180/zoom+180)%360-180,max(-89,min(89,lat+dy/h*180/zoom)))
+            from .maplibre_view import pan_location
+            result = self.raster_result
+            center = await asyncio.to_thread(pan_location, dx/w, dy/h)
+            if center is None or self.raster_context is not ctx or self.raster_result is not result:
+                return
+            ctx.pop("terrain_fit", None)
+            ctx["globe_center"] = tuple(center)
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         ctx["center"] = [
@@ -1889,6 +1892,7 @@ class AwsBrowser(App):
             row = int(py*h/info["window"][3])
             if 0 <= px < info["window"][2] and 0 <= py < info["window"][3]:
                 self.inspect_raster_pixel(col, row, native=True)
+            ctx.pop("terrain_fit", None)
             ctx["globe_center"] = tuple(point)
             await self.refresh_terrain(ctx, result)
         except Exception as exc:
@@ -2023,73 +2027,140 @@ class AwsBrowser(App):
         return True
 
     async def refresh_terrain(self, ctx, result):
-        from .terrain import load_dem, terrain_metrics, elevation_range, perspective
-        from .globe import render_globe
+        from .terrain import load_dem, terrain_metrics, elevation_range
+        from .terrain_camera import zoom_offset
         import numpy as np
-        from PIL import Image
         path = ctx["dem_path"]
         provider = ctx.get("dem_provider", "Auto" if path.startswith("public:") else "Local GeoTIFF")
         resolution = ctx.get("dem_resolution","Adaptive")
-        settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",2)))
+        mode, surface, pitch, azimuth, height = tuple(ctx.get(k,d) for k,d in (
+            ("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),
+            ("terrain_azimuth",30),("terrain_height",2)))
         reference = ctx.get("terrain_reference", "earth")
+        public = provider in ("Auto","Terrarium")
+        fit = ctx.get("terrain_fit", False)
+        offset, center = ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center")
+        opacity = ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0
+        palette, stretch = ctx["colormap"], ctx["stretch"]
+        vectors = dict(ctx.get("vector_layers", {}))
+        revision = ctx.get("_terrain_revision", 0) + 1
+        ctx["_terrain_revision"] = revision
         pane = self.query_one("#raster-map-pane").content_size
         viewport = (max(64,pane.width*8),max(64,(pane.height-2-self.query_one("#map-controller").outer_size.height)*16))
+
         def build():
             info = result["raster_info"]
             shape = result["pixels"].shape
-            # DEM resolution is independent of the science raster resolution.
-            # A coarse fire-probability grid must not produce a coarse terrain.
-            if settings[0] == "3D":
-                width, height = viewport
-                scale = min(1., 768/max(width,height,1))
-                shape = (max(2,round(height*scale)), max(2,round(width*scale)))
-            cache_key = (id(result), provider, path, resolution, shape, reference)
-            cached = ctx.get("_dem_cache")
-            if cached is not None and cached[0] == cache_key:
-                dem, source = cached[1:]
-            else:
-                if provider in ("Auto","Terrarium"):
-                    dem, source = public_dem(result["raster_info"], shape, resolution)
+            # A DEM grid is needed only for a computed colour layer or 2D
+            # analysis. It is never used for 3D displacement: MapLibre loads
+            # geographically visible native DEM tiles at its actual camera zoom.
+            dem = None
+            source = "Terrarium (mixed-source)" if public else provider
+            if mode != "3D" or surface != "Raster":
+                if mode == "3D":
+                    width, h = viewport
+                    scale = min(1., 768/max(width,h,1))
+                    shape = (max(2,round(h*scale)), max(2,round(width*scale)))
+                cache_key = (id(result), provider, path, resolution, shape)
+                cached = ctx.get("_dem_cache")
+                if cached is not None and cached[0] == cache_key:
+                    dem, source = cached[1:]
                 else:
-                    dem = load_dem(path, result["raster_info"], shape)
-                    source = provider
-                ctx["_dem_cache"] = (cache_key, dem, source)
-            lo, hi, coverage = elevation_range(dem)
-            mode, surface, pitch, azimuth, height = settings
+                    if public:
+                        dem, source = public_dem(info, shape, resolution)
+                    else:
+                        dem = load_dem(path, info, shape)
+                    ctx["_dem_cache"] = (cache_key, dem, source)
             if mode == "3D":
                 from .maplibre_view import render
                 if surface == "Raster":
                     pixels = result["pixels"]
-                    colors = pixel_image(pixels, ctx["colormap"], ctx["stretch"])
+                    colors = pixel_image(pixels, palette, stretch)
                 else:
                     slope, aspect, shade, _, _ = terrain_metrics(dem, info)
                     pixels = np.ma.masked_invalid({"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface])
                     colors = pixel_image(pixels, "viridis", 0)
-                image = render(info, pixels, colors, reference, pitch, azimuth,
-                               ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0,
-                               ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"),
-                               viewport, ctx.get("vector_layers"), exaggeration=height, dem=dem)
-                return image, lo, hi, f"MapLibre | {reference} | {max(1,100+10*ctx.get('maplibre_zoom_offset',0)):.4g}% zoom | {source} | DEM coverage {coverage:.0%} (outside flat)"
-            slope, aspect, shade, dx, dy = terrain_metrics(dem, info)
+                image = render(info, pixels, colors, reference, pitch, azimuth, opacity,
+                               offset, center, viewport, vectors, exaggeration=height,
+                               dem_path=None if public else path, resolution=resolution, fit=fit)
+                return image, None, None, "Terrarium (mixed-source)" if public else provider
+            lo, hi, coverage = elevation_range(dem)
+            slope, aspect, shade, _, _ = terrain_metrics(dem, info)
             if surface == "Raster":
-                image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"]).convert("RGB")
+                image = pixel_image(result["pixels"], palette, stretch).convert("RGB")
             else:
                 data = {"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface]
                 image = pixel_image(np.ma.masked_invalid(data), "viridis", 0).convert("RGB")
-            source += f" | {reference}-first | working grid {shape[1]}×{shape[0]}"
+            source += f" | working grid {shape[1]}×{shape[0]} | DEM coverage {coverage:.0%}"
             return image, lo, hi, source
+
         try:
             image, lo, hi, source = await asyncio.to_thread(build)
         except Exception as exc:
-            if self.raster_context is ctx:
+            if self.raster_context is ctx and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path:
                 self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
             return
-        if self.raster_context is ctx and self.raster_result is result:
-            if settings[0] == "3D":
-                self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{max(1,100+10*ctx.get('maplibre_zoom_offset',0)):g}"
+        def current():
+            return (self.raster_context is ctx and self.raster_result is result
+                    and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path
+                    and ctx.get("maplibre_zoom_offset",0) == offset and ctx.get("globe_center") == center)
+
+        def present(image):
+            if mode == "3D":
+                camera = image.info["terrain_camera"]
+                self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{camera['percent']:.2f}"
+                if not camera["terrain"]:
+                    relief = "Globe overview — zoom in for relief"
+                elif camera["dem_error"]:
+                    relief = "Some DEM tiles failed — relief may be incomplete"
+                elif not camera["ready"]:
+                    relief = "DEM loading — relief may be incomplete"
+                else:
+                    relief = "Native DEM terrain"
+                    # A custom DEM can contain nodata encoded as flat zero:
+                    # don't report those values as measured elevation.
+                    if public and camera["elevation"] is not None:
+                        relief += f" | camera target ~{camera['elevation']:.0f} m"
+                status = (f"MapLibre | {reference} | {camera['projection']} | {camera['percent']:.1f}% zoom "
+                          f"(z{camera['zoom']:.1f}) | {source} | {surface} | {relief} "
+                          f"| pitch {camera['pitch']:.0f}° | height {height}×")
+                if not public:
+                    status += " | outside DEM coverage flat"
+                if surface != "Raster":
+                    status += " | colour layer: overview grid"
+            else:
+                status = f"{source} | 2D | {surface} | DEM {lo:.1f}–{hi:.1f} m"
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
-            self.query_one("#terrain-status", Static).update(f"{source} | {settings[0]} | {settings[1]} | DEM {lo:.1f}–{hi:.1f} m | pitch {settings[2]}° | rotation {settings[3]}° | height {settings[4]}×")
+            self.query_one("#terrain-status", Static).update(status)
             self._render_inline_raster(result, pointer_only=True)
+        if not current():
+            return
+        if mode == "3D":
+            camera = image.info["terrain_camera"]
+            if fit:
+                ctx.pop("terrain_fit", None)
+                ctx["maplibre_zoom_offset"] = offset = zoom_offset(camera["percent"])
+            ctx["globe_center"] = center = tuple(camera["center"])
+        present(image)
+        # A screenshot can arrive while tiles are still loading. Publish at most
+        # two subsequent frames of the same view, without moving/reloading it.
+        if mode == "3D":
+            from .maplibre_view import refresh_capture
+            for delay in (.7, 1.5):
+                if camera["settled"] or not current():
+                    break
+                await asyncio.sleep(delay)
+                if not current():
+                    break
+                try:
+                    newer = await asyncio.to_thread(refresh_capture, camera["frame_id"])
+                except Exception:
+                    break
+                if newer is None or not current():
+                    break
+                camera = newer.info["terrain_camera"]
+                present(newer)
+
 
     async def raster_action(self, control):
         ctx = self.raster_context
@@ -2121,14 +2192,19 @@ class AwsBrowser(App):
                 ctx["dem_provider"] = "Auto"
             ctx["terrain_mode"] = "3D"
             ctx["terrain_surface"] = "Raster"
+            ctx["dem_resolution"] = str(self.query_one("#terrain-resolution", Select).value)
+            ctx.pop("terrain_fit", None)
             ctx["maplibre_zoom_offset"] = (percent-100)/10
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         if ctx.get("terrain_mode") == "3D" and control in ("raster-zoom-in","raster-zoom-out","raster-fit"):
             offset = ctx.get("maplibre_zoom_offset",0)
-            ctx["maplibre_zoom_offset"] = 0 if control == "raster-fit" else max(-10,min(0,offset+(1 if control == "raster-zoom-in" else -1)))
             if control == "raster-fit":
+                ctx["terrain_fit"] = True
                 ctx.pop("globe_center",None)
+            else:
+                ctx.pop("terrain_fit", None)
+                ctx["maplibre_zoom_offset"] = max(-9.9,min(0,offset+(1 if control == "raster-zoom-in" else -1)))
             self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
             return
         if control.startswith("raster-pan-"):
@@ -2154,7 +2230,8 @@ class AwsBrowser(App):
                 if not ctx.get("dem_path"):
                     ctx["dem_path"] = "public:Auto"
                     ctx["dem_provider"] = "Auto"
-                ctx["maplibre_zoom_offset"] = 0
+                ctx["terrain_fit"] = True
+                ctx.pop("globe_center",None)
                 ctx["terrain_mode"] = "3D"
                 ctx["terrain_surface"] = "Raster"
                 ctx["terrain_pitch"] = 70
@@ -2180,11 +2257,14 @@ class AwsBrowser(App):
                 if action == "mode":
                     ctx["terrain_mode"] = "3D"
                     ctx["terrain_surface"] = "Raster"
+                    ctx["terrain_fit"] = True
             elif not ctx.get("dem_path"):
                 self.notify("Load a DEM first.")
                 return
             elif action == "mode":
                 ctx["terrain_mode"] = "3D" if ctx.get("terrain_mode","2D") == "2D" else "2D"
+                if ctx["terrain_mode"] == "3D":
+                    ctx["terrain_fit"] = True
             elif action == "surface":
                 surfaces = ["Elevation","Slope","Aspect","Hillshade","Raster","Off"]
                 ctx["terrain_surface"] = surfaces[(surfaces.index(ctx.get("terrain_surface","Elevation"))+1)%len(surfaces)]
@@ -2193,13 +2273,13 @@ class AwsBrowser(App):
             elif action == "pitch":
                 ctx["terrain_pitch"] = {45:60,60:75,75:30,30:45}.get(ctx.get("terrain_pitch",45),45)
             elif action == "home":
-                ctx["globe_zoom"] = 1
-                ctx["maplibre_zoom_offset"] = -10
+                ctx.pop("terrain_fit", None)
+                ctx["maplibre_zoom_offset"] = -9.9
                 ctx.pop("globe_center",None)
                 ctx["terrain_azimuth"] = 30
                 ctx["terrain_pitch"] = 45
             elif action == "height":
-                ctx["terrain_height"] = {1:2,2:4,4:1}.get(ctx.get("terrain_height",2),1)
+                ctx["terrain_height"] = {1:2,2:4,4:8,8:1}.get(ctx.get("terrain_height",2),1)
             ctx.pop("_terrain_result",None)
             if ctx.get("terrain_surface") == "Off":
                 ctx.pop("dem_path",None)
@@ -2425,6 +2505,8 @@ class AwsBrowser(App):
             if not ctx.get("dem_path"):
                 ctx["dem_path"] = "public:Auto"
                 ctx["dem_provider"] = "Auto"
+            if ctx.get("terrain_mode") != "3D":
+                ctx["terrain_fit"] = True
             ctx["terrain_mode"] = "3D"
             ctx["terrain_surface"] = "Raster"
             self.notify(f"Added {Path(key).name}: {len(data['features']):,} features")

@@ -1,7 +1,6 @@
 """Offscreen MapLibre renderer. Requires Playwright and Chromium."""
 import base64
 import io
-import math
 import numpy as np
 from PIL import Image
 
@@ -12,11 +11,14 @@ from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import atexit
+from itertools import count
 from urllib.parse import urlsplit
-from .terrain import TerrainTiles
+from .terrain import TerrainTiles, RasterTerrainTiles
+from .terrain_camera import camera_for_view, pan_center, PUBLIC_DEM_MAXZOOM
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maplibre")
 _session = {}
+_frame_ids = count(1)
 
 def _close():
     if _session:
@@ -59,12 +61,12 @@ def ensure_runtime():
         if not present:
             install("playwright", "install", "chromium")
 
-def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None, vectors=None, exaggeration=2, dem=None):
-    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem).result()
+def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None, vectors=None, exaggeration=2, dem=None, *, dem_path=None, resolution="Adaptive", fit=False):
+    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem, dem_path, resolution, fit).result()
 
-def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem):
+def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem, dem_path=None, resolution="Adaptive", fit=False):
     exaggeration = max(1, min(8, float(exaggeration)))
-    if _session and _session.get("dem") is not dem:
+    if _session and (_session.get("dem") is not dem or _session.get("dem_path") != dem_path or _session.get("resolution") != resolution):
         # Keep a reusable browser while rotating/panning. Replace the source
         # only when the actual DEM or raster viewport changed.
         _close()
@@ -92,29 +94,14 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
         Image.fromarray(dest).save(buf,format="PNG")
         uri="data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()
         texture_digest = hashlib.sha256(buf.getvalue()).hexdigest()
-    lat=(bottom+top)/2
-    lon=(left+right)/2
-    # Fit the selected raster extent rather than starting at a fixed world zoom.
-    from rasterio.warp import transform_bounds as projected_bounds
-    ml,mb,mr,mt = projected_bounds(info["crs"], "EPSG:3857", *info["bounds"], densify_pts=21)
+    ml,mb,mr,mt = transform_bounds(info["crs"], "EPSG:3857", *info["bounds"], densify_pts=21)
     vw,vh = viewport or (max(320,w),max(240,h))
-    zoom = math.log2(40075016.686 / 512 * min(vw/max(mr-ml,1), vh/max(mt-mb,1))) - .35
-    if mode=="raster":
-        from pyproj import Geod
-        _,_,distance=Geod(ellps="WGS84").inv(left,lat,right,lat)
-        metres=max(.01,abs(distance)/max(1,info["window"][2]))
-        zoom=max(zoom,math.log2(40075016.686*max(.01,math.cos(math.radians(lat)))/(512*metres)))
-    percent = max(1, min(100, 100 + zoom_offset*10))
-    fraction = (percent-1)/99
-    zoom = max(-2, min(22, zoom + math.log2(max(.01, percent/100))))
-    pitch = pitch * min(1, fraction*3)
-    size = {"width":max(320,min(1600,w)),"height":max(240,min(1200,h))}
-    if viewport:
-        size = {"width":max(64,min(1920,int(viewport[0]))),"height":max(64,min(1200,int(viewport[1])))}
-    if percent <= 10:
-        zoom = min(zoom, math.log2(min(size.values())/512))
-        pitch = 0
-    camera = {"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing}
+    size = {"width":max(64,min(1920,int(vw))),"height":max(64,min(1200,int(vh)))}
+    camera, projection, percent = camera_for_view(
+        (left,bottom,right,top), (ml,mb,mr,mt), (size["width"],size["height"]),
+        100+zoom_offset*10, mode, pitch, bearing, center, info["window"][2], fit)
+    terrain_enabled = projection == "mercator"
+    frame_id = next(_frame_ids)
     corners = [[left,top],[right,top],[right,bottom],[left,bottom]]
     texture = texture_digest, tuple(map(tuple,corners))
     if _session:
@@ -123,19 +110,24 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             if page.viewport_size != size:
                 page.set_viewport_size(size)
             page.evaluate("""a => {
-                map.jumpTo(a.camera);
+                window.demError = false;
                 const terrain = map.getTerrain();
-                if (a.camera.zoom >= 5) { if (!terrain || terrain.exaggeration !== a.exaggeration) map.setTerrain({source:'dem',exaggeration:a.exaggeration}); }
-                else if (terrain) map.setTerrain(null);
+                if (!a.terrain && terrain) map.setTerrain(null);
+                if (map.getProjection().type !== a.projection) map.setProjection({type:a.projection});
+                if (a.terrain && (!terrain || terrain.exaggeration !== a.exaggeration)) {
+                    map.setTerrain({source:'dem',exaggeration:a.exaggeration});
+                }
+                map.jumpTo(a.camera);
                 map.setPaintProperty('science','raster-opacity',a.opacity);
                 map.setLayoutProperty('terrain-relief','visibility','visible');
                 map.setPaintProperty('terrain-relief','hillshade-exaggeration',0.65);
                 if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
-            }""", {"camera":camera,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
+            }""", {"camera":camera,"projection":projection,"terrain":terrain_enabled,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
             _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             _sync_vectors(page, vectors)
-            return _capture(page, settle=True)
+            _session.update(frame_id=frame_id, percent=percent)
+            return _capture(page, percent=percent, frame_id=frame_id, settle=True)
         except Exception:
             _close()
     p = sync_playwright().start()
@@ -143,9 +135,9 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
         browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
         page = browser.new_page(viewport=size)
         _session.update(playwright=p,browser=browser,page=page,texture=texture,source_key=key,pixels=pixels,
-                        source_data=(uri,texture_digest),dem=dem)
-        if dem is not None:
-            tile_source = TerrainTiles(dem, info)
+                        source_data=(uri,texture_digest),dem=dem,dem_path=dem_path,resolution=resolution)
+        if dem is not None or dem_path is not None:
+            tile_source = RasterTerrainTiles(dem_path, resolution) if dem_path else TerrainTiles(dem, info)
             def serve_dem(route):
                 try:
                     z,x,y = map(int, urlsplit(route.request.url).path.strip("/").removesuffix(".png").split("/"))
@@ -159,7 +151,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                           "bounds":tile_source.bounds}
         else:
             dem_source = {"type":"raster-dem","tiles":["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-                          "encoding":"terrarium","tileSize":256,"maxzoom":12}
+                          "encoding":"terrarium","tileSize":256,"maxzoom":PUBLIC_DEM_MAXZOOM.get(resolution,14)}
 
         if True:
             # Deterministic decorative starfield behind the transparent globe canvas.
@@ -191,16 +183,22 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+sky_uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate("""a => {
-              window.map = new maplibregl.Map({container:'map',minZoom:-2,center:a.center,zoom:a.zoom,pitch:a.pitch,bearing:a.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
+              window.map = new maplibregl.Map({container:'map',minZoom:-2,maxPitch:75,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
                 satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
                 dem:a.demSource,
                 relief:a.demSource,
                 science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}},{id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,layout:{visibility:'visible'},paint:{'hillshade-exaggeration':0.65,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
-              map.on('style.load',()=>{map.setProjection({type:'globe'});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.zoom >= 5) map.setTerrain({source:'dem',exaggeration:a.exaggeration});});
-            }""",{"center":list(center) if center is not None else [lon,lat],"zoom":zoom,"pitch":pitch,"bearing":bearing,"uri":uri,"corners":[[left,top],[right,top],[right,bottom],[left,bottom]],"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source})
+              window.demError = false;
+              map.on('error', e => {
+                if (e.sourceId === 'dem' || e.sourceId === 'relief' ||
+                    /elevation-tiles-prod|tui-terrain[.]invalid/.test(String(e.error || ''))) window.demError = true;
+              });
+              map.on('style.load',()=>{map.setProjection({type:a.projection});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.terrain) map.setTerrain({source:'dem',exaggeration:a.exaggeration});map.jumpTo(a.camera);});
+            }""",{"camera":camera,"projection":projection,"terrain":terrain_enabled,"uri":uri,"corners":corners,"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source})
             page.wait_for_function("window.map && map.isStyleLoaded()",timeout=45000)
             _sync_vectors(page, vectors)
-            return _capture(page)
+            _session.update(frame_id=frame_id, percent=percent)
+            return _capture(page, percent=percent, frame_id=frame_id)
     except Exception:
         if _session:
             _close()
@@ -225,14 +223,58 @@ def _pick_location(x, y):
     }""", [x,y])
 
 
-def _capture(page, settle=True):
+def pan_location(dx, dy):
+    """Pan relative to the camera actually displayed, including its pitch."""
+    return _executor.submit(_pan_location, dx, dy).result()
+
+
+def _pan_location(dx, dy):
+    if not _session:
+        return None
+    page = _session["page"]
+    point = _pick_location(.5-dx,.5-dy)
+    if point is not None:
+        return point
+    state = page.evaluate("""() => ({
+        center:map.getCenter().toArray(), zoom:map.getZoom(), bearing:map.getBearing()
+    })""")
+    size = page.viewport_size
+    return pan_center(state["center"], state["zoom"], (size["width"],size["height"]), dx, dy, state["bearing"])
+
+
+def refresh_capture(frame_id):
+    """Refresh a pending frame without reloading tiles or moving the camera."""
+    return _executor.submit(_refresh_capture, frame_id).result()
+
+
+def _refresh_capture(frame_id):
+    if not _session or _session.get("frame_id") != frame_id:
+        return None
+    return _capture(_session["page"], settle=False, percent=_session["percent"], frame_id=frame_id)
+
+
+def _capture(page, settle=True, percent=100, frame_id=None):
     from playwright.sync_api import TimeoutError
     try:
         if settle:
             page.wait_for_function("map.areTilesLoaded() && !map.isMoving()", timeout=1800)
     except TimeoutError:
         pass
-    return Image.open(io.BytesIO(page.screenshot(type="jpeg", quality=85, timeout=10000))).convert("RGB")
+    image = Image.open(io.BytesIO(page.screenshot(type="jpeg", quality=85, timeout=10000))).convert("RGB")
+    # MapLibre 5.16 reports the rendered camera target elevation, not a DEM
+    # coverage survey. Avoid inventing a range from the full science raster.
+    state = page.evaluate("""() => {
+        const terrain = map.getTerrain();
+        const ready = !!terrain && map.isSourceLoaded('dem') && !window.demError;
+        const elevation = ready ? map.getCameraTargetElevation()/terrain.exaggeration : null;
+        return {zoom:map.getZoom(), pitch:map.getPitch(), center:map.getCenter().toArray(),
+            projection:map.getProjection().type, terrain:!!terrain, ready,
+            settled:map.areTilesLoaded() && !map.isMoving(), dem_error:!!window.demError, elevation:Number.isFinite(elevation) ? elevation : null};
+    }""")
+    state["percent"] = percent
+    state["frame_id"] = frame_id
+    image.info["terrain_camera"] = state
+    return image
 
 
 def _sync_vectors(page, vectors):

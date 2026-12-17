@@ -132,3 +132,54 @@ class TerrainTiles:
         if len(self.cache) > 96:
             self.cache.popitem(last=False)
         return data
+
+
+class RasterTerrainTiles(TerrainTiles):
+    """Native local/S3 DEM windows, rather than a resampled science overview.
+
+    GDAL performs bounded target-tile reads in Python; the Chromium page only
+    receives encoded terrain pixels and never sees the DEM path or credentials.
+    """
+    def __init__(self, path, resolution="Adaptive"):
+        import rasterio
+        from rasterio.warp import transform_bounds
+        from collections import OrderedDict
+        self.path = path
+        with rasterio.open(path) as src:
+            if not src.crs:
+                raise ValueError("The elevation raster needs a valid CRS")
+            self.bounds = list(transform_bounds(src.crs, "EPSG:4326", *src.bounds, densify_pts=21))
+            l,b,r,t = transform_bounds(src.crs, "EPSG:3857", *src.bounds, densify_pts=21)
+            spacing = max((min(r,self.WORLD)-max(l,-self.WORLD))/src.width,
+                          (min(t,self.WORLD)-max(b,-self.WORLD))/src.height, .01)
+        cap = {"Coarse": 10, "Adaptive": 16, "Detailed": 19}.get(resolution,16)
+        self.maxzoom = max(0, min(cap, int(np.ceil(np.log2(2*self.WORLD/(256*spacing))))))
+        self.cache = OrderedDict()
+
+    def png(self, z, x, y):
+        import rasterio
+        from rasterio.transform import from_bounds
+        from rasterio.vrt import WarpedVRT
+        from rasterio.enums import Resampling
+        from PIL import Image
+        import io
+        if not (0 <= z <= self.maxzoom and 0 <= x < 2**z and 0 <= y < 2**z):
+            raise ValueError("Invalid terrain tile coordinate")
+        key = z,x,y
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key]
+        step = 2*self.WORLD/2**z
+        left, top = -self.WORLD+x*step, self.WORLD-y*step
+        with rasterio.open(self.path) as src:
+            with WarpedVRT(src, crs="EPSG:3857",
+                           transform=from_bounds(left,top-step,left+step,top,256,256),
+                           width=256, height=256, dtype="float32",
+                           nodata=float("nan"), resampling=Resampling.bilinear) as vrt:
+                dest = vrt.read(1, masked=True).filled(np.nan)
+        buf = io.BytesIO()
+        Image.fromarray(terrarium_rgb(dest), "RGB").save(buf, format="PNG")
+        self.cache[key] = buf.getvalue()
+        if len(self.cache) > 96:
+            self.cache.popitem(last=False)
+        return self.cache[key]

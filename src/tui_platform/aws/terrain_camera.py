@@ -1,0 +1,55 @@
+"""Camera scale for GeoKit: globe overview, extent fit, and local detail."""
+import math
+
+WORLD = 40075016.686
+TERRAIN_ZOOM = 5.0
+PUBLIC_DEM_MAXZOOM = {"Coarse": 10, "Adaptive": 14, "Detailed": 15}
+
+
+def camera_for_view(bounds, projected_bounds, viewport, percent, mode="earth",
+                    pitch=60, bearing=0, center=None, native_width=1, fit=False):
+    """Use a logarithmic map scale, not a percentage of the raster extent.
+
+    1% shows the globe; 100% reaches at least neighbourhood-scale terrain.
+    Fit is a separate operation and reports its equivalent slider position.
+    """
+    left, bottom, right, top = bounds
+    ml, mb, mr, mt = projected_bounds
+    width, height = viewport
+    extent_w = max(1, min(WORLD, abs(mr-ml)))
+    extent_h = max(1, min(WORLD, abs(mt-mb)))
+    fit_zoom = math.log2(WORLD/512 * min(width/extent_w, height/extent_h)) - .5
+    globe_zoom = max(-2., min(2.5, math.log2(min(width,height)*math.pi*.70/512)))
+    native_zoom = math.log2(WORLD/512 * max(1, native_width)/extent_w)
+    max_zoom = min(19., max(14., fit_zoom, native_zoom if mode == "raster" else 14.))
+    percent = max(1., min(100., float(percent)))
+    if fit:
+        zoom = max(globe_zoom, min(max_zoom, fit_zoom))
+        percent = 1 + 99*(zoom-globe_zoom)/(max_zoom-globe_zoom)
+    else:
+        zoom = globe_zoom + (max_zoom-globe_zoom)*(percent-1)/99
+    local = zoom >= TERRAIN_ZOOM
+    lon, lat = center if center is not None and not fit else ((left+right)/2,(bottom+top)/2)
+    # Keep a nadir camera in orbit; progressively tilt into local relief.
+    actual_pitch = min(75., max(0., float(pitch))) * min(1., max(0., (zoom-TERRAIN_ZOOM)/2))
+    if fit:
+        actual_pitch = min(40., actual_pitch)
+    return {
+        "center": [(lon+180)%360-180, max(-85.05112878, min(85.05112878, lat))],
+        "zoom": zoom, "pitch": actual_pitch, "bearing": bearing,
+    }, ("mercator" if local else "globe"), percent
+
+
+def zoom_offset(percent):
+    return (max(1., min(100., float(percent)))-100)/10
+
+
+def pan_center(center, zoom, viewport, dx, dy, bearing=0):
+    """Fallback for panning when a globe edge cannot be unprojected."""
+    lon, lat = center
+    a = math.radians(bearing)
+    x, y = dx*viewport[0], dy*viewport[1]
+    scale = 360/(512*2**zoom)
+    lon -= (x*math.cos(a)-y*math.sin(a))*scale
+    lat += (x*math.sin(a)+y*math.cos(a))*scale*math.cos(math.radians(lat))
+    return [(lon+180)%360-180, max(-85.05112878,min(85.05112878,lat))]
