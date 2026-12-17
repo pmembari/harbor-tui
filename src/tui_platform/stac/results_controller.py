@@ -14,34 +14,15 @@ class StacResultsController:
         self.selected_index = None
         self.selected_href = self.current_url
         page_size = display_page_size(self.document)
-        column_rows = page_size
+        table = self.query_one("#stac-table", DataTable)
+        with table.prevent(DataTable.RowHighlighted):
+            table.clear()
+        self._select_page_items()
+        self._append_visible_rows()
+        self._update_pagination_controls()
         start = self.page_index * page_size
-        for offset, name in ((0, "stac-table"),):
-            table = self.query_one("#"+name, DataTable)
-            with table.prevent(DataTable.RowHighlighted):
-                table.clear()
-            for index in range(start+offset, min(start+offset+column_rows, len(self.rows))):
-                row = self.rows[index]
-                details = row["details"]
-                label = details.get("id") or row["title"]
-                if row["kind"] in ("Catalog", "Collection", "Item") and label in ("child", "collection", "item"):
-                    label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
-                prefix = "✓ " if row["href"] in self.selected_items else "  "
-                with table.prevent(DataTable.RowHighlighted):
-                    table.add_row(prefix + str(label), key=str(index))
-        pages = max(1, (len(self.rows)+page_size-1)//page_size)
-        self.query_one("#stac-page-label", Static).update(
-            f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded"
-        )
-        self.query_one("#stac-list-back", Button).disabled = not self.back_stack
-        self.query_one("#stac-page-prev", Button).disabled = self.page_index == 0
-        next_button = self.query_one("#stac-page-next", Button)
-        next_button.disabled = self.page_index+1 >= pages and not self.next_batch_url
-        next_button.label = "Next results" if self.page_index+1 >= pages and self.next_batch_url else "Next"
         # A new results page starts with its Item footprints selected.  The
         # map document and fit are updated once per page, not per row.
-        self._select_page_items()
-        self._update_selection_marks()
         if self.selected_items:
             if fit_footprints:
                 self._zoom_selection()
@@ -55,6 +36,30 @@ class StacResultsController:
                 ]}
                 self._refresh_map_view()
         self._graphic_refresh()
+
+    def _row_label(self, row):
+        label = row["details"].get("id") or row["title"]
+        if row["kind"] in ("Catalog","Collection","Item") and label in ("child","collection","item"):
+            label = urlsplit(row["href"]).path.rstrip("/").split("/")[-1]
+        return ("✓ " if row["href"] in self.selected_items else "  ") + str(label)
+
+    def _append_visible_rows(self):
+        table = self.query_one("#stac-table", DataTable)
+        size = display_page_size(self.document)
+        start = self.page_index*size
+        with table.prevent(DataTable.RowHighlighted):
+            for index in range(start+table.row_count, min(start+size,len(self.rows))):
+                table.add_row(self._row_label(self.rows[index]), key=str(index))
+
+    def _update_pagination_controls(self):
+        size = display_page_size(self.document)
+        pages = max(1,(len(self.rows)+size-1)//size)
+        self.query_one("#stac-page-label",Static).update(f"Page {self.page_index+1}/{pages} · {len(self.rows)} loaded")
+        self.query_one("#stac-list-back",Button).disabled = not self.back_stack
+        self.query_one("#stac-page-prev",Button).disabled = self.page_index==0
+        button = self.query_one("#stac-page-next",Button)
+        button.disabled = self.page_index+1>=pages and not self.next_batch_url
+        button.label = "Next results" if self.page_index+1>=pages and self.next_batch_url else "Next"
 
     def _select_page_items(self):
         """Select only Item rows visible on the current result page."""
@@ -78,9 +83,10 @@ class StacResultsController:
                 if index >= len(self.rows):
                     break
                 row = self.rows[index]
-                label = row["details"].get("id") or row["title"]
-                prefix = "✓ " if row["href"] in self.selected_items else "  "
-                table.update_cell_at(Coordinate(local, 0), prefix + str(label))
+                coordinate = Coordinate(local, 0)
+                label = self._row_label(row)
+                if table.get_cell_at(coordinate) != label:
+                    table.update_cell_at(coordinate, label)
         self._graphic_refresh()
 
     def _selected(self, event) -> dict | None:
@@ -122,7 +128,7 @@ class StacResultsController:
         self.rows.sort(key=distance)
         self.selection_anchor = None
 
-    def _zoom_selection(self, include_preview=False, preview_row=None, clear=False):
+    def _zoom_selection(self, include_preview=False, preview_row=None, clear=False, fit=True):
         from ..stac_map import footprints, coordinates
         rows = [row for row in self.rows
                 if row["kind"] == "Item" and row["href"] in self.selected_items]
@@ -142,7 +148,11 @@ class StacResultsController:
             return False
         self.map_doc = target
         self.query_one("#stac-map").display = True
-        self._map_action("fit")
+        if fit:
+            self._map_action("fit")
+        else:
+            self.map_fit = False
+            self._refresh_map_view()
         return True
 
     def _zoom_row(self, row, quiet=False):
@@ -183,7 +193,7 @@ class StacResultsController:
             self._update_selection_marks()
             self.selected_index = index
             self.selected_href = row["href"]
-            self._zoom_selection(clear=not self.selected_items)
+            self._zoom_selection(clear=not self.selected_items, fit=False)
         elif row["kind"] == "Asset" and self._is_raster_asset(row):
             self.run_worker(self._open_geokit(row), group="stac-geokit", exclusive=True)
         else:

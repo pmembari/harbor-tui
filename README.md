@@ -131,6 +131,28 @@ tui-platform
 tui-platform --profile development aws
 ```
 
+### Harbor: pull an artifact locally
+
+Open **Harbor**, authenticate, open a project and repository, then highlight
+the required artifact/version. Click **Pull** (or press `p`), review the
+destination and confirm. Container images are pulled by digest into the
+local Docker or Podman image store. Helm charts and CWL/OCI artifacts go to
+the selected local directory (OCI via ORAS, with a digest-specific folder).
+Helm requires the selected chart version. The local client must be installed
+and authenticated with the registry. The transfer runs inside the existing
+workspace and reports success, failure or cancellation without launching a
+terminal or logging credentials.
+
+### Responsive STAC browsing
+
+The browser requests 200 metadata records per page by default, respecting
+the server's advertised pagination and retrying a smaller page if required.
+The first response is usable immediately; up to 1000 item/collection metadata
+records are preloaded in the background. Visible pages stay at 50 items or
+10 collections. No satellite product is downloaded to populate the list.
+The browser reuses connections and short-lived catalog metadata, and item
+highlighting does not refit the map; use Fit to navigate to selected geometry.
+
 The legacy `harbor-tui` command remains available for Harbor-specific CLI operations.
 
 ## Legacy Harbor CLI and scriptable commands

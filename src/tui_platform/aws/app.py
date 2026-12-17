@@ -2023,38 +2023,26 @@ class AwsBrowser(App):
         return True
 
     async def refresh_terrain(self, ctx, result):
-        from .terrain import load_dem, terrain_metrics, perspective
+        from .terrain import load_dem, terrain_metrics, elevation_range, perspective
         from .globe import render_globe
         import numpy as np
         from PIL import Image
         path = ctx["dem_path"]
-        provider = ctx.get("dem_provider","Local GeoTIFF")
+        provider = ctx.get("dem_provider", "Auto" if path.startswith("public:") else "Local GeoTIFF")
         resolution = ctx.get("dem_resolution","Adaptive")
         settings = tuple(ctx.get(k,d) for k,d in (("terrain_mode","2D"),("terrain_surface","Elevation"),("terrain_pitch",45),("terrain_azimuth",30),("terrain_height",2)))
         reference = ctx.get("terrain_reference", "earth")
         pane = self.query_one("#raster-map-pane").content_size
         viewport = (max(64,pane.width*8),max(64,(pane.height-2-self.query_one("#map-controller").outer_size.height)*16))
         def build():
-            if settings[0] == "3D":
-                from .maplibre_view import render
-                colors = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
-                image = render(result["raster_info"], result["pixels"], colors, reference, settings[2], settings[3], (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0), ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"), viewport, ctx.get("vector_layers"), exaggeration=settings[4])
-                return image, float("nan"), float("nan"), f"MapLibre | {reference} | {max(1,100+10*ctx.get('maplibre_zoom_offset',0)):.4g}% zoom | {ctx['colormap']} | Raster {ctx.get('opacity',65) if ctx.get('layer_visible',True) else 0}%"
             info = result["raster_info"]
             shape = result["pixels"].shape
+            # DEM resolution is independent of the science raster resolution.
+            # A coarse fire-probability grid must not produce a coarse terrain.
             if settings[0] == "3D":
-                if reference == "raster":
-                    w, h = info["window"][2:4]
-                elif provider in ("Auto", "Terrarium"):
-                    w, h = shape[1]*2, shape[0]*2
-                else:
-                    import rasterio
-                    from rasterio.warp import transform_bounds
-                    with rasterio.open(path) as src:
-                        l,b,r,t = transform_bounds(info["crs"], src.crs, *info["bounds"])
-                        w,h = (r-l)/abs(src.res[0]), (t-b)/abs(src.res[1])
-                scale = min(1., 1024/max(w,h,1))
-                shape = (max(2,round(h*scale)), max(2,round(w*scale)))
+                width, height = viewport
+                scale = min(1., 768/max(width,height,1))
+                shape = (max(2,round(height*scale)), max(2,round(width*scale)))
             cache_key = (id(result), provider, path, resolution, shape, reference)
             cached = ctx.get("_dem_cache")
             if cached is not None and cached[0] == cache_key:
@@ -2066,36 +2054,30 @@ class AwsBrowser(App):
                     dem = load_dem(path, result["raster_info"], shape)
                     source = provider
                 ctx["_dem_cache"] = (cache_key, dem, source)
-            if not np.isfinite(dem).any():
-                raise ValueError("No DEM coverage in this viewport")
-            slope, aspect, shade, dx, dy = terrain_metrics(dem, result["raster_info"])
+            lo, hi, coverage = elevation_range(dem)
             mode, surface, pitch, azimuth, height = settings
+            if mode == "3D":
+                from .maplibre_view import render
+                if surface == "Raster":
+                    pixels = result["pixels"]
+                    colors = pixel_image(pixels, ctx["colormap"], ctx["stretch"])
+                else:
+                    slope, aspect, shade, _, _ = terrain_metrics(dem, info)
+                    pixels = np.ma.masked_invalid({"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface])
+                    colors = pixel_image(pixels, "viridis", 0)
+                image = render(info, pixels, colors, reference, pitch, azimuth,
+                               ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0,
+                               ctx.get("maplibre_zoom_offset",0), ctx.get("globe_center"),
+                               viewport, ctx.get("vector_layers"), exaggeration=height, dem=dem)
+                return image, lo, hi, f"MapLibre | {reference} | {max(1,100+10*ctx.get('maplibre_zoom_offset',0)):.4g}% zoom | {source} | DEM coverage {coverage:.0%} (outside flat)"
+            slope, aspect, shade, dx, dy = terrain_metrics(dem, info)
             if surface == "Raster":
                 image = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"]).convert("RGB")
             else:
                 data = {"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface]
                 image = pixel_image(np.ma.masked_invalid(data), "viridis", 0).convert("RGB")
-            if mode == "3D" and ctx.get("osm") and ctx.get("xyz_provider") == "google":
-                from .xyz import render_osm
-                satellite = ctx.get("_osm_image") if ctx.get("_osm_result") is result else None
-                if satellite is None or not satellite.info.get("attribution"):
-                    satellite = render_osm(result["raster_info"],result["pixels"].shape,"google")
-                attribution = satellite.info.get("attribution","")
-                colors = np.asarray(pixel_image(result["pixels"],ctx["colormap"],ctx["stretch"]).convert("RGB"))
-                values = np.ma.asarray(result["pixels"])
-                valid = ~np.ma.getmaskarray(values) & np.isfinite(values.data)
-                if ctx.get("threshold") is not None:
-                    valid &= values.data > ctx["threshold"]
-                alpha = valid[...,None] * (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0)
-                texture = Image.fromarray((np.asarray(satellite)*(1-alpha)+colors*alpha).astype("uint8"))
-                if not ctx.get("raster_top", False):
-                    texture = Image.blend(texture, satellite.convert("RGB"), 0.35)
-                image = perspective(dem,texture.resize((shape[1],shape[0]), Image.Resampling.NEAREST),pitch,azimuth,height,(dx,dy))
-                source += " | Google Maps | " + attribution
-            elif mode == "3D":
-                image = perspective(dem, image.resize((shape[1],shape[0]), Image.Resampling.NEAREST), pitch, azimuth, height, (dx,dy))
             source += f" | {reference}-first | working grid {shape[1]}×{shape[0]}"
-            return image, float(np.nanmin(dem)), float(np.nanmax(dem)), source
+            return image, lo, hi, source
         try:
             image, lo, hi, source = await asyncio.to_thread(build)
         except Exception as exc:
@@ -2134,7 +2116,9 @@ class AwsBrowser(App):
                 self.notify("Enter a zoom percentage from 1 to 100.", severity="warning")
                 return
             ctx["terrain_reference"] = str(self.query_one("#terrain-reference", Select).value)
-            ctx.setdefault("dem_path", "public:Auto")
+            if not ctx.get("dem_path"):
+                ctx["dem_path"] = "public:Auto"
+                ctx["dem_provider"] = "Auto"
             ctx["terrain_mode"] = "3D"
             ctx["terrain_surface"] = "Raster"
             ctx["maplibre_zoom_offset"] = (percent-100)/10
@@ -2167,7 +2151,9 @@ class AwsBrowser(App):
             if action in ("load", "mode", "reference"):
                 ctx["terrain_reference"] = str(self.query_one("#terrain-reference", Select).value)
             if action == "reference":
-                ctx.setdefault("dem_path", "public:Auto")
+                if not ctx.get("dem_path"):
+                    ctx["dem_path"] = "public:Auto"
+                    ctx["dem_provider"] = "Auto"
                 ctx["maplibre_zoom_offset"] = 0
                 ctx["terrain_mode"] = "3D"
                 ctx["terrain_surface"] = "Raster"
@@ -2436,7 +2422,9 @@ class AwsBrowser(App):
             if self.raster_context is not ctx or self.raster_result is not result:
                 return
             ctx.setdefault("vector_layers", {})[bucket+"/"+key] = data
-            ctx.setdefault("dem_path", "public:Auto")
+            if not ctx.get("dem_path"):
+                ctx["dem_path"] = "public:Auto"
+                ctx["dem_provider"] = "Auto"
             ctx["terrain_mode"] = "3D"
             ctx["terrain_surface"] = "Raster"
             self.notify(f"Added {Path(key).name}: {len(data['features']):,} features")

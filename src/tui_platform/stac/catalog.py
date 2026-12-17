@@ -16,6 +16,7 @@ BATCH_SIZE = 1000
 PAGE_SIZE = 50
 COLUMN_ROWS = PAGE_SIZE // 2
 COLLECTION_PAGE_SIZE = 10
+REQUEST_PAGE_SIZE = 200
 
 
 def display_page_size(document):
@@ -71,7 +72,11 @@ async def fetch_stac(url: str, *, max_bytes: int = MAX_BYTES, auth=None, client=
                     if len(raw) > max_bytes:
                         raise ValueError("STAC document exceeds the 32 MiB preview limit")
                 try:
-                    document = json.loads(raw)
+                    if len(raw) >= 512 * 1024:
+                        import asyncio
+                        document = await asyncio.to_thread(json.loads, raw)
+                    else:
+                        document = json.loads(raw)
                 except (ValueError, UnicodeDecodeError) as exc:
                     raise ValueError("Response is not valid STAC JSON") from exc
                 if not isinstance(document, dict):
@@ -176,28 +181,29 @@ def next_batch_url(document: dict, base: str) -> str | None:
     return None
 
 
-def catalog_rows(document: dict, url: str) -> list[dict]:
+def catalog_rows(document: dict, url: str, *, limit=BATCH_SIZE) -> list[dict]:
     """Build bounded, navigable rows for common STAC catalogs and API responses."""
     rows: list[dict] = []
     collections = document.get("collections")
     if isinstance(collections, list):
-        for collection in collections[:BATCH_SIZE]:
+        for collection in collections[:limit]:
             if not isinstance(collection, dict):
                 continue
             name = str(collection.get("id") or collection.get("title") or "Collection")
-            fallback = url.rstrip("/") + "/" + quote(name, safe="")
+            fallback = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/" + quote(name, safe="")
             rows.append({
                 "kind": "Collection", "title": str(collection.get("title") or name),
                 "href": _self_url(collection, url, fallback),
                 "details": collection, "navigate": True,
+                "inline": collection if any(isinstance(link,dict) and link.get("rel") in ("items","child","item","data") for link in collection.get("links",[])) else None,
             })
     features = document.get("features")
     if isinstance(features, list):
-        for feature in features[:BATCH_SIZE]:
+        for feature in features[:limit]:
             if not isinstance(feature, dict):
                 continue
             name = str(feature.get("id") or "Item")
-            fallback = url.rstrip("/") + "/" + quote(name, safe="")
+            fallback = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/" + quote(name, safe="")
             rows.append({
                 "kind": "Item", "title": name,
                 "href": _self_url(feature, url, fallback),
@@ -251,6 +257,35 @@ def catalog_rows(document: dict, url: str) -> list[dict]:
                 "href": href, "details": asset, "navigate": False,
             })
     return rows
+
+
+
+def append_listing_rows(source, rows, page, url):
+    """Append unique server rows and retain absolute continuation/self links.
+
+    The current document object stays stable, allowing a background prefetch
+    to add pages without invalidating the inspector or current selection.
+    """
+    next_url = next_batch_url(page,url)
+    seen = {row["href"] for row in rows}
+    fresh = []
+    for row in catalog_rows(page,url):
+        if row["href"] not in seen:
+            fresh.append(row)
+            seen.add(row["href"])
+    rows.extend(fresh)
+    for key in ("features","collections"):
+        if isinstance(source.get(key),list) and isinstance(page.get(key),list):
+            for row in fresh:
+                item = dict(row["details"])
+                item["links"] = [link for link in item.get("links",[]) if isinstance(link,dict) and link.get("rel")!="self"]
+                item["links"].append({"rel":"self","href":row["href"]})
+                source[key].append(item)
+            source["links"] = [link for link in source.get("links",[]) if isinstance(link,dict) and link.get("rel")!="next"]
+            if next_url:
+                source["links"].append({"rel":"next","href":next_url})
+            break
+    return next_url, len(fresh)
 
 
 def summary(document: dict) -> str:

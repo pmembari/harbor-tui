@@ -6,11 +6,25 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from tempfile import NamedTemporaryFile
+from functools import lru_cache
+import atexit
+from threading import Lock
 
 import httpx
 from PIL import Image, ImageDraw
 
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="stac-osm")
+_HTTP = None
+_HTTP_LOCK = Lock()
+
+def _http_client():
+    global _HTTP
+    with _HTTP_LOCK:
+        if _HTTP is None:
+            _HTTP = httpx.Client(timeout=httpx.Timeout(2.0),
+                                 limits=httpx.Limits(max_connections=8,max_keepalive_connections=8))
+            atexit.register(_HTTP.close)
+        return _HTTP
 ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache") / "tui-platform" / "osm-tiles"
 
 
@@ -25,7 +39,13 @@ def inverse(x, y):
     return [(x % 1)*360-180, math.degrees(math.atan(math.sinh(math.pi*(1-2*y))))]
 
 
-def tile(z, x, y):
+def tile(z,x,y):
+    # Decoded tiles are reused while editing selections on the same camera;
+    # a short time bucket also lets failed downloads retry later.
+    return _cached_tile(z,x%(2**z),y,int(time.monotonic()//60))
+
+@lru_cache(maxsize=128)
+def _cached_tile(z, x, y, bucket):
     n = 2**z
     if not 0 <= y < n:
         return None
@@ -39,7 +59,7 @@ def tile(z, x, y):
     except (OSError, ValueError):
         cached = None
     try:
-        response = httpx.get(f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        response = _http_client().get(f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
                              headers={"User-Agent":"TUI-Platform STAC map (https://github.com/pmembari/tui-platform)"},
                              timeout=httpx.Timeout(2.0))
         response.raise_for_status()
@@ -53,7 +73,7 @@ def tile(z, x, y):
             name = tmp.name
         os.replace(name, path)
         return result
-    except (OSError, ValueError, httpx.HTTPError):
+    except (OSError, ValueError, ImportError, httpx.HTTPError):
         return cached
 
 

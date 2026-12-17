@@ -158,6 +158,7 @@ BUTTON_SETS = {
     "harbor": (
         ("harbor-back", "Back", "arrow-left", "utility"),
         ("harbor-refresh", "Refresh", "refresh", "utility"),
+        ("harbor-pull", "Pull", "download", "primary"),
         ("manage", "Operations", "settings", "utility"),
         ("tree", "Registry tree", "layers", "utility"),
         ("reconnect", "Reconnect", "refresh", "utility"),

@@ -4,20 +4,24 @@ import subprocess
 from pathlib import Path
 import re
 
-def probe_clients():
-    result = {}
-    for name in ("docker", "podman", "helm", "oras"):
+def probe_clients(names=("docker", "podman", "helm", "oras")):
+    """Probe only needed runtimes, concurrently and without registry requests."""
+    from concurrent.futures import ThreadPoolExecutor
+    def probe(name):
         path = shutil.which(name)
         if not path:
-            result[name] = ("missing", None)
-            continue
+            return name, ("missing", None)
         try:
             cmd = [path, "version"] if name in ("helm", "oras") else [path, "info"]
             check = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-            result[name] = ("ready" if check.returncode == 0 else "unavailable", path)
+            return name, ("ready" if check.returncode == 0 else "unavailable", path)
         except (OSError, subprocess.TimeoutExpired):
-            result[name] = ("unavailable", path)
-    return result
+            return name, ("unavailable", path)
+    names = tuple(names)
+    if not names:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(4,len(names))) as executor:
+        return dict(executor.map(probe, names))
 
 def resolve_pull(kind, ref, item, clients, preferred="auto", destination="harbor-downloads", version=None):
     digest = item.get("digest", "")

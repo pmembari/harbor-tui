@@ -33,7 +33,8 @@ from .aws.app import AwsBrowser, TGPImage, SixelImage, native_backend
 from .aws.service import Cloud, check_endpoint, profiles
 from .harbor.app import Browser as HarborBrowser, SupportHandler, log as harbor_log
 from .harbor.auth import docker_credentials
-from .harbor.client import Harbor
+from .harbor.client import Harbor, artifact_kind
+from .harbor.pull import probe_clients, resolve_pull
 from .harbor.support import CopyableInput, SupportBar, redact
 from .stac_browser import StacBrowser
 from .find_palette import FindPalette
@@ -91,6 +92,10 @@ class HarborPane(Vertical):
     #harbor-body { height: 1fr; }
     #harbor-table { height: 1fr; width: 1fr; margin: 0; border: none; }
     #harbor-details { width: 2fr; height: 1fr; background: #171d25; border: round #334155; padding: 0 1; }
+    #harbor-pull-panel { height: auto; max-height: 16; padding: 1; border: round #405360; background: #202b35; display: none; }
+    #harbor-pull-panel Horizontal { height: 3; }
+    #harbor-pull-panel Input, #harbor-pull-panel Select { width: 1fr; }
+    #harbor-pull-feedback, #harbor-pull-summary { height: auto; }
     #harbor-connection { height: 1; color: #a0aab8; }
     #harbor-breadcrumb { height: 1; color: #5eead4; text-style: bold; }
     """
@@ -111,6 +116,9 @@ class HarborPane(Vertical):
         self.support_entries = deque(maxlen=200)
         self.support_handler = SupportHandler(self.support_entries)
         self.pending = set()
+        self._pull_request = None
+        self._pull_task = None
+        self._pull_process = None
         harbor_log.addHandler(self.support_handler)
 
     def compose(self) -> ComposeResult:
@@ -121,12 +129,22 @@ class HarborPane(Vertical):
                 yield ChromiumControlStrip(self, group="harbor", id="chromium-harbor-controls")
                 yield Button("Back", id="harbor-back")
                 yield Button("Refresh", id="harbor-refresh")
+                yield Button("Pull", id="harbor-pull", variant="primary", disabled=True)
                 yield Button("Platform operations", id="manage")
                 yield Button("Registry tree", id="tree")
                 yield Button("Reconnect", id="reconnect")
                 yield Button("Connection", id="new-connection")
                 yield CopyableInput(placeholder="Filter projects, repositories, artifacts", id="harbor-filter")
             yield SupportBar()
+        with Vertical(id="harbor-pull-panel"):
+            yield Static("Pull artifact locally", classes="panel-title")
+            yield Static("", id="harbor-pull-summary", markup=False)
+            yield CopyableInput(value=str(self.destination), id="harbor-pull-destination")
+            yield Select([], prompt="Helm chart version", id="harbor-pull-version")
+            yield Static("", id="harbor-pull-feedback", markup=False)
+            with Horizontal():
+                yield Button("Confirm pull", id="harbor-pull-confirm", variant="primary")
+                yield Button("Cancel", id="harbor-pull-cancel")
         with Horizontal(id="harbor-body"):
             yield DataTable(id="harbor-table", cursor_type="row")
             with VerticalScroll(id="harbor-details"):
@@ -145,8 +163,10 @@ class HarborPane(Vertical):
             self.pending.add(task)
         if self.app.query("#stop-operations"):
             self.app.query_one("#stop-operations", Button).disabled = False
+        self._sync_pull_button()
         try:
             await HarborBrowser.load(self)
+            self._sync_pull_button()
         finally:
             if task is not None:
                 self.pending.discard(task)
@@ -157,6 +177,8 @@ class HarborPane(Vertical):
 
     def stop_loading(self):
         self.generation += 1
+        if self._pull_task is not None:
+            self._pull_task.cancel()
         for task in tuple(self.pending):
             task.cancel()
 
@@ -171,11 +193,14 @@ class HarborPane(Vertical):
 
     def on_input_changed(self, event):
         event.stop()
-        HarborBrowser.on_input_changed(self, event)
+        if event.input.id == "harbor-filter":
+            HarborBrowser.on_input_changed(self, event)
+            self._sync_pull_button()
 
     def on_data_table_row_highlighted(self, event):
         event.stop()
         HarborBrowser.on_data_table_row_highlighted(self, event)
+        self._sync_pull_button()
 
     async def on_data_table_row_selected(self, event):
         event.stop()
@@ -184,7 +209,16 @@ class HarborPane(Vertical):
     def on_button_pressed(self, event):
         event.stop()
         choice = event.button.id
-        if choice == "harbor-back":
+        if choice == "harbor-pull":
+            self.run_worker(self.action_pull(), group="harbor-pull-setup", exclusive=True)
+        elif choice == "harbor-pull-confirm":
+            self.run_worker(self._confirm_local_pull(), group="harbor-pull-transfer", exclusive=False)
+        elif choice == "harbor-pull-cancel":
+            if self._pull_task is not None:
+                self._pull_task.cancel()
+            else:
+                self._close_pull_panel()
+        elif choice == "harbor-back":
             self.run_worker(self.action_back(), group="harbor-navigation")
         elif choice == "harbor-refresh":
             self.run_worker(self.action_refresh(), group="harbor-navigation")
@@ -194,7 +228,109 @@ class HarborPane(Vertical):
         else:
             HarborBrowser.on_button_pressed(self, event)
 
+    def _sync_pull_button(self):
+        self.query_one("#harbor-pull", Button).disabled = not (
+            self.harbor is not None and self.level == 2 and self.selected and self._pull_task is None)
+
+    def _close_pull_panel(self):
+        self._pull_request = None
+        self.query_one("#harbor-pull-panel").display = False
+        self.query_one("#harbor-table", DataTable).focus()
+        self._sync_pull_button()
+
+    async def action_pull(self):
+        """Review and confirm a local pull in the existing Harbor workspace."""
+        if self.harbor is None or self.level != 2 or not self.selected or self._pull_task is not None:
+            self.notify("Open a repository and highlight an artifact first.", severity="warning")
+            return
+        item = self.selected
+        kind = artifact_kind(item)
+        ref = urlsplit(self.harbor.url).netloc + "/" + self.repo
+        panel = self.query_one("#harbor-pull-panel")
+        panel.display = True
+        self._pull_request = None
+        self.query_one("#harbor-pull-summary", Static).update(
+            f"{ref}@{item.get('digest','')} · {kind}")
+        destination = self.query_one("#harbor-pull-destination", Input)
+        destination.display = kind != "Image"
+        destination.value = str(self.destination)
+        version = self.query_one("#harbor-pull-version", Select)
+        tags = [t["name"] for t in (item.get("tags") or []) if isinstance(t,dict) and t.get("name")]
+        version.set_options([(t,t) for t in tags] if kind == "Helm" else [])
+        version.display = kind == "Helm"
+        if kind == "Helm" and len(tags) == 1:
+            version.value = tags[0]
+        confirm = self.query_one("#harbor-pull-confirm", Button)
+        confirm.disabled = True
+        feedback = self.query_one("#harbor-pull-feedback", Static)
+        feedback.update("Checking local clients…")
+        names = ("docker","podman") if kind == "Image" else ("helm",) if kind == "Helm" else ("oras",)
+        generation = self.generation
+        clients = await asyncio.to_thread(probe_clients, names)
+        if not panel.display or generation != self.generation or self.selected is not item:
+            if panel.display:
+                self._close_pull_panel()
+            return
+        self._pull_request = (kind,ref,item,clients)
+        confirm.disabled = False
+        feedback.update(("Destination: Docker/Podman local image store." if kind == "Image" else
+                         "Destination: local directory.") +
+                        " Use an authenticated local client. " +
+                        " · ".join(f"{name}: {state}" for name,(state,_) in clients.items()))
+
+    async def _confirm_local_pull(self):
+        if self._pull_request is None or self._pull_task is not None:
+            return
+        kind,ref,item,clients = self._pull_request
+        feedback = self.query_one("#harbor-pull-feedback", Static)
+        confirm = self.query_one("#harbor-pull-confirm", Button)
+        try:
+            destination = self.query_one("#harbor-pull-destination", Input).value.strip()
+            if kind != "Image" and not destination:
+                raise ValueError("Enter a local download directory.")
+            version = self.query_one("#harbor-pull-version", Select).value
+            version = version if isinstance(version,str) else None
+            command = resolve_pull(kind,ref,item,clients,self.engine,destination,version)
+            if kind != "Image":
+                Path(destination).expanduser().resolve().mkdir(parents=True,exist_ok=True)
+        except (ValueError,OSError) as exc:
+            feedback.update(str(exc))
+            return
+        self._pull_task = asyncio.current_task()
+        confirm.disabled = True
+        self._sync_pull_button()
+        feedback.update(f"Pulling using {Path(command[0]).name}… You can continue browsing or cancel here.")
+        try:
+            self._pull_process = await asyncio.create_subprocess_exec(
+                *command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            code = await self._pull_process.wait()
+            harbor_log.info("Pull client=%s exit=%s", Path(command[0]).name,code)
+            if code == 0:
+                target = "local image store" if kind == "Image" else str(Path(destination).expanduser().resolve())
+                feedback.update(f"Pull completed · {target}")
+            else:
+                feedback.update(f"Pull failed (exit {code}). Check client login, registry access and free disk space.")
+        except asyncio.CancelledError:
+            if self._pull_process is not None and self._pull_process.returncode is None:
+                self._pull_process.terminate()
+                try:
+                    await asyncio.wait_for(self._pull_process.wait(), timeout=3)
+                except asyncio.TimeoutError:
+                    self._pull_process.kill()
+                    await self._pull_process.wait()
+            feedback.update("Pull cancelled.")
+            raise
+        except OSError:
+            feedback.update("Could not start the selected local client.")
+        finally:
+            self._pull_process = self._pull_task = None
+            if self.is_attached:
+                confirm.disabled = False
+                self._sync_pull_button()
+
     async def on_unmount(self):
+        if self._pull_task is not None:
+            self._pull_task.cancel()
         harbor_log.removeHandler(self.support_handler)
         if self.harbor is not None:
             await self.harbor.client.aclose()
@@ -1318,7 +1454,7 @@ class PlatformWorkspace(AwsBrowser):
 
     def action_harbor_pull(self):
         if self.active_platform == "harbor" and self.harbor_pane and self.harbor_pane.harbor:
-            self.run_worker(self.harbor_pane.action_pull(), group="harbor-pull")
+            self.harbor_pane.run_worker(self.harbor_pane.action_pull(), group="harbor-pull-setup", exclusive=True)
 
     def action_harbor_reconnect(self):
         if self.active_platform == "harbor":

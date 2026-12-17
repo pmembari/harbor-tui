@@ -87,7 +87,7 @@ class StacMapController:
             self.map_fit = False
         self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
         if panel.display:
-            self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+            self._refresh_map_view()
 
     def on_mouse_scroll_up(self, event):
         self._wheel_zoom(event, 1)
@@ -314,10 +314,30 @@ class StacMapController:
             self._resize_map_timer = self.set_timer(.25, self._refresh_map_view)
 
     def _refresh_map_view(self):
-        if self.display and self.query_one("#stac-map").display:
-            self.run_worker(self._render_map(), group="stac-map", exclusive=True)
+        if not self.display or not self.query_one("#stac-map").display:
+            return
+        self._map_render_generation = getattr(self,"_map_render_generation",0)+1
+        timer = getattr(self,"_map_render_timer",None)
+        if timer is not None:
+            timer.stop()
+        self._map_render_timer=self.set_timer(.08,self._start_latest_map)
 
-    async def _render_map(self):
+    def _start_latest_map(self):
+        if getattr(self,"_map_render_running",False) or not self.is_mounted or not self.display:
+            return
+        self._map_render_running=True
+        self.run_worker(self._render_latest_map(), group="stac-map", exclusive=False)
+
+    async def _render_latest_map(self):
+        generation=self._map_render_generation
+        try:
+            await self._render_map(generation)
+        finally:
+            self._map_render_running=False
+            if (self.is_mounted and self.display and generation != self._map_render_generation):
+                self._start_latest_map()
+
+    async def _render_map(self,generation=None):
         widget = self.query_one("#stac-map-image")
         if not hasattr(widget,"image"):
             return
@@ -352,7 +372,8 @@ class StacMapController:
                 texture = await asyncio.to_thread(terrain_texture, layer)
                 texture["opacity"] = layer.get("opacity", 0.8)
             image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom, self.map_bearing, list(self.map_center), size, self.map_fit, self.map_percent / 100, self.map_pitch, self.map_height, [], texture)
-            if self.map_doc is not source or self._preview_layer is not layer:
+            if (self.map_doc is not source or self._preview_layer is not layer or
+                    (generation is not None and generation != self._map_render_generation)):
                 return
             layer = self._preview_layer
             if (self.map_mode == "2D" and layer is not None and
@@ -362,7 +383,8 @@ class StacMapController:
                     composite_2d, image, layer, image.info["camera_center"],
                     image.info["camera_zoom"], self.map_bearing, self.map_percent / 100,
                     layer.get("opacity", 0.8))
-                if self.map_doc is not source or self._preview_layer is not layer:
+                if (self.map_doc is not source or self._preview_layer is not layer or
+                        (generation is not None and generation != self._map_render_generation)):
                     return
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
@@ -380,5 +402,6 @@ class StacMapController:
             self._paint_aoi()
             status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints: {len(geometry['features'])} · {self.map_mode} · {self.map_percent}%")
         except Exception as exc:
-            status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
+            if generation is None or generation == self._map_render_generation:
+                status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
 

@@ -106,13 +106,14 @@ const previewCache=new Map();let thumbnailObserver=null;let lastRenderedPage=0;
 let thumbInFlight=0;const thumbWaiters=[];
 async function requestThumb(item,slot){
  if(!slot.isConnected || item.kind!=="Item")return;
- const key=item.href;
+ const version=data.previewVersion;const key=String(version)+"|"+item.href;
  if(previewCache.has(key)){const cached=previewCache.get(key);if(cached)showThumb(slot,cached);else slot.classList.add("failed");return;}
  if(thumbInFlight>=2)await new Promise(resolve=>thumbWaiters.push(resolve));
  thumbInFlight++;
  try{
   if(!slot.isConnected)return;
-  const url=await window.stacThumbnail({index:item.index,href:item.href});
+  const url=await window.stacThumbnail({index:item.index,href:item.href,version});
+  if(version!==data.previewVersion)return;
   if(url && url.startsWith("data:image/png;base64,")){
    previewCache.set(key,url);
    if(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);
@@ -393,7 +394,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
             yield Static("Graphical STAC requires Kitty or Sixel.", id="stac-graphic-frame")
 
     def on_mount(self):
-        self.set_interval(.12, self.capture)
+        self.set_interval(.08, self.capture)
 
     def ensure_started(self):
         """Start Chromium on first STAC result, not at application startup."""
@@ -435,6 +436,9 @@ class StacGraphicInspector(Vertical, can_focus=True):
         """Generate the visible item's image in Python, never via a browser URL."""
         if not isinstance(request, dict) or not self.is_mounted:
             return None
+        version = self.owner.preview_version
+        if request.get("version",version) != version:
+            return None
         index = request.get("index")
         href = request.get("href")
         if not isinstance(index, int) or not 0 <= index < len(self.owner.rows):
@@ -449,6 +453,8 @@ class StacGraphicInspector(Vertical, can_focus=True):
         except Exception:
             return None
         setting = self.owner.preview_settings
+        if version != self.owner.preview_version:
+            return None
         options = selected_candidates(details, href, setting.get("source", "auto"))
         headers = {}
         # Credentials are resolved in Python, per asset, and never forwarded to
@@ -456,12 +462,16 @@ class StacGraphicInspector(Vertical, can_focus=True):
         for option in options:
             for _, _, url in option["assets"]:
                 if url not in headers:
+                    if version != self.owner.preview_version:
+                        return None
                     authorized = await self.owner.preview_asset_headers(url)
                     if authorized:
                         headers[url] = authorized
+        if version != self.owner.preview_version:
+            return None
         result = await thumbnail_data_uri(details, href, setting["source"], headers,
                                           private=setting.get("auth") == "aws")
-        if not self.is_mounted or index >= len(self.owner.rows):
+        if not self.is_mounted or version != self.owner.preview_version or index >= len(self.owner.rows):
             return None
         return result if self.owner.rows[index].get("href") == href else None
 
@@ -491,7 +501,7 @@ class StacGraphicInspector(Vertical, can_focus=True):
         if self.busy or not self.page or not self.display or not self.parent.display:
             return
         now=time.monotonic()
-        if now-self.last_capture < .16:
+        if now-self.last_capture < .08:
             return
         self.busy=True
         try:
@@ -504,14 +514,16 @@ class StacGraphicInspector(Vertical, can_focus=True):
             if resized:
                 await self.page.set_viewport_size({"width":size[0],"height":size[1]})
                 self.viewport=size
-            if self._pending_payload is not None:
-                payload=self._pending_payload
-                self._pending_payload=None
-                await self.page.evaluate("(data)=>window.stacSet(data)",payload)
-            dirty=await self.page.evaluate("window.__stacDirty")
+            payload=self._pending_payload
+            self._pending_payload=None
+            dirty=await self.page.evaluate("""data=>{
+                if(data)window.stacSet(data);
+                const dirty=window.__stacDirty;
+                window.__stacDirty=false;
+                return dirty;
+            }""",payload)
             if not dirty and not resized:
                 return
-            await self.page.evaluate("window.__stacDirty=false")
             raw=await self.page.screenshot(type="jpeg",quality=78,timeout=4000)
             digest=hashlib.blake2b(raw,digest_size=16).digest()
             if digest!=self.last_digest:
