@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from .terrain import TerrainTiles, RasterTerrainTiles
 from .terrain_camera import camera_for_view, pan_center, PUBLIC_DEM_MAXZOOM
 from .terrain_runtime import RenderFrameCache
+from .public_terrain import terrain_origin, public_source
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maplibre")
 _session = {}
@@ -53,14 +54,15 @@ _CREATE_MAP_JS = """a => {
               map.on('render',()=>{window.geokitRenderSerial++;});
               map.on('error', e => {
                 if (e.sourceId === 'dem' || e.sourceId === 'relief' ||
-                    /elevation-tiles-prod|tui-terrain[.]invalid/.test(String(e.error || ''))) window.demError = true;
+                    /elevation-tiles-prod|tui-terrain[.]invalid|terrarium/.test(String(e.error || ''))) window.demError = true;
               });
               map.on('style.load',()=>{map.setProjection({type:a.projection});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.terrain) map.setTerrain({source:'dem',exaggeration:a.exaggeration});map.jumpTo(a.camera);window.geokitStyleReady = true;});
             }"""
 
 _CAPTURE_STATE_JS = """() => {
         const terrain = map.getTerrain();
-        const ready = !!terrain && map.isSourceLoaded('dem') && !window.demError;
+        const reliefReady = !map.getSource('relief') || map.isSourceLoaded('relief');
+        const ready = !!terrain && map.isSourceLoaded('dem') && reliefReady && !window.demError;
         const elevation = ready ? map.getCameraTargetElevation()/terrain.exaggeration : null;
         let pan_basis = null, viewport = null;
         if (typeof map.getCanvas === "function" && typeof map.unproject === "function") {
@@ -80,7 +82,7 @@ _CAPTURE_STATE_JS = """() => {
             bearing:typeof map.getBearing === "function" ? map.getBearing() : 0, viewport, pan_basis,
             projection:(map.getProjection()?.type ?? "mercator"), terrain:!!terrain, ready,
             render_serial:window.geokitRenderSerial ?? 0,
-            settled:map.areTilesLoaded() && !map.isMoving(), dem_error:!!window.demError, elevation:Number.isFinite(elevation) ? elevation : null};
+            settled:map.areTilesLoaded() && !map.isMoving() && (!terrain || ready), dem_error:!!window.demError, elevation:Number.isFinite(elevation) ? elevation : null};
     }"""
 
 _NEXT_PAINT_JS = """() => new Promise(resolve => {
@@ -226,8 +228,10 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     try:
         browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
         page = browser.new_page(viewport=size)
+        origin = terrain_origin()
         _session.update(playwright=p,browser=browser,page=page,texture=texture,
                         dem=dem,dem_path=dem_path,resolution=resolution,frames=RenderFrameCache(),**scene)
+        page.goto(origin + "/")
         if dem is not None or dem_path is not None:
             tile_source = RasterTerrainTiles(dem_path, resolution) if dem_path else TerrainTiles(dem, info)
             def serve_dem(route):
@@ -242,8 +246,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                           "encoding":"terrarium","tileSize":256,"maxzoom":tile_source.maxzoom,
                           "bounds":tile_source.bounds}
         else:
-            dem_source = {"type":"raster-dem","tiles":["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-                          "encoding":"terrarium","tileSize":256,"maxzoom":PUBLIC_DEM_MAXZOOM.get(resolution,14)}
+            dem_source = public_source(origin, PUBLIC_DEM_MAXZOOM.get(resolution,14))
 
         if True:
             # Deterministic decorative starfield behind the transparent globe canvas.

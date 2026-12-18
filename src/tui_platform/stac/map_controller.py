@@ -434,6 +434,11 @@ class StacMapController:
                 pass
             scale = min(16, 1200/max(1,w*ratio), 900/h)
             size = (max(1,round(w*ratio*scale)), max(1,round(h*scale)))
+            # Keep the existing graphical compass and zoom slider untouched;
+            # place the left action rail below their actual rendered height.
+            from .nav_graphic import HEIGHT, OFFSET
+            nav_rows = math.ceil((HEIGHT + OFFSET[1]) * h / max(1, size[1]))
+            self.query_one(StacMapMenus).styles.offset = (0, max(0, min(nav_rows, h - 12)))
             geometry = self._selection_geometry()
             layers = [layer for layer in self._preview_layers if layer.get("visible", True)]
             scene = None
@@ -490,6 +495,9 @@ class StacMapController:
             if image.info.get("camera_center") is not None:
                 self.map_center = image.info["camera_center"]
                 self.map_zoom = image.info["camera_zoom"]
+                if self.map_mode == "3D" and "camera_percent" in image.info:
+                    self.map_percent = max(1, min(100, round(image.info["camera_percent"])))
+                    self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
                 self.map_fit = False
             self._map_scene = scene
             if scene is not None:
@@ -499,8 +507,55 @@ class StacMapController:
             self._map_base_image = image
             self.aoi_grid = image.info.get("aoi_grid")
             self._paint_aoi()
-            status.update("Footprint fallback: " + image.info["render_error"] if image.info.get("render_error") else f"STAC footprints: {len(geometry['features'])} · {self.map_mode} · {self.map_percent}%")
+            self._update_map_render_status(status, image, len(geometry["features"]))
+            camera = image.info.get("terrain_camera")
+            if camera and not camera["settled"]:
+                self.run_worker(self._refine_3d_map(generation, camera, len(geometry["features"])),
+                                group="stac-terrain-refine", exclusive=True, exit_on_error=False)
         except Exception as exc:
             if generation is None or generation == self._map_render_generation:
                 status.update("Map unavailable: " + type(exc).__name__ + ": " + str(exc)[:160])
 
+
+
+    def _update_map_render_status(self, status, image, count):
+        camera = image.info.get("terrain_camera")
+        if image.info.get("render_error"):
+            status.update("Footprint fallback: " + image.info["render_error"])
+        elif camera:
+            if not camera["terrain"]:
+                relief = "Globe overview"
+            elif camera["dem_error"]:
+                relief = "DEM incomplete"
+            elif not camera["ready"]:
+                relief = "Loading DEM"
+            else:
+                relief = "Measured terrain"
+                if camera["elevation"] is not None:
+                    relief += f" · {camera['elevation']:.0f} m"
+            status.update(f"STAC · {count} footprints · 3D · {self.map_percent}% (z{camera['zoom']:.1f}) · {relief}")
+        else:
+            status.update(f"STAC footprints: {count} · {self.map_mode} · {self.map_percent}%")
+
+    async def _refine_3d_map(self, generation, camera, count):
+        from .map import refresh_capture
+        def current():
+            return (self.is_mounted and self.display and self.map_mode == "3D"
+                    and self.query_one("#stac-map").display
+                    and generation == getattr(self, "_map_render_generation", None))
+        for delay in (.25, .6, 1.3, 2.5, 4., 6.):
+            if camera["settled"] or not current():
+                return
+            await asyncio.sleep(delay)
+            if not current():
+                return
+            try:
+                newer = await asyncio.to_thread(refresh_capture, camera["frame_id"])
+            except Exception:
+                return
+            if newer is None or not current():
+                return
+            camera = newer.info["terrain_camera"]
+            self._map_base_image = newer
+            self._paint_aoi()
+            self._update_map_render_status(self.query_one("#stac-status", Static), newer, count)

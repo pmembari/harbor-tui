@@ -11,6 +11,17 @@ class StacMapMenus(Horizontal):
 
     def on_mount(self):
         self.open_group = None
+        # App-wide Button styling can outrank local CSS. Guarantee enough
+        # drawable cells after borders/padding, even under the global theme.
+        for button in self.query("#stac-menu-rail Button"):
+            button.styles.width = 8
+            button.styles.min_width = 8
+            button.styles.padding = 0
+            button.styles.line_pad = 0
+            button.styles.text_overflow = "ellipsis"
+        for button in self.query(".stac-flyout Button"):
+            button.styles.line_pad = 0
+            button.styles.text_overflow = "ellipsis"
         self.close_menu(restore_focus=False)
 
     def set_group(self, group):
@@ -18,7 +29,7 @@ class StacMapMenus(Horizontal):
             self.close_menu()
             return
         self.open_group = group
-        self.styles.width = 32
+        self.styles.width = 34
         for key, _, _ in self.GROUPS:
             self.query_one("#stac-menu-" + key).display = key == group
             self.query_one("#stac-trigger-" + key, Button).set_class(key == group, "active")
@@ -26,7 +37,7 @@ class StacMapMenus(Horizontal):
     def close_menu(self, *, restore_focus=True):
         previous = getattr(self, "open_group", None)
         self.open_group = None
-        self.styles.width = 6
+        self.styles.width = 8
         for key, _, _ in self.GROUPS:
             self.query_one("#stac-menu-" + key).display = False
             self.query_one("#stac-trigger-" + key, Button).remove_class("active")

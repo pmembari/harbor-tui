@@ -3,6 +3,8 @@ import math
 import atexit
 from concurrent.futures import ThreadPoolExecutor
 from ..aws import maplibre_view
+from ..aws.public_terrain import terrain_origin, public_source
+from ..aws.terrain_camera import stac_terrain_camera
 
 
 def footprints(doc):
@@ -61,10 +63,13 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stac-maplibre")
 _session = None
 _loaded_textures = set()
+_frame_sequence = 0
+_frame_state = None
 
 
 def _close():
-    global _session
+    global _session, _frame_state
+    _frame_state = None
     _loaded_textures.clear()
     if _session:
         driver, browser, _ = _session
@@ -95,37 +100,47 @@ def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch
 
 
 _INIT = """a => {
+ window.demError=false;
+ window.geokitRenderSerial=0;
+ window.stacReady=false;
  window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,
-   center:a.center,zoom:a.zoom,bearing:a.bearing,pitch:a.pitch,minZoom:-2,style:{version:8,sources:{
-    dem:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],tileSize:256,maxzoom:14,encoding:'terrarium'},
+   ...a.camera,minZoom:-2,maxPitch:75,maxTileCacheSize:128,maxTileCacheZoomLevels:5,fadeDuration:0,
+   canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
+    dem:a.dem,relief:a.dem,
     osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors'},
     foot:{type:'geojson',data:{type:'FeatureCollection',features:[]}}},
-    layers:[{id:'osm',type:'raster',source:'osm'},
+    layers:[{id:'osm',type:'raster',source:'osm',paint:{'raster-fade-duration':0}},
+    {id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,
+      paint:{'hillshade-exaggeration':0.65,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff',
+      'hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}},
     {id:'fill',type:'fill',source:'foot',filter:['==','$type','Polygon'],paint:{'fill-color':'#00d9ff','fill-opacity':0.15}},
     {id:'line',type:'line',source:'foot',filter:['in','$type','Polygon','LineString'],paint:{'line-color':'#00d9ff','line-width':2}},
     {id:'point',type:'circle',source:'foot',filter:['==','$type','Point'],paint:{'circle-color':'#ffce54','circle-radius':5}}]}});
  window.stacTextures=new Map();
- map.once('style.load',()=>{window.stacReady=true;});
+ map.on('render',()=>{window.geokitRenderSerial++;});
+ map.on('error',e=>{if(e.sourceId==='dem'||e.sourceId==='relief'||String(e.error||'').includes('terrarium'))window.demError=true;});
+ map.once('style.load',()=>{
+   map.setProjection({type:a.projection});
+   if(a.terrain)map.setTerrain({source:'dem',exaggeration:a.height});
+   map.jumpTo(a.camera);
+   window.stacReady=true;
+ });
 }"""
 
 
 _UPDATE = """a => {
- const key=JSON.stringify([a.center,a.zoom,a.bearing,a.pitch,a.fraction,a.height]);
- const cameraChanged=key!==window.cameraKey || a.fit || a.resized;
+ const key=JSON.stringify([a.camera,a.projection,a.terrain,a.height]);
+ const cameraChanged=key!==window.cameraKey || a.resized;
  map.getSource('foot').setData(a.data);
  if(cameraChanged){
-   map.jumpTo({center:a.center,zoom:a.zoom,bearing:a.bearing,pitch:a.pitch});
-   if(a.fit && a.data.features.length){
-     const bounds=new maplibregl.LngLatBounds();
-     function walk(c){if(!Array.isArray(c))return;if(typeof c[0]==='number'&&typeof c[1]==='number')bounds.extend([c[0],Math.max(-85.05112878,Math.min(85.05112878,c[1]))]);else c.forEach(walk);}
-     a.data.features.forEach(f=>walk(f.geometry.coordinates));
-     if(!bounds.isEmpty())map.fitBounds(bounds,{padding:24,maxZoom:17,duration:0});
-   }
-   window.baseZoom=map.getZoom();
-   map.jumpTo({zoom:Math.max(-2,window.baseZoom+Math.log2(a.fraction))});
-   if(!map.getTerrain() || window.height!==a.height){
-     map.setTerrain({source:'dem',exaggeration:a.height});window.height=a.height;
-   }
+   window.demError=false;
+   const terrain=map.getTerrain();
+   if(!a.terrain && terrain)map.setTerrain(null);
+   if((map.getProjection()?.type ?? 'mercator')!==a.projection)map.setProjection({type:a.projection});
+   if(a.terrain && (!terrain || terrain.exaggeration!==a.height))map.setTerrain({source:'dem',exaggeration:a.height});
+   map.jumpTo(a.camera);
+   map.setLayoutProperty('terrain-relief','visibility',a.terrain?'visible':'none');
+   window.cameraKey=key;
  }
  const ids=new Set(a.textures.map(t=>t.id));
  let changed=false;
@@ -147,23 +162,24 @@ _UPDATE = """a => {
    if(a.position==='below')map.moveLayer('osm','fill');
    for(const t of a.textures)map.moveLayer(t.id,'fill');
    if(a.position==='above')map.moveLayer('osm','fill');
+   map.moveLayer('terrain-relief','fill');
    window.layerOrder=order;
  }
- const c=map.getCenter();
- window.cameraKey=JSON.stringify([[c.lng,c.lat],window.baseZoom,a.bearing,a.pitch,a.fraction,a.height]);
- return {wait:cameraChanged||changed,center:[c.lng,c.lat],zoom:window.baseZoom};
+ return {wait:cameraChanged||changed};
 }"""
 
 
 def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
             pitch=55, exaggeration=2, aoi=None, texture=None, basemap_position="below",
             basemap_opacity=1.0):
-    global _session
-    from io import BytesIO
-    from PIL import Image
+    global _session, _frame_sequence, _frame_state
+    camera, projection, percent = stac_terrain_camera(
+        coordinates(data), size, fraction * 100, pitch, bearing, center, fit)
+    terrain = projection == "mercator"
+    origin = terrain_origin()
     if _session is None:
         maplibre_view.ensure_runtime()
-    from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+    from playwright.sync_api import sync_playwright
     try:
         if _session is None:
             driver = sync_playwright().start()
@@ -171,10 +187,12 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
             try:
                 browser = driver.chromium.launch(headless=True, args=["--enable-webgl","--ignore-gpu-blocklist"])
                 page = browser.new_page(viewport={"width":size[0],"height":size[1]})
+                page.goto(origin + "/")
                 page.set_content('<style>body{margin:0;background:#050914}#map{width:100vw;height:100vh}</style><div id="map"></div>')
                 page.add_style_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css")
                 page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
-                page.evaluate(_INIT, {"center":center,"zoom":zoom,"bearing":bearing,"pitch":pitch})
+                page.evaluate(_INIT, {"camera":camera,"projection":projection,"terrain":terrain,
+                                     "height":exaggeration,"dem":public_source(origin)})
                 page.wait_for_function("window.stacReady",timeout=15000)
                 _session = (driver,browser,page)
             except Exception:
@@ -191,28 +209,46 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
         if isinstance(textures, dict):
             textures = [{**textures, "id":"stac-raster", "opacity":textures.get("opacity", .8)}]
         payload = [t if t["id"] not in _loaded_textures else {"id":t["id"], "opacity":t["opacity"]} for t in textures]
-        state = page.evaluate(_UPDATE, {"data":data,"center":center,"zoom":zoom,
-            "bearing":bearing,"pitch":pitch,"fraction":fraction,"height":exaggeration,
-            "fit":fit,"resized":resized,"textures":payload,
+        page.evaluate(_UPDATE, {"data":data,"camera":camera,"projection":projection,
+            "terrain":terrain,"height":exaggeration,"resized":resized,"textures":payload,
             "position":basemap_position,"opacity":basemap_opacity})
         _loaded_textures.clear()
         _loaded_textures.update(t["id"] for t in textures)
-        # Selection-only updates never wait on remote tile completion.
-        if state["wait"]:
-            try:
-                page.wait_for_function("map.areTilesLoaded() && map.loaded()",timeout=1800)
-            except PlaywrightTimeout:
-                pass
-        page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
-        image = Image.open(BytesIO(page.screenshot())).convert("RGB")
-        image.info["camera_center"]=state["center"]
-        image.info["camera_zoom"]=state["zoom"]
-        if not page.evaluate("Boolean(map.getTerrain() && map.isSourceLoaded('dem') && Number.isFinite(map.queryTerrainElevation(map.getCenter())))"):
-            image.info["render_error"]="DEM still loading or unavailable at map center"
-        return image
+        _frame_sequence += 1
+        _frame_state = (_frame_sequence, percent, projection)
+        page.evaluate(maplibre_view._NEXT_PAINT_JS)
+        return _capture_frame(page, *_frame_state)
     except Exception:
         _close()
         raise
+
+
+def _capture_frame(page, frame_id, percent, projection):
+    from io import BytesIO
+    from PIL import Image
+    import base64
+    state = page.evaluate(maplibre_view._CAPTURE_STATE_JS)
+    try:
+        raw = base64.b64decode(page.evaluate(maplibre_view._CANVAS_JPEG_JS), validate=True) if projection == "mercator" else page.screenshot(type="jpeg", quality=82)
+    except Exception:
+        raw = page.screenshot(type="jpeg", quality=82)
+    image = Image.open(BytesIO(raw)).convert("RGB")
+    state.update(frame_id=frame_id, percent=percent)
+    image.info.update(camera_center=state["center"], camera_zoom=state["zoom"],
+                      camera_percent=percent, terrain_camera=state)
+    return image
+
+
+def refresh_capture(frame_id):
+    """Refine the displayed camera without queuing a fresh navigation render."""
+    return _executor.submit(_refresh_capture, frame_id).result()
+
+
+def _refresh_capture(frame_id):
+    if not _session or not _frame_state or _frame_state[0] != frame_id:
+        return None
+    return _capture_frame(_session[2], *_frame_state)
+
 
 
 def coordinates(data):

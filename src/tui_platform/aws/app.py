@@ -684,7 +684,7 @@ class GeoKitMenu(Horizontal):
     GeoKitMenu .geokit-categories { width: 2fr; }
     GeoKitMenu .geokit-entries { width: 3fr; border-left: solid #405360; }
     GeoKitMenu Button { width: 100%; min-width: 7; height: 3;
-        background: #202a34; color: #e9f1f5; border: none; padding: 0 1; }
+        background: #202a34; color: #e9f1f5; border: none; padding: 0 1; line-pad: 0; text-overflow: ellipsis; }
     GeoKitMenu Button.active, GeoKitMenu Button:hover, GeoKitMenu Button:focus {
         background: #164e63; color: #5eead4; }
     """
@@ -695,6 +695,11 @@ class GeoKitMenu(Horizontal):
         with VerticalScroll(classes="geokit-entries"):
             for i in range(10):
                 yield Button("", id=f"geokit-entry-{i}")
+
+    def on_mount(self):
+        for button in self.query(Button):
+            button.styles.line_pad = 0
+            button.styles.text_overflow = "ellipsis"
 
     def open(self, groups, anchor):
         self.groups, self.anchor = groups, anchor
@@ -1701,6 +1706,7 @@ class AwsBrowser(App):
         self.raster_result = None
         for widget in self.query("#native-kitty, #native-sixel"):
             widget.image = None
+            widget._geokit_source_image = None
             widget.display = False
         self.query_one("#raster-inspector", Vertical).display = False
         self.query_one("#gis-sidebar").display = False
@@ -1775,11 +1781,25 @@ class AwsBrowser(App):
             widget.styles.height = fit_h
             widget.styles.margin = (geometry[2],0,0,0)
             widget._geokit_geometry = geometry
+        import math
+        from ..stac.nav_graphic import compose
+        ctx = self.raster_context or {}
+        camera = image.info.get("terrain_camera")
+        percent = round(camera["percent"]) if camera else round(1 + 99 * math.log2(max(1, min(64, ctx.get("zoom", 1)))) / 6)
         digest = image.info.get("terrain_frame_digest")
-        if widget.image is not image and (digest is None or widget.image is None
-                or getattr(widget,"_geokit_frame_digest",None) != digest):
-            widget.image = image
-        widget._geokit_frame_digest = digest
+        # Artwork is composited only into the presentation copy. Keep the
+        # raw frame/camera and existing click/drag/zoom behavior unchanged.
+        display_key = (digest if digest is not None else id(image), percent, geometry)
+        if widget.image is None or getattr(widget, "_geokit_display_key", None) != display_key:
+            from PIL import Image
+            display = image
+            target = viewport_pixels((fit_w, fit_h), (cell_w, cell_h))
+            if image.width < target[0] or image.height < target[1]:
+                display = image.resize(target, Image.Resampling.NEAREST)
+                display.info = image.info.copy()
+            widget.image = compose(display, percent)
+            widget._geokit_display_key = display_key
+            widget._geokit_source_image = image if digest is None else None
 
     def _present_terrain_frame(self, ctx, image):
         """Touch only the map widget; no 2D raster blend, table or legend work."""
@@ -1876,6 +1896,7 @@ class AwsBrowser(App):
                 self._set_native_raster_frame(widget, image)
             else:
                 widget.image = None
+                widget._geokit_source_image = None
         if pointer_only:
             return
         if ctx.get("dem_path") and ctx.get("_terrain_result") is not result and mode != "classic":
@@ -2342,7 +2363,7 @@ class AwsBrowser(App):
             # analysis. It is never used for 3D displacement: MapLibre loads
             # geographically visible native DEM tiles at its actual camera zoom.
             dem = None
-            source = "Terrarium (mixed-source)" if public else provider
+            source = "Terrarium (mixed-resolution, cached)" if public else provider
             if mode != "3D" or surface != "Raster":
                 if mode == "3D":
                     width, h = viewport
@@ -2377,7 +2398,7 @@ class AwsBrowser(App):
                 image = render(info, pixels, colors, reference, pitch, azimuth, opacity,
                                offset, center, viewport, vectors, exaggeration=height,
                                dem_path=None if public else path, resolution=resolution, fit=fit)
-                return image, None, None, "Terrarium (mixed-source)" if public else provider
+                return image, None, None, "Terrarium (mixed-resolution, cached)" if public else provider
             lo, hi, coverage = elevation_range(dem)
             slope, aspect, shade, _, _ = terrain_metrics(dem, info)
             if surface == "Raster":
@@ -2438,7 +2459,7 @@ class AwsBrowser(App):
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
             if ctx.get("_terrain_status_text") != status:
                 self.query_one("#terrain-status", Static).update(status)
-                self.query_one("#map-pointer", Static).update(f"Terrain · {first_frame_ms:.0f} ms · {camera['percent']:.1f}%" if mode == "3D" else "Terrain · 2D")
+                self.query_one("#map-pointer", Static).update(f"Terrain · {first_frame_ms:.0f} ms · {camera['percent']:.1f}% · {relief}" if mode == "3D" else "Terrain · 2D")
                 ctx["_terrain_status_text"] = status
             self._present_terrain_frame(ctx, image)
         if not current():

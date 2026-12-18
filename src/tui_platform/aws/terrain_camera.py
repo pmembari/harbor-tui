@@ -69,3 +69,31 @@ def pan_from_frame(center, frame, dx, dy):
     lon = center[0] + dx*basis[0][0] + dy*basis[1][0]
     lat = center[1] + dx*basis[0][1] + dy*basis[1][1]
     return [(lon+180)%360-180, max(-85.05112878,min(85.05112878,lat))]
+
+
+def stac_terrain_camera(points, viewport, percent, pitch, bearing, center, fit=False):
+    """Use GeoKit's globe-to-detail scale for STAC's 3D view only.
+
+    The caller retains its existing zoom slider/buttons and 2D zoom behavior.
+    A dateline-crossing footprint is fitted to its shorter longitude interval.
+    """
+    cap = 85.05112878
+    points = [(float(x), max(-cap, min(cap, float(y)))) for x, y in points
+              if math.isfinite(x) and math.isfinite(y)]
+    if points:
+        lons, lats = zip(*points)
+        full_world = max(lons)-min(lons) >= 359.9 and max(lats)-min(lats) >= 170
+        if full_world:
+            left, right = -180., 180.
+        else:
+            anchor = lons[0]
+            unwrapped = [anchor + (x-anchor+180)%360-180 for x in lons]
+            left, right = min(unwrapped), max(unwrapped)
+        bottom, top = min(lats), max(lats)
+    else:
+        left, bottom, right, top = -180., -cap, 180., cap
+    def mercator_y(lat):
+        return WORLD/(2*math.pi)*math.asinh(math.tan(math.radians(lat)))
+    projected = (left*WORLD/360, mercator_y(bottom), right*WORLD/360, mercator_y(top))
+    return camera_for_view((left,bottom,right,top), projected, viewport, percent,
+                           "earth", pitch, bearing, center, 1, fit)
