@@ -46,6 +46,7 @@ def _prune_cache(root, current):
         pass
 
 def _child(connection, bucket, key, destination, local_path=None):
+    stage = "initializing raster loader"
     try:
         import boto3
         from .service import Cloud
@@ -55,6 +56,7 @@ def _child(connection, bucket, key, destination, local_path=None):
                                 aws_session_token=token, region_name=region)
         cloud = Cloud(region=region, endpoint=endpoint, session=session)
         # Validate remote identity with HEAD, but avoid GET on a cache hit.
+        stage = "reading object metadata"
         meta = cloud.request("head_object", Bucket=bucket, Key=key)
         identity = [region, endpoint, access, bucket, key, meta.get("ETag"),
                     meta.get("VersionId"), meta["ContentLength"]]
@@ -66,6 +68,7 @@ def _child(connection, bucket, key, destination, local_path=None):
         directory = root / digest
         directory.mkdir(mode=0o700, exist_ok=True)
         cached = directory / (Path(key).stem + "_rendered.tif")
+        stage = "opening local cache and importing Rasterio"
         import rasterio
         from rasterio.shutil import copy as rio_copy
         fetched = 0
@@ -80,10 +83,12 @@ def _child(connection, bucket, key, destination, local_path=None):
             with tempfile.TemporaryDirectory(prefix="cog-", dir=directory) as work:
                 original = Path(work) / "source.tif"
                 output = Path(work) / "output.tif"
+                stage = "downloading original raster"
                 cloud.download(bucket, key, str(original))
                 fetched = original.stat().st_size
                 if fetched != meta["ContentLength"]:
                     raise ValueError("Incomplete raster download")
+                stage = "building local COG"
                 with rasterio.Env(GDAL_CACHEMAX=128*1024**2, GDAL_NUM_THREADS="1"):
                     rio_copy(str(original), str(output), driver="COG",
                              COMPRESS="DEFLATE", BLOCKSIZE=512,
@@ -92,6 +97,7 @@ def _child(connection, bucket, key, destination, local_path=None):
                     if src.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") != "COG":
                         raise ValueError("COG conversion failed")
                 os.replace(output, cached)
+        stage = "finalizing cached raster"
         if local_path:
             shutil.copyfile(cached, local_path)
             scene = ("local", local_path)
@@ -102,7 +108,7 @@ def _child(connection, bucket, key, destination, local_path=None):
             pickle.dump((True, scene, fetched), stream, protocol=5)
     except Exception as exc:
         with open(destination, "wb") as stream:
-            pickle.dump((False, type(exc).__name__, 0), stream)
+            pickle.dump((False, f"{stage}: {type(exc).__name__}", 0), stream)
 
 
 async def load_isolated(cloud, bucket, key, stopped, local_path=None):

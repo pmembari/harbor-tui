@@ -26,7 +26,7 @@ class MapLayoutTests(unittest.TestCase):
         self.assertIn("#stac-left { layer: base; width: 1fr;", self.stac)
 
     def test_compact_menu_keeps_dispatch_and_focus(self):
-        self.assertIn("#geokit-menu Button { width: 100%; min-width: 7; height: 2;", self.aws)
+        self.assertIn("GeoKitMenu Button { width: 100%; min-width: 7; height: 2;", self.aws)
         self.assertIn('self.app.schedule_control(command)', self.aws)
         self.assertIn('self.app.close_geokit_menu()', self.aws)
         for source in (self.aws, self.stac):

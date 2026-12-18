@@ -129,6 +129,26 @@ def _shutdown():
         pass
 
 
+def installed_chromium():
+    import shutil
+    return tuple(dict.fromkeys(path for name in (
+        "chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "google-chrome-beta"
+    ) if (path := shutil.which(name))))
+
+
+def launch_map_browser(driver):
+    options = dict(headless=True, args=["--enable-webgl", "--ignore-gpu-blocklist"])
+    try:
+        return driver.chromium.launch(**options)
+    except Exception as bundled_error:
+        for path in installed_chromium():
+            try:
+                return driver.chromium.launch(executable_path=path, **options)
+            except Exception:
+                continue
+        raise bundled_error
+
+
 _install_lock = Lock()
 
 def ensure_runtime():
@@ -150,7 +170,7 @@ def ensure_runtime():
         from pathlib import Path
         with sync_playwright() as p:
             present = Path(p.chromium.executable_path).is_file()
-        if not present:
+        if not present and not installed_chromium():
             install("playwright", "install", "chromium")
 
 def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None, vectors=None, exaggeration=2, dem=None, *, dem_path=None, resolution="Adaptive", fit=False, preview=False):
@@ -233,7 +253,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             _close()
     p = sync_playwright().start()
     try:
-        browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
+        browser = launch_map_browser(p)
         page = browser.new_page(viewport=size)
         origin = terrain_origin()
         _session.update(playwright=p,browser=browser,page=page,texture=texture,

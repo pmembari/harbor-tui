@@ -34,6 +34,7 @@ from textual.widgets import Collapsible, Button, DataTable, Footer, Header, Inpu
 
 from ..harbor.support import redact, clipboard_status, plain
 from ..shared.clipboard import copy_text
+from ..shared.runtime_logs import record, record_exception
 
 from .service import Cloud, check_endpoint, printable, profiles
 from . import history
@@ -46,13 +47,20 @@ from ..harbor.support import CopyableInput
 from ..chromium_controls import ChromiumControlStrip
 
 try:
-    from textual_image.widget import TGPImage, SixelImage
-    from textual_image.renderable import Image as AutoRenderable
+    from textual_image.widget import TGPImage
     from textual_image.renderable.tgp import Image as KittyRenderable
+except ImportError as exc:
+    TGPImage = KittyRenderable = None
+    record_exception("S3 graphics", "Kitty widget import", exc)
+try:
+    from textual_image.widget import SixelImage
     from textual_image.renderable.sixel import Image as SixelRenderable
 except ImportError:
-    TGPImage = SixelImage = None
-    AutoRenderable = KittyRenderable = SixelRenderable = None
+    SixelImage = SixelRenderable = None
+try:
+    from textual_image.renderable import Image as AutoRenderable
+except ImportError:
+    AutoRenderable = None
 
 class PercentSlider(Static):
     """Terminal-native draggable percentage control; commit on release."""
@@ -120,7 +128,7 @@ class PercentSlider(Static):
         self.app.run_worker(self.app.raster_action(action), group="raster-controls")
 
 
-if TGPImage is not None:
+if TGPImage is not None or SixelImage is not None:
     class MapInteraction:
         _drag_start = None
         _dragged = False
@@ -209,17 +217,19 @@ if TGPImage is not None:
             event.stop()
             self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
-    class ClickableKitty(MapInteraction, TGPImage, Renderable=KittyRenderable):
-        pass
+    if TGPImage is not None:
+        class ClickableKitty(MapInteraction, TGPImage, Renderable=KittyRenderable):
+            pass
 
-    class ClickableSixel(MapInteraction, SixelImage, Renderable=SixelRenderable):
-        pass
+    if SixelImage is not None:
+        class ClickableSixel(MapInteraction, SixelImage, Renderable=SixelRenderable):
+            pass
 
 
 def native_backend():
     if os.environ.get("TUI_PLATFORM_CLASSIC"):
         return "classic"
-    if TGPImage is not None and (os.environ.get("KITTY_WINDOW_ID") or AutoRenderable is KittyRenderable):
+    if TGPImage is not None and (os.environ.get("KITTY_WINDOW_ID") or os.environ.get("TERM") == "xterm-kitty" or AutoRenderable is KittyRenderable):
         return "kitty"
     if SixelImage is not None and AutoRenderable is SixelRenderable:
         return "sixel"
@@ -677,19 +687,19 @@ class ObjectTable(DataTable):
 class GeoKitMenu(Horizontal):
     """In-place cascading menu. The map stays mounted at the same size."""
     DEFAULT_CSS = """
-    #geokit-menu { position: absolute; layer: geokit-overlay; offset: 0 3;
+    GeoKitMenu { position: absolute; layer: geokit-overlay; offset: 0 3;
         width: 54; max-width: 100%; height: 19; max-height: 85%;
         background: #171d25; border: round #405360; display: none; }
-    #geokit-menu VerticalScroll { height: 1fr; padding: 0 1; }
-    #geokit-menu .geokit-categories { width: 2fr; }
-    #geokit-menu .geokit-entries { width: 3fr; border-left: solid #405360; }
-    #geokit-menu Button { width: 100%; min-width: 7; height: 2; min-height: 2;
+    GeoKitMenu VerticalScroll { height: 1fr; padding: 0 1; }
+    GeoKitMenu .geokit-categories { width: 2fr; }
+    GeoKitMenu .geokit-entries { width: 3fr; border-left: solid #405360; }
+    GeoKitMenu Button { width: 100%; min-width: 7; height: 2; min-height: 2;
         margin: 0; background: transparent; color: #e9f1f5; border: none;
         padding: 0 1; text-overflow: ellipsis; text-align: left;
         content-align: left middle; text-style: none; }
-    #geokit-menu Button.active, #geokit-menu Button:hover, #geokit-menu Button:focus {
+    GeoKitMenu Button.active, GeoKitMenu Button:hover, GeoKitMenu Button:focus {
         border: none; background: #164e63; color: #5eead4; text-style: none; }
-    #geokit-menu Button:disabled { border: none; color: #64748b; background: transparent; }
+    GeoKitMenu Button:disabled { border: none; color: #64748b; background: transparent; }
     """
     def compose(self):
         with VerticalScroll(classes="geokit-categories"):
@@ -698,6 +708,11 @@ class GeoKitMenu(Horizontal):
         with VerticalScroll(classes="geokit-entries"):
             for i in range(10):
                 yield Button("", id=f"geokit-entry-{i}")
+
+    def on_mount(self):
+        self.display = False
+        for button in self.query(Button):
+            button.display = False
 
     def open(self, groups, anchor):
         self.groups, self.anchor = groups, anchor
@@ -1127,6 +1142,7 @@ class AwsBrowser(App):
                             yield RasterCanvas("", id="raster-image", markup=False)
                             if TGPImage is not None:
                                 yield ClickableKitty(id="native-kitty")
+                            if SixelImage is not None:
                                 yield ClickableSixel(id="native-sixel")
                             yield Static("", id="pixel-inspector", markup=False)
             yield GeoKitMenu(id="geokit-menu")
@@ -1311,6 +1327,10 @@ class AwsBrowser(App):
         entry = json.loads(redact(json.dumps(entry, default=str)))
         self.activity.append(entry)
         self.activity = self.activity[-1000:]
+        if outcome != "clicked":
+            level = "ERROR" if outcome in ("failed", "denied", "error") else "WARNING" if outcome in ("warning", "stopped") else "INFO"
+            error_type = fields.get("error_type")
+            record("S3", f"{action}: {outcome}" + (f" ({error_type})" if error_type else ""), level=level)
         from rich.text import Text
         colors = {"succeeded": "green", "denied": "red", "failed": "red", "started": "cyan", "warning": "yellow"}
         line = Text(entry["timestamp"][11:19] + "  ", style="dim")
@@ -2294,7 +2314,13 @@ class AwsBrowser(App):
                         local_path = str(Path(ctx["cache"].local_directory.name) / "original.tif")
                         scene, fetched = await load_isolated(ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], token, local_path)
                     else:
-                        scene, fetched = await load_isolated(ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], token)
+                        try:
+                            scene, fetched = await load_isolated(ctx.get("source_cloud", self.cloud), ctx["bucket"], ctx["key"], token)
+                        except OperationStopped:
+                            raise
+                        except Exception as exc:
+                            record_exception("S3", "Preparing local raster cache; trying bounded range preview", exc)
+                            scene, fetched = None, 0
                     if token.is_set() or ctx is not self.raster_context or generation != self.raster_generation:
                         return
                     ctx["cache"].scene = scene
@@ -2320,16 +2346,21 @@ class AwsBrowser(App):
                 self.log_event("RasterPreview", "stopped")
             return
         except Exception as exc:
+            message = record_exception("S3", "Loading raster preview", exc)
             if generation == self.raster_generation:
-                self.query_one("#raster-status", Static).update(
-                    str(exc) if isinstance(exc, ValueError) else "Raster preview failed; inspect activity log.")
-                self.query_one("#map-pointer", Static).update("Raster failed · see Logs")
+                self.query_one("#raster-status", Static).update(message)
+                self.query_one("#map-pointer", Static).update(f"Raster failed: {type(exc).__name__} · {message[:110]}")
                 self.log_event("RasterPreview", "failed", error_type=type(exc).__name__,
                                error_code=getattr(exc, "code", ""))
             return
         if generation != self.raster_generation or ctx is not self.raster_context:
             return
-        self._render_inline_raster(result)
+        try:
+            self._render_inline_raster(result)
+        except Exception as exc:
+            message = record_exception("S3", "Presenting raster image", exc)
+            self.query_one("#map-pointer", Static).update(f"Raster display failed: {type(exc).__name__} · {message[:100]}")
+            return
         self.call_after_refresh(self._refit_cached_raster, ctx, result)
         self.log_event("RasterPreview", "succeeded", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"], bytes_fetched=result["bytes_fetched"])
@@ -2429,7 +2460,7 @@ class AwsBrowser(App):
             image, lo, hi, source = await asyncio.to_thread(build)
         except Exception as exc:
             if self.terrain_visible() and self.raster_context is ctx and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path:
-                self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
+                self.query_one("#terrain-status", Static).update("Terrain failed: " + record_exception("S3", "Rendering terrain", exc))
                 self.query_one("#map-pointer", Static).update("Terrain failed · Panels › Terrain / DEM")
             return
         first_frame_ms = (time.perf_counter()-submitted_at)*1000

@@ -12,6 +12,8 @@ import hashlib
 import io
 import json
 import time
+import shutil
+from .shared.runtime_logs import record, record_exception
 
 from PIL import Image
 from textual import events
@@ -412,6 +414,26 @@ def kitty_control_cell_limit():
         return 240
 
 
+async def launch_controls_browser(driver):
+    """Prefer Playwright Chromium; fall back to installed Chromium/Chrome."""
+    try:
+        return await driver.chromium.launch(headless=True)
+    except Exception as bundled_error:
+        tried = set()
+        for name in ("chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "google-chrome-beta"):
+            executable = shutil.which(name)
+            if not executable or executable in tried:
+                continue
+            tried.add(executable)
+            try:
+                browser = await driver.chromium.launch(headless=True, executable_path=executable)
+            except Exception:
+                continue
+            record("Chromium controls", "Using installed Chromium-compatible browser")
+            return browser
+        raise bundled_error
+
+
 class ChromiumControlStrip(Horizontal, can_focus=True):
     """Screenshot-backed SVG buttons; post original Textual Button.Pressed messages."""
 
@@ -448,6 +470,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         self._frame_ready = False
         self._capture_failures = 0
         self._kitty_cell_limit = None
+        self._retry_after = 0.0
 
     def compose(self):
         from .aws.app import TGPImage, SixelImage, native_backend
@@ -484,7 +507,7 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
         # Run the same graphical controls on native Kitty and in Docker.
         # If Chromium rendering fails, start()/capture() restore the native
         # Textual actions without removing navigation or keyboard access.
-        if self.started or native_backend() not in ("kitty", "sixel"):
+        if self.started or time.monotonic() < self._retry_after or native_backend() not in ("kitty", "sixel"):
             return
         if self.group == "auto" and not any(self._native_buttons()):
             return
@@ -528,20 +551,24 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             runtime = getattr(self.app, "_chromium_controls_runtime", None)
             if runtime is None:
                 runtime = {"lock": asyncio.Lock(), "driver": None,
-                           "browser": None, "pages": 0, "error": False}
+                           "browser": None, "pages": 0, "retry_after": 0.0}
                 self.app._chromium_controls_runtime = runtime
             self._runtime = runtime
             async with runtime["lock"]:
-                if runtime["error"]:
-                    raise RuntimeError("Chromium controls unavailable")
+                if time.monotonic() < runtime.get("retry_after", 0):
+                    self._retry_after = runtime["retry_after"]
+                    self.started = False
+                    return
                 if runtime["browser"] is None:
                     from playwright.async_api import async_playwright
-                    driver = await async_playwright().start()
+                    driver = None
                     try:
-                        browser = await driver.chromium.launch(headless=True)
+                        driver = await async_playwright().start()
+                        browser = await launch_controls_browser(driver)
                     except Exception:
-                        await driver.stop()
-                        runtime["error"] = True
+                        if driver is not None:
+                            await driver.stop()
+                        runtime["retry_after"] = time.monotonic() + 30
                         raise
                     runtime["driver"] = driver
                     runtime["browser"] = browser
@@ -572,9 +599,12 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
             self.display = True
             self._frame_ready = False
             self.call_after_refresh(self.capture)
-        except Exception:
-            # One failed graphical surface must never break authentication or STAC.
+        except Exception as exc:
+            # Keep keyboard-accessible native actions until graphics recover.
+            record_exception("Chromium controls", "Starting " + self.group + " toolbar", exc)
             self.display = False
+            self._retry_after = time.monotonic() + 30
+            self.started = False
             if self.is_mounted:
                 self._toggle_native(True)
             await self._close_browser()
@@ -648,8 +678,9 @@ class ChromiumControlStrip(Horizontal, can_focus=True):
                 self.display = False
                 if self.is_mounted:
                     self._toggle_native(True)
-                from .runtime_logs import record
-                record("stderr:chromium-controls", type(exc).__name__ + ": " + str(exc)[:160])
+                record_exception("Chromium controls", "Capturing " + self.group + " toolbar", exc)
+                self._retry_after = time.monotonic() + 30
+                self.started = False
                 await self._close_browser()
         finally:
             self.busy = False

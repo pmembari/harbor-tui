@@ -154,7 +154,7 @@ def raster_preview(cloud, bucket, key, width=120, height=80, *,
         import numpy as np
         from rasterio.enums import Resampling
     except ImportError:
-        raise ValueError("Install optional raster support: pip install 'harbor-tui[raster]'") from None
+        raise ValueError("Install optional raster support: pip install 'tui-platform[raster]'") from None
     cache = cache or RasterCache()
     with cache.lock:
         identity = (id(cloud), bucket, key)

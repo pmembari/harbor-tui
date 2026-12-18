@@ -904,7 +904,9 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         try:
             await self.app.open_stac_raster(href, self.auth)
         except Exception as exc:
-            self.query_one("#stac-status", Static).update("GeoKit asset open failed: " + type(exc).__name__)
+            from .shared.runtime_logs import record_exception
+            message = record_exception("STAC", "Opening raster asset in GeoKit", exc)
+            self.query_one("#stac-status", Static).update("GeoKit asset open failed: " + message[:160])
 
     def _populate_item_tree(self, document):
         tree = self.query_one("#stac-item-tree", Tree)

@@ -216,6 +216,7 @@ class StacResultsController:
         self._update_selection_marks(selection_only=True)
         self._zoom_selection(clear=not self.selected_items, fit=False)
 
+    @staticmethod
     def _is_raster_asset(row):
         media = str(row.get("details", {}).get("type", "")).lower()
         return (urlsplit(row["href"]).path.lower().endswith((".tif", ".tiff", ".geotiff"))

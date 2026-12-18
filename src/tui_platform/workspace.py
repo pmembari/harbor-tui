@@ -621,6 +621,9 @@ class PlatformWorkspace(AwsBrowser):
         # Textual replaces sys.stdout/stderr during App.run(); its Print
         # event captures application output without mirroring screen escapes.
         self.begin_capture_print(self, stdout=True, stderr=True)
+        from .aws.app import native_backend
+        from .shared.runtime_logs import record
+        record("Runtime", "Workspace graphics backend: " + native_backend())
         self.harbor_pane = self.query_one(HarborPane)
         surface = self.query_one("#app-view", AppView)
         surface.register_app("aws", self.query_one("#explorer-body"),

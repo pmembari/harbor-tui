@@ -54,8 +54,10 @@ def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pit
         args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi, texture, basemap_position, basemap_opacity, preview)
         return _cached_render(*args)
     except Exception as exc:
+        from ..shared.runtime_logs import record_exception
+        message = record_exception("STAC", "Rendering map", exc)
         image = local_footprint(data, size, zoom, fit, center, fraction)
-        image.info["render_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+        image.info["render_error"] = f"{type(exc).__name__}: {message[:240]}"
         return image
 
 
@@ -194,7 +196,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
             driver = sync_playwright().start()
             browser = None
             try:
-                browser = driver.chromium.launch(headless=True, args=["--enable-webgl","--ignore-gpu-blocklist"])
+                browser = maplibre_view.launch_map_browser(driver)
                 page = browser.new_page(viewport={"width":size[0],"height":size[1]})
                 page.goto(origin + "/")
                 page.set_content('<style>body{margin:0;background:#050914}#map{width:100vw;height:100vh}</style><div id="map"></div>')
