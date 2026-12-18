@@ -129,5 +129,111 @@ class TerrainCameraTests(unittest.TestCase):
             self.assertIs(source.png(z,x,y),png)
 
 
+class MapLibreProjectionTests(unittest.TestCase):
+    def run_browser_script(self, body):
+        """Execute the actual injected JavaScript, not a Python imitation."""
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node unavailable for JavaScript regression tests")
+        from tui_platform.aws.maplibre_view import (
+            _APPLY_CAMERA_JS, _CREATE_MAP_JS, _CAPTURE_STATE_JS,
+        )
+        setup = """
+const assert = require("node:assert/strict");
+global.window = global;
+class MapStub {
+    constructor(options) {
+        this.projection = options.style.projection;
+        this.internalProjection = this.projection?.type ?? "mercator";
+        this.terrain = null;
+        this.events = {};
+        this.calls = [];
+    }
+    getProjection() { return this.projection; }
+    // Reproduce MapLibre 5.16 style.ts: the same-projection early
+    // return can leave the public projection specification undefined.
+    setProjection(value) {
+        if (this.internalProjection === value.type) return;
+        this.calls.push("projection:" + value.type);
+        this.projection = value;
+        this.internalProjection = value.type;
+    }
+    getTerrain() { return this.terrain; }
+    setTerrain(value) {
+        if (value) assert.equal(this.internalProjection, "mercator");
+        this.calls.push(value ? "terrain:on" : "terrain:off");
+        this.terrain = value;
+    }
+    on(event, handler) { this.events[event] = handler; }
+    setSky() {}
+    jumpTo(camera) { this.camera = camera; }
+    setPaintProperty() {}
+    setLayoutProperty() {}
+    getZoom() { return this.camera.zoom; }
+    getPitch() { return this.camera.pitch; }
+    getCenter() { return {toArray: () => this.camera.center}; }
+    isSourceLoaded() { return true; }
+    getCameraTargetElevation() { return 2400; }
+    areTilesLoaded() { return true; }
+    isMoving() { return false; }
+}
+global.maplibregl = {Map: MapStub};
+const local = {projection:"mercator",terrain:true,exaggeration:2,
+    camera:{center:[-72,-13],zoom:10,pitch:60,bearing:0},opacity:0.65};
+const globe = {...local,projection:"globe",terrain:false,
+    camera:{...local.camera,zoom:2,pitch:0}};
+"""
+        script = (setup + "\nconst applyCamera = (" + _APPLY_CAMERA_JS
+                  + ");\nconst createMap = (" + _CREATE_MAP_JS
+                  + ");\nconst captureState = (" + _CAPTURE_STATE_JS + ");\n" + body)
+        result = subprocess.run([node, "-"], input=script, text=True,
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_default_mercator_missing_projection_camera_and_capture(self):
+        self.run_browser_script("""
+global.map = new MapStub({style:{}});
+assert.equal(map.getProjection(), undefined);
+applyCamera(local);
+assert.equal(map.getProjection(), undefined);
+const state = captureState();
+assert.equal(state.projection, "mercator");
+assert.equal(state.terrain, true);
+assert.equal(state.ready, true);
+assert.equal(state.elevation, 1200);
+assert.equal(state.zoom, 10);
+map.projection = null;
+assert.equal(captureState().projection, "mercator");
+applyCamera({...local,camera:{...local.camera,zoom:14}});
+assert.equal(captureState().zoom,14);
+""")
+
+    def test_initial_map_and_round_trip_between_projections(self):
+        self.run_browser_script("""
+createMap(local);
+assert.deepEqual(map.getProjection(), {type:"mercator"});
+map.events["style.load"]();
+assert.equal(captureState().terrain, true);
+map.calls = [];
+applyCamera(globe);
+assert.deepEqual(map.calls, ["terrain:off","projection:globe"]);
+assert.equal(captureState().projection, "globe");
+assert.equal(captureState().terrain, false);
+map.calls = [];
+applyCamera(local);
+assert.deepEqual(map.calls, ["projection:mercator","terrain:on"]);
+assert.equal(captureState().projection, "mercator");
+assert.equal(captureState().terrain, true);
+applyCamera({...local,exaggeration:4});
+assert.equal(captureState().elevation, 600);
+createMap(globe);
+map.events["style.load"]();
+assert.equal(captureState().projection, "globe");
+assert.equal(captureState().terrain, false);
+""")
+
+
 if __name__ == "__main__":
     unittest.main()

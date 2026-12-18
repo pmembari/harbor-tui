@@ -20,6 +20,47 @@ _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maplibre")
 _session = {}
 _frame_ids = count(1)
 
+# MapLibre 5.16 can return no projection specification for its default
+# Mercator projection, even immediately after setProjection({type:"mercator"}).
+# Explicitly initialise the style and interpret missing metadata as Mercator.
+_APPLY_CAMERA_JS = """a => {
+                window.demError = false;
+                const terrain = map.getTerrain();
+                if (!a.terrain && terrain) map.setTerrain(null);
+                if ((map.getProjection()?.type ?? "mercator") !== a.projection) map.setProjection({type:a.projection});
+                if (a.terrain && (!terrain || terrain.exaggeration !== a.exaggeration)) {
+                    map.setTerrain({source:'dem',exaggeration:a.exaggeration});
+                }
+                map.jumpTo(a.camera);
+                map.setPaintProperty('science','raster-opacity',a.opacity);
+                map.setLayoutProperty('terrain-relief','visibility','visible');
+                map.setPaintProperty('terrain-relief','hillshade-exaggeration',0.65);
+                if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
+            }"""
+
+_CREATE_MAP_JS = """a => {
+              window.map = new maplibregl.Map({container:'map',minZoom:-2,maxPitch:75,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
+                satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
+                dem:a.demSource,
+                relief:a.demSource,
+                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}},{id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,layout:{visibility:'visible'},paint:{'hillshade-exaggeration':0.65,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
+              window.demError = false;
+              map.on('error', e => {
+                if (e.sourceId === 'dem' || e.sourceId === 'relief' ||
+                    /elevation-tiles-prod|tui-terrain[.]invalid/.test(String(e.error || ''))) window.demError = true;
+              });
+              map.on('style.load',()=>{map.setProjection({type:a.projection});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.terrain) map.setTerrain({source:'dem',exaggeration:a.exaggeration});map.jumpTo(a.camera);});
+            }"""
+
+_CAPTURE_STATE_JS = """() => {
+        const terrain = map.getTerrain();
+        const ready = !!terrain && map.isSourceLoaded('dem') && !window.demError;
+        const elevation = ready ? map.getCameraTargetElevation()/terrain.exaggeration : null;
+        return {zoom:map.getZoom(), pitch:map.getPitch(), center:map.getCenter().toArray(),
+            projection:(map.getProjection()?.type ?? "mercator"), terrain:!!terrain, ready,
+            settled:map.areTilesLoaded() && !map.isMoving(), dem_error:!!window.demError, elevation:Number.isFinite(elevation) ? elevation : null};
+    }"""
+
 def _close():
     if _session:
         try:
@@ -109,20 +150,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             page = _session["page"]
             if page.viewport_size != size:
                 page.set_viewport_size(size)
-            page.evaluate("""a => {
-                window.demError = false;
-                const terrain = map.getTerrain();
-                if (!a.terrain && terrain) map.setTerrain(null);
-                if (map.getProjection().type !== a.projection) map.setProjection({type:a.projection});
-                if (a.terrain && (!terrain || terrain.exaggeration !== a.exaggeration)) {
-                    map.setTerrain({source:'dem',exaggeration:a.exaggeration});
-                }
-                map.jumpTo(a.camera);
-                map.setPaintProperty('science','raster-opacity',a.opacity);
-                map.setLayoutProperty('terrain-relief','visibility','visible');
-                map.setPaintProperty('terrain-relief','hillshade-exaggeration',0.65);
-                if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
-            }""", {"camera":camera,"projection":projection,"terrain":terrain_enabled,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
+            page.evaluate(_APPLY_CAMERA_JS, {"camera":camera,"projection":projection,"terrain":terrain_enabled,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
             _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             _sync_vectors(page, vectors)
@@ -182,19 +210,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             sky_uri = base64.b64encode(background.getvalue()).decode()
             page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+sky_uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
-            page.evaluate("""a => {
-              window.map = new maplibregl.Map({container:'map',minZoom:-2,maxPitch:75,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,sources:{
-                satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
-                dem:a.demSource,
-                relief:a.demSource,
-                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}},{id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,layout:{visibility:'visible'},paint:{'hillshade-exaggeration':0.65,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
-              window.demError = false;
-              map.on('error', e => {
-                if (e.sourceId === 'dem' || e.sourceId === 'relief' ||
-                    /elevation-tiles-prod|tui-terrain[.]invalid/.test(String(e.error || ''))) window.demError = true;
-              });
-              map.on('style.load',()=>{map.setProjection({type:a.projection});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.terrain) map.setTerrain({source:'dem',exaggeration:a.exaggeration});map.jumpTo(a.camera);});
-            }""",{"camera":camera,"projection":projection,"terrain":terrain_enabled,"uri":uri,"corners":corners,"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source})
+            page.evaluate(_CREATE_MAP_JS,{"camera":camera,"projection":projection,"terrain":terrain_enabled,"uri":uri,"corners":corners,"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source})
             page.wait_for_function("window.map && map.isStyleLoaded()",timeout=45000)
             _sync_vectors(page, vectors)
             _session.update(frame_id=frame_id, percent=percent)
@@ -263,14 +279,7 @@ def _capture(page, settle=True, percent=100, frame_id=None):
     image = Image.open(io.BytesIO(page.screenshot(type="jpeg", quality=85, timeout=10000))).convert("RGB")
     # MapLibre 5.16 reports the rendered camera target elevation, not a DEM
     # coverage survey. Avoid inventing a range from the full science raster.
-    state = page.evaluate("""() => {
-        const terrain = map.getTerrain();
-        const ready = !!terrain && map.isSourceLoaded('dem') && !window.demError;
-        const elevation = ready ? map.getCameraTargetElevation()/terrain.exaggeration : null;
-        return {zoom:map.getZoom(), pitch:map.getPitch(), center:map.getCenter().toArray(),
-            projection:map.getProjection().type, terrain:!!terrain, ready,
-            settled:map.areTilesLoaded() && !map.isMoving(), dem_error:!!window.demError, elevation:Number.isFinite(elevation) ? elevation : null};
-    }""")
+    state = page.evaluate(_CAPTURE_STATE_JS)
     state["percent"] = percent
     state["frame_id"] = frame_id
     image.info["terrain_camera"] = state
