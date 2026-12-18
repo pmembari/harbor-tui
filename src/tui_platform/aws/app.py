@@ -20,6 +20,7 @@ from threading import Event
 from .cancellation import invoke, OperationStopped
 from .raster_process import load_isolated
 from .dem_providers import CATALOG, public_dem
+from .terrain_runtime import LatestRenderQueue
 from textual.widgets import Select, Checkbox
 
 from rich.syntax import Syntax
@@ -71,8 +72,10 @@ class PercentSlider(Static):
     @value.setter
     def value(self, value):
         if not self.dragging:
-            self._value = max(self.minimum, min(100, round(float(value))))
-            self.refresh()
+            updated = max(self.minimum, min(100, round(float(value))))
+            if updated != self._value:
+                self._value = updated
+                self.refresh()
 
     def render(self):
         width = max(1, self.content_size.width)
@@ -123,7 +126,18 @@ if TGPImage is not None:
         _vertex = None
 
         def on_mouse_move(self, event):
-            # Native terminal pointer is the fast cursor; never upload an image on hover.
+            # Live 3D drag changes the desired camera, not the current image.
+            # Ordinary hover and 2D AOI behavior remain unchanged.
+            if self._drag_start is not None and self._vertex is None and self.app.terrain_drag_ready():
+                point = (event.screen_x,event.screen_y)
+                previous = self._drag_last
+                dx,dy = point[0]-previous[0],point[1]-previous[1]
+                if dx or dy:
+                    self._dragged = True
+                    self._drag_last = point
+                    self.app.queue_terrain_drag(self, dx, dy)
+                event.stop()
+                return
             self.app.move_aoi_pointer(self, event.x, event.y)
 
         def on_leave(self, event):
@@ -134,6 +148,7 @@ if TGPImage is not None:
                 return
             self._pan_button = event.button == 2
             self._drag_start = (event.screen_x, event.screen_y)
+            self._drag_last = self._drag_start
             self._dragged = False
             self._vertex = None if self._pan_button else self.app.aoi_vertex_at(self, event.x, event.y)
             self.capture_mouse()
@@ -147,11 +162,19 @@ if TGPImage is not None:
             self._drag_start = None
             self.release_mouse()
             dx,dy = event.screen_x-x,event.screen_y-y
-            self._dragged = abs(dx)+abs(dy)>1
-            vertex = self._vertex
-            self._vertex = None
-            if self._dragged and vertex is None:
-                self.app.run_worker(self.app.map_drag(self, dx, dy), group="map-navigation", exclusive=True)
+            vertex, self._vertex = self._vertex, None
+            if vertex is None and self.app.terrain_drag_ready():
+                px,py = self._drag_last
+                dx,dy = event.screen_x-px,event.screen_y-py
+                self._dragged = self._dragged or abs(dx)+abs(dy)>1
+                if dx or dy:
+                    self.app.queue_terrain_drag(self, dx, dy)
+                if self._dragged:
+                    self.app.flush_terrain_navigation()
+            else:
+                self._dragged = abs(dx)+abs(dy)>1
+                if self._dragged and vertex is None:
+                    self.app.run_worker(self.app.map_drag(self, dx, dy), group="map-navigation", exclusive=True)
             event.stop()
 
         def on_click(self, event):
@@ -755,6 +778,8 @@ class AwsBrowser(App):
         self.active_operations = set()
         self.operation_waiters = {}
         self.raster_load_token = None
+        self._terrain_queue = LatestRenderQueue()
+        self._terrain_nav_timer = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -1508,13 +1533,14 @@ class AwsBrowser(App):
             self.query_one("#layer-status", Static).update(PROVIDERS[provider][3] + (" | " + image.info["attribution"] if image.info.get("attribution") else "") + (" | " + date if date else "") + " | Raster opacity " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(result, pointer_only=True)
             if provider == "google" and ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
-                self.run_worker(self.refresh_terrain(ctx,result),group="terrain",exclusive=True)
+                self.request_terrain(ctx, result)
 
     def close_raster(self):
         """Return to the normal metadata pane and invalidate pending preview."""
         if self.raster_load_token is not None:
             self.raster_load_token.set()
         self.raster_generation += 1
+        self.pause_terrain_rendering()
         self.preview_target = None
         self.query_one("#file-inspector", Vertical).display = False
         self.query_one("#pixel-inspector", Static).display = False
@@ -1547,7 +1573,7 @@ class AwsBrowser(App):
     def refit_visible_map(self):
         ctx = self.raster_context
         result = self.raster_result
-        if ctx and result is not None and self.query_one("#raster-map-pane").display:
+        if self.terrain_visible() and ctx and result is not None and self.query_one("#raster-map-pane").display:
             self._refit_cached_raster(ctx, result)
 
     def on_resize(self, event: events.Resize):
@@ -1557,6 +1583,47 @@ class AwsBrowser(App):
     def _refit_cached_raster(self, ctx, result):
         if self.raster_context is ctx and self.raster_result is result:
             self._render_inline_raster(result, pointer_only=True)
+
+    def _set_native_raster_frame(self, widget, image):
+        # Fit the image into the remaining map area using physical cell aspect.
+        pane = self.query_one("#raster-map-pane")
+        available_w = max(1, pane.content_size.width)
+        available_h = max(1, pane.content_size.height - self.query_one("#map-controller").outer_size.height - (self.query_one("#map-pointer").outer_size.height if self.query_one("#map-pointer").display else 0))
+        cell_ratio = 0.5
+        try:
+            import fcntl, termios, struct
+            rows, cols, pxw, pxh = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\x00"*8))
+            if rows and cols and pxw and pxh:
+                cell_ratio = (pxw/cols)/(pxh/rows)
+        except (OSError, ValueError, ImportError):
+            pass
+        aspect = image.width / max(1, image.height)
+        fit_w = min(available_w, max(1, int(available_h*aspect/cell_ratio)))
+        fit_h = min(available_h, max(1, round(fit_w*cell_ratio/aspect)))
+        geometry = (fit_w,fit_h,max(0,(available_h-fit_h)//2))
+        if getattr(widget,"_geokit_geometry",None) != geometry:
+            widget.styles.width = fit_w
+            widget.styles.height = fit_h
+            widget.styles.margin = (geometry[2],0,0,0)
+            widget._geokit_geometry = geometry
+        digest = image.info.get("terrain_frame_digest")
+        if widget.image is not image and (digest is None or widget.image is None
+                or getattr(widget,"_geokit_frame_digest",None) != digest):
+            widget.image = image
+        widget._geokit_frame_digest = digest
+
+    def _present_terrain_frame(self, ctx, image):
+        """Touch only the map widget; no 2D raster blend, table or legend work."""
+        mode = ctx.get("renderer","classic")
+        if mode == "classic":
+            return
+        self.query_one("#raster-image", RasterCanvas).display = False
+        for widget in self.query("#native-kitty, #native-sixel"):
+            active = widget.id == "native-" + mode
+            if widget.display != active:
+                widget.display = active
+            if active:
+                self._set_native_raster_frame(widget, image)
 
     def _render_inline_raster(self, result, pointer_only=False):
         self.raster_result = result
@@ -1578,6 +1645,9 @@ class AwsBrowser(App):
             active = widget.id == "native-" + mode
             widget.display = active
             if active:
+                if ctx.get("_terrain_result") is result and ctx.get("_terrain_image") is not None:
+                    self._set_native_raster_frame(widget, ctx["_terrain_image"])
+                    continue
                 base_key = (id(result["pixels"]), ctx["colormap"], ctx["stretch"])
                 if ctx.get("_pointer_base_key") != base_key:
                     ctx["_pointer_base"] = pixel_image(result["pixels"], ctx["colormap"], ctx["stretch"])
@@ -1634,35 +1704,13 @@ class AwsBrowser(App):
                     draw.line(line, fill="#00d9ff", width=3)
                 for x,y in vertices:
                     draw.ellipse((x-4,y-4,x+4,y+4), fill="#ffffff", outline="#00a0c0", width=2)
-                if ctx.get("_terrain_result") is result:
-                    terrain_image = ctx.get("_terrain_image")
-                    if terrain_image is not None:
-                        image = terrain_image
-                # Fit the image into the remaining map area using physical cell aspect.
-                pane = self.query_one("#raster-map-pane")
-                available_w = max(1, pane.content_size.width)
-                available_h = max(1, pane.content_size.height - self.query_one("#map-controller").outer_size.height - (self.query_one("#map-pointer").outer_size.height if self.query_one("#map-pointer").display else 0))
-                cell_ratio = 0.5
-                try:
-                    import fcntl, termios, struct
-                    rows, cols, pxw, pxh = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\x00"*8))
-                    if rows and cols and pxw and pxh:
-                        cell_ratio = (pxw/cols)/(pxh/rows)
-                except (OSError, ValueError, ImportError):
-                    pass
-                aspect = image.width / max(1, image.height)
-                fit_w = min(available_w, max(1, int(available_h*aspect/cell_ratio)))
-                fit_h = min(available_h, max(1, round(fit_w*cell_ratio/aspect)))
-                widget.styles.width = fit_w
-                widget.styles.height = fit_h
-                widget.styles.margin = (max(0, (available_h-fit_h)//2), 0, 0, 0)
-                widget.image = image
+                self._set_native_raster_frame(widget, image)
             else:
                 widget.image = None
         if pointer_only:
             return
         if ctx.get("dem_path") and ctx.get("_terrain_result") is not result and mode != "classic":
-            self.run_worker(self.refresh_terrain(ctx, result), group="terrain", exclusive=True)
+            self.request_terrain(ctx, result)
         if ctx.get("osm") and ctx.get("_osm_result") is not result and mode != "classic":
             self.run_worker(self.load_xyz_layer(ctx, result), group="xyz-layer", exclusive=True)
         self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
@@ -1689,6 +1737,78 @@ class AwsBrowser(App):
             f"Visible bounds: {', '.join(f'{v:.4g}' for v in info['bounds'])}")
         self.query_one("#raster-pixel", Static).update("Wheel: zoom | Drag: pan | Click: inspect or add AOI vertex")
 
+    def terrain_visible(self):
+        platform = getattr(self,"active_platform","aws")
+        return platform == "aws" or (platform == "stac" and getattr(self,"stac_raster_open",False))
+
+    def terrain_drag_ready(self):
+        ctx = self.raster_context
+        return bool(ctx and ctx.get("dem_path") and ctx.get("terrain_mode") == "3D"
+                    and ctx.get("_terrain_result") is self.raster_result and ctx.get("_terrain_camera"))
+
+    def queue_terrain_drag(self, widget, dx, dy):
+        if not self.terrain_drag_ready():
+            return
+        from .terrain_camera import pan_from_frame
+        ctx = self.raster_context
+        w,h = widget.content_size
+        if not w or not h:
+            return
+        camera = ctx["_terrain_camera"]
+        center = ctx.get("globe_center") or camera["center"]
+        ctx.pop("terrain_fit", None)
+        ctx["globe_center"] = tuple(pan_from_frame(center,camera,dx/w,dy/h))
+        self._terrain_navigation_changed(ctx)
+
+    def _terrain_navigation_changed(self, ctx):
+        # Mark old frames obsolete immediately, even before the throttle fires.
+        ctx["_terrain_revision"] = ctx.get("_terrain_revision",0)+1
+        ctx["_terrain_navigation_active"] = True
+        if self._terrain_nav_timer is None:
+            self._terrain_nav_timer = self.set_timer(.045,self.flush_terrain_navigation)
+
+    def flush_terrain_navigation(self):
+        if self._terrain_nav_timer is None:
+            return
+        self._terrain_nav_timer.stop()
+        self._terrain_nav_timer = None
+        ctx = self.raster_context
+        if ctx and self.raster_result is not None and ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+            self.request_terrain(ctx,self.raster_result,navigation=True)
+
+    def pause_terrain_rendering(self):
+        """No queued renders or frame publication while another view is active."""
+        self._terrain_queue.clear()
+        if self._terrain_nav_timer is not None:
+            self._terrain_nav_timer.stop()
+            self._terrain_nav_timer = None
+        ctx = self.raster_context
+        if ctx and ctx.get("dem_path"):
+            ctx["_terrain_revision"] = ctx.get("_terrain_revision",0)+1
+            ctx["_terrain_needs_refresh"] = True
+            ctx["_terrain_navigation_active"] = False
+
+    def resume_terrain_rendering(self):
+        ctx = self.raster_context
+        if self.terrain_visible() and ctx and ctx.get("_terrain_needs_refresh") and self.raster_result is not None:
+            self.request_terrain(ctx,self.raster_result)
+
+    def request_terrain(self, ctx, result, *, navigation=False):
+        if (not self.terrain_visible() or self.raster_context is not ctx
+                or self.raster_result is not result or not ctx.get("dem_path")
+                or ctx.get("renderer","classic") == "classic"):
+            return
+        if not navigation and self._terrain_nav_timer is not None:
+            self._terrain_nav_timer.stop()
+            self._terrain_nav_timer = None
+        revision = ctx.get("_terrain_revision",0)+1
+        ctx["_terrain_revision"] = revision
+        ctx["_terrain_needs_refresh"] = True
+        ctx["_terrain_navigation_active"] = navigation
+        if self._terrain_queue.offer((ctx,result,revision,time.perf_counter())):
+            self.run_worker(self._terrain_queue.drain(self.refresh_terrain),
+                            group="terrain-pump",exit_on_error=False)
+
     def queue_wheel_zoom(self, widget, x, y, steps):
         ctx = self.raster_context
         if not ctx or not self.raster_result:
@@ -1697,10 +1817,7 @@ class AwsBrowser(App):
             ctx.pop("terrain_fit", None)
             ctx["maplibre_zoom_offset"] = max(-9.9,min(0,ctx.get("maplibre_zoom_offset",0)+steps))
             self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{max(1,100+10*ctx['maplibre_zoom_offset']):g}"
-            timer = getattr(self, "_wheel_timer", None)
-            if timer is not None:
-                timer.stop()
-            self._wheel_timer = self.set_timer(.12, lambda: self.flush_wheel_zoom(ctx))
+            self._terrain_navigation_changed(ctx)
             return
         info = self.raster_result["raster_info"]
         w, h = widget.content_size
@@ -1727,7 +1844,7 @@ class AwsBrowser(App):
     def flush_wheel_zoom(self, ctx):
         if self.raster_context is ctx:
             if ctx.get("terrain_mode") == "3D" and ctx.get("dem_path"):
-                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+                self.request_terrain(ctx, self.raster_result)
             else:
                 self.run_worker(self._load_inline_raster(), group="map-navigation", exclusive=True)
 
@@ -1739,15 +1856,9 @@ class AwsBrowser(App):
         w,h = widget.content_size
         if not w or not h:
             return
-        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D" :
-            from .maplibre_view import pan_location
-            result = self.raster_result
-            center = await asyncio.to_thread(pan_location, dx/w, dy/h)
-            if center is None or self.raster_context is not ctx or self.raster_result is not result:
-                return
-            ctx.pop("terrain_fit", None)
-            ctx["globe_center"] = tuple(center)
-            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+        if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
+            self.queue_terrain_drag(widget, dx, dy)
+            self.flush_terrain_navigation()
             return
         ctx["center"] = [
             max(0., min(1., ctx["center"][0]-dx/w*info["window"][2]/info["width"])),
@@ -1880,9 +1991,11 @@ class AwsBrowser(App):
         from rasterio.warp import transform
         from affine import Affine
         import asyncio
+        revision = ctx.get("_terrain_revision",0)
         try:
             point = await asyncio.to_thread(pick_location, x, y)
-            if point is None or self.raster_context is not ctx or self.raster_result is not result:
+            if (point is None or not self.terrain_visible() or self.raster_context is not ctx
+                    or self.raster_result is not result or ctx.get("_terrain_revision",0) != revision):
                 return
             info = result["raster_info"]
             xs, ys = transform("EPSG:4326", info["crs"], [point[0]], [point[1]])
@@ -1894,7 +2007,7 @@ class AwsBrowser(App):
                 self.inspect_raster_pixel(col, row, native=True)
             ctx.pop("terrain_fit", None)
             ctx["globe_center"] = tuple(point)
-            await self.refresh_terrain(ctx, result)
+            self.request_terrain(ctx, result)
         except Exception as exc:
             self.notify(f"3D pixel selection failed: {exc}", severity="warning")
 
@@ -2026,7 +2139,10 @@ class AwsBrowser(App):
         self._render_inline_raster(self.raster_result)
         return True
 
-    async def refresh_terrain(self, ctx, result):
+    async def refresh_terrain(self, ctx, result, revision, submitted_at):
+        if (not self.terrain_visible() or self.raster_context is not ctx or self.raster_result is not result
+                or ctx.get("_terrain_revision") != revision or not ctx.get("dem_path")):
+            return
         from .terrain import load_dem, terrain_metrics, elevation_range
         from .terrain_camera import zoom_offset
         import numpy as np
@@ -2043,8 +2159,6 @@ class AwsBrowser(App):
         opacity = ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0
         palette, stretch = ctx["colormap"], ctx["stretch"]
         vectors = dict(ctx.get("vector_layers", {}))
-        revision = ctx.get("_terrain_revision", 0) + 1
-        ctx["_terrain_revision"] = revision
         pane = self.query_one("#raster-map-pane").content_size
         viewport = (max(64,pane.width*8),max(64,(pane.height-2-self.query_one("#map-controller").outer_size.height)*16))
 
@@ -2073,13 +2187,20 @@ class AwsBrowser(App):
                     ctx["_dem_cache"] = (cache_key, dem, source)
             if mode == "3D":
                 from .maplibre_view import render
-                if surface == "Raster":
-                    pixels = result["pixels"]
-                    colors = pixel_image(pixels, palette, stretch)
+                texture_key = (id(result), id(result["pixels"]), surface, palette, stretch,
+                               None if surface == "Raster" else (provider,path,resolution,shape))
+                cached_texture = ctx.get("_terrain_texture")
+                if cached_texture is not None and cached_texture[0] == texture_key:
+                    pixels, colors = cached_texture[1:]
                 else:
-                    slope, aspect, shade, _, _ = terrain_metrics(dem, info)
-                    pixels = np.ma.masked_invalid({"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface])
-                    colors = pixel_image(pixels, "viridis", 0)
+                    if surface == "Raster":
+                        pixels = result["pixels"]
+                        colors = pixel_image(pixels, palette, stretch)
+                    else:
+                        slope, aspect, shade, _, _ = terrain_metrics(dem, info)
+                        pixels = np.ma.masked_invalid({"Elevation":dem,"Slope":slope,"Aspect":aspect,"Hillshade":shade}[surface])
+                        colors = pixel_image(pixels, "viridis", 0)
+                    ctx["_terrain_texture"] = (texture_key,pixels,colors)
                 image = render(info, pixels, colors, reference, pitch, azimuth, opacity,
                                offset, center, viewport, vectors, exaggeration=height,
                                dem_path=None if public else path, resolution=resolution, fit=fit)
@@ -2097,17 +2218,25 @@ class AwsBrowser(App):
         try:
             image, lo, hi, source = await asyncio.to_thread(build)
         except Exception as exc:
-            if self.raster_context is ctx and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path:
+            if self.terrain_visible() and self.raster_context is ctx and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path:
                 self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
             return
+        first_frame_ms = (time.perf_counter()-submitted_at)*1000
         def current():
-            return (self.raster_context is ctx and self.raster_result is result
+            return (self.terrain_visible() and self.raster_context is ctx and self.raster_result is result
                     and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path
+                    and ctx.get("renderer","classic") != "classic"
                     and ctx.get("maplibre_zoom_offset",0) == offset and ctx.get("globe_center") == center)
 
-        def present(image):
+        def present(image, preview=False):
             if mode == "3D":
                 camera = image.info["terrain_camera"]
+                ctx["_terrain_camera"] = camera
+                ctx["_terrain_presented_revision"] = revision
+                if preview:
+                    ctx["_terrain_result"],ctx["_terrain_image"] = result,image
+                    self._present_terrain_frame(ctx, image)
+                    return
                 self.query_one("#terrain-zoom-percent", PercentSlider).value = f"{camera['percent']:.2f}"
                 if not camera["terrain"]:
                     relief = "Globe overview — zoom in for relief"
@@ -2128,12 +2257,29 @@ class AwsBrowser(App):
                     status += " | outside DEM coverage flat"
                 if surface != "Raster":
                     status += " | colour layer: overview grid"
+                status += f" | frame ready {first_frame_ms:.0f} ms"
             else:
+                ctx.pop("_terrain_camera",None)
                 status = f"{source} | 2D | {surface} | DEM {lo:.1f}–{hi:.1f} m"
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
-            self.query_one("#terrain-status", Static).update(status)
-            self._render_inline_raster(result, pointer_only=True)
+            if ctx.get("_terrain_status_text") != status:
+                self.query_one("#terrain-status", Static).update(status)
+                ctx["_terrain_status_text"] = status
+            self._present_terrain_frame(ctx, image)
         if not current():
+            if (mode == "3D" and self.terrain_visible() and self.raster_context is ctx
+                    and self.raster_result is result and ctx.get("dem_path") == path
+                    and ctx.get("_terrain_navigation_active") and ctx.get("terrain_mode") == "3D"
+                    and ctx.get("renderer","classic") != "classic"
+                    and ctx.get("terrain_surface","Elevation") == surface
+                    and ctx.get("colormap") == palette and ctx.get("stretch") == stretch
+                    and ctx.get("terrain_reference","earth") == reference
+                    and ctx.get("dem_resolution","Adaptive") == resolution
+                    and ctx.get("terrain_pitch",45) == pitch and ctx.get("terrain_azimuth",30) == azimuth
+                    and ctx.get("terrain_height",2) == height
+                    and (ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0) == opacity
+                    and revision > ctx.get("_terrain_presented_revision",0)):
+                present(image, preview=True)
             return
         if mode == "3D":
             camera = image.info["terrain_camera"]
@@ -2142,11 +2288,13 @@ class AwsBrowser(App):
                 ctx["maplibre_zoom_offset"] = offset = zoom_offset(camera["percent"])
             ctx["globe_center"] = center = tuple(camera["center"])
         present(image)
-        # A screenshot can arrive while tiles are still loading. Publish at most
-        # two subsequent frames of the same view, without moving/reloading it.
-        if mode == "3D":
+        ctx["_terrain_needs_refresh"] = False
+        ctx["_terrain_navigation_active"] = False
+        # Refine in a separate worker; sleeping here would stall the latest-
+        # request pump and force input to wait for network tiles.
+        async def refine(camera):
             from .maplibre_view import refresh_capture
-            for delay in (.7, 1.5):
+            for delay in (.25, .6, 1.3, 2.5, 4., 6.):
                 if camera["settled"] or not current():
                     break
                 await asyncio.sleep(delay)
@@ -2160,6 +2308,9 @@ class AwsBrowser(App):
                     break
                 camera = newer.info["terrain_camera"]
                 present(newer)
+        if mode == "3D" and not camera["settled"]:
+            self.run_worker(refine(camera),group="terrain-refine",exclusive=True,exit_on_error=False)
+
 
 
     async def raster_action(self, control):
@@ -2173,7 +2324,7 @@ class AwsBrowser(App):
             ctx["opacity"] = int(self.query_one("#raster-opacity-slider", PercentSlider).value)
             self._render_inline_raster(self.raster_result)
             if ctx.get("terrain_mode") == "3D" and ctx.get("dem_path"):
-                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+                self.request_terrain(ctx, self.raster_result)
             return
         if control == "raster-zoom-percent":
             if ctx.get("renderer", "classic") == "classic":
@@ -2195,7 +2346,7 @@ class AwsBrowser(App):
             ctx["dem_resolution"] = str(self.query_one("#terrain-resolution", Select).value)
             ctx.pop("terrain_fit", None)
             ctx["maplibre_zoom_offset"] = (percent-100)/10
-            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            self.request_terrain(ctx, self.raster_result)
             return
         if ctx.get("terrain_mode") == "3D" and control in ("raster-zoom-in","raster-zoom-out","raster-fit"):
             offset = ctx.get("maplibre_zoom_offset",0)
@@ -2205,7 +2356,7 @@ class AwsBrowser(App):
             else:
                 ctx.pop("terrain_fit", None)
                 ctx["maplibre_zoom_offset"] = max(-9.9,min(0,offset+(1 if control == "raster-zoom-in" else -1)))
-            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            self.request_terrain(ctx, self.raster_result)
             return
         if control.startswith("raster-pan-"):
             direction = control.removeprefix("raster-pan-")
@@ -2280,8 +2431,10 @@ class AwsBrowser(App):
                 ctx["terrain_pitch"] = 45
             elif action == "height":
                 ctx["terrain_height"] = {1:2,2:4,4:8,8:1}.get(ctx.get("terrain_height",2),1)
-            ctx.pop("_terrain_result",None)
             if ctx.get("terrain_surface") == "Off":
+                self.pause_terrain_rendering()
+                ctx.pop("_terrain_result",None)
+                ctx.pop("_terrain_camera",None)
                 ctx.pop("dem_path",None)
                 ctx.pop("terrain_surface",None)
                 ctx.pop("terrain_mode",None)
@@ -2289,7 +2442,7 @@ class AwsBrowser(App):
                 self._render_inline_raster(self.raster_result,pointer_only=True)
                 return
             self.query_one("#terrain-status", Static).update("Rendering terrain…")
-            self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+            self.request_terrain(ctx, self.raster_result)
             return
         if control in ("raster-threshold-apply", "raster-threshold-reset", "raster-stack-toggle"):
             import math
@@ -2355,7 +2508,7 @@ class AwsBrowser(App):
             self.query_one("#layer-status", Static).update((PROVIDERS[ctx.get("xyz_provider","osm")][3] if ctx.get("_osm_result") is self.raster_result and ctx.get("osm") else "Loading basemap…" if ctx.get("osm") else "Basemap off") + " | Raster " + str(ctx.get("opacity",100)) + "%")
             self._render_inline_raster(self.raster_result)
             if ctx.get("dem_path") and ctx.get("terrain_mode") == "3D":
-                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+                self.request_terrain(ctx, self.raster_result)
             return
         if control == "raster-download-original":
             bucket, key = ctx["bucket"], ctx["key"]
@@ -2433,6 +2586,8 @@ class AwsBrowser(App):
                 self.notify("Native graphics unavailable in this terminal. Start tui-platform --graphics before connecting.", severity="warning")
                 return
             ctx["renderer"] = supported if ctx.get("renderer", "classic") == "classic" else "classic"
+            if ctx["renderer"] == "classic":
+                self.pause_terrain_rendering()
             await self._load_inline_raster()
             return
         if ctx.get("drawing") and control.startswith("raster-band"):
@@ -2468,16 +2623,20 @@ class AwsBrowser(App):
             return
         if "palette" in control or "stretch" in control:
             # Recolor cached sampled pixels locally, without another S3 request.
-            rendered, legend, stats = render_raster(
-                self.raster_result["pixels"], ctx["colormap"], ctx["stretch"],
+            result = self.raster_result
+            palette, stretch = ctx["colormap"], ctx["stretch"]
+            rendered, legend, stats = await asyncio.to_thread(render_raster,
+                result["pixels"], palette, stretch,
                 native=ctx.get("renderer", "classic") != "classic")
+            if self.raster_context is not ctx or self.raster_result is not result or (ctx["colormap"],ctx["stretch"]) != (palette,stretch):
+                return
             self.raster_result.update(raster=rendered, legend=legend)
             stats.update({key:self.raster_result["raster_stats"][key]
                           for key in ("mean","median","stddev")})
             self.raster_result["raster_stats"] = stats
             self._render_inline_raster(self.raster_result)
             if ctx.get("terrain_mode") == "3D" and ctx.get("dem_path"):
-                self.run_worker(self.refresh_terrain(ctx,self.raster_result),group="terrain",exclusive=True)
+                self.request_terrain(ctx, self.raster_result)
         else:
             await self._load_inline_raster()
 
@@ -2510,7 +2669,7 @@ class AwsBrowser(App):
             ctx["terrain_mode"] = "3D"
             ctx["terrain_surface"] = "Raster"
             self.notify(f"Added {Path(key).name}: {len(data['features']):,} features")
-            await self.refresh_terrain(ctx, result)
+            self.request_terrain(ctx, result)
         except Exception as exc:
             self.notify(f"Vector layer: {exc}", severity="warning")
 

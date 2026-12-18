@@ -895,7 +895,9 @@ class PlatformWorkspace(AwsBrowser):
         # Switching workspaces never detaches a running graphical stream.
         if target != self.active_platform and getattr(self, "stac_raster_open", False):
             self.close_raster()
-        if target != self.active_platform:
+        changed = target != self.active_platform
+        if changed:
+            self.pause_terrain_rendering()
             from .context_actions import ContextActions
             for panel in self.query(ContextActions):
                 panel.display = False
@@ -908,6 +910,8 @@ class PlatformWorkspace(AwsBrowser):
         if profiles:
             profiles.first().display = False
         self._render_platform()
+        if changed and target == "aws":
+            self.call_after_refresh(self.resume_terrain_rendering)
         self.log_event("platform", "selected", resource=target)
 
     def _croft_install_status(self, message: str, percent: int | None = None,

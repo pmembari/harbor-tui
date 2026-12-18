@@ -15,6 +15,7 @@ from itertools import count
 from urllib.parse import urlsplit
 from .terrain import TerrainTiles, RasterTerrainTiles
 from .terrain_camera import camera_for_view, pan_center, PUBLIC_DEM_MAXZOOM
+from .terrain_runtime import RenderFrameCache
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maplibre")
 _session = {}
@@ -32,34 +33,76 @@ _APPLY_CAMERA_JS = """a => {
                     map.setTerrain({source:'dem',exaggeration:a.exaggeration});
                 }
                 map.jumpTo(a.camera);
-                map.setPaintProperty('science','raster-opacity',a.opacity);
-                map.setLayoutProperty('terrain-relief','visibility','visible');
-                map.setPaintProperty('terrain-relief','hillshade-exaggeration',0.65);
+                if (window.geokitOpacity !== a.opacity) {
+                    map.setPaintProperty('science','raster-opacity',a.opacity);
+                    window.geokitOpacity = a.opacity;
+                }
                 if(a.changed) map.getSource('science').updateImage({url:a.uri,coordinates:a.corners});
             }"""
 
 _CREATE_MAP_JS = """a => {
-              window.map = new maplibregl.Map({container:'map',minZoom:-2,maxPitch:75,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
+              window.geokitStyleReady = false;
+              window.geokitOpacity = a.opacity;
+              window.geokitRenderSerial = 0;
+              window.map = new maplibregl.Map({container:'map',minZoom:-2,maxPitch:75,maxTileCacheSize:128,maxTileCacheZoomLevels:5,fadeDuration:0,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
                 satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
                 dem:a.demSource,
                 relief:a.demSource,
-                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite'},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest'}},{id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,layout:{visibility:'visible'},paint:{'hillshade-exaggeration':0.65,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
+                science:{type:'image',url:a.uri,coordinates:a.corners}},layers:[{id:'satellite',type:'raster',source:'satellite',paint:{'raster-fade-duration':0}},{id:'science',type:'raster',source:'science',paint:{'raster-opacity':a.opacity,'raster-resampling':'nearest','raster-fade-duration':0}},{id:'terrain-relief',type:'hillshade',source:'relief',minzoom:5,layout:{visibility:'visible'},paint:{'hillshade-exaggeration':0.65,'hillshade-shadow-color':'#252525','hillshade-highlight-color':'#ffffff','hillshade-accent-color':'#555555','hillshade-illumination-direction':315,'hillshade-illumination-anchor':'map'}}]}});
               window.demError = false;
+              map.on('render',()=>{window.geokitRenderSerial++;});
               map.on('error', e => {
                 if (e.sourceId === 'dem' || e.sourceId === 'relief' ||
                     /elevation-tiles-prod|tui-terrain[.]invalid/.test(String(e.error || ''))) window.demError = true;
               });
-              map.on('style.load',()=>{map.setProjection({type:a.projection});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.terrain) map.setTerrain({source:'dem',exaggeration:a.exaggeration});map.jumpTo(a.camera);});
+              map.on('style.load',()=>{map.setProjection({type:a.projection});map.setSky({'sky-color':'rgba(0,0,0,0)','horizon-color':'rgba(0,0,0,0)','fog-color':'rgba(0,0,0,0)','atmosphere-blend':0});if(a.terrain) map.setTerrain({source:'dem',exaggeration:a.exaggeration});map.jumpTo(a.camera);window.geokitStyleReady = true;});
             }"""
 
 _CAPTURE_STATE_JS = """() => {
         const terrain = map.getTerrain();
         const ready = !!terrain && map.isSourceLoaded('dem') && !window.demError;
         const elevation = ready ? map.getCameraTargetElevation()/terrain.exaggeration : null;
+        let pan_basis = null, viewport = null;
+        if (typeof map.getCanvas === "function" && typeof map.unproject === "function") {
+            const c = map.getCanvas(), w = c.clientWidth, h = c.clientHeight;
+            viewport = [w,h];
+            try {
+                const points = [[w*.5,h*.5],[w*.4,h*.5],[w*.5,h*.4]];
+                if (w && h && points.every(p => typeof map.isPointOnSurface !== "function" || map.isPointOnSurface(p))) {
+                    const [o,x,y] = points.map(p => map.unproject(p));
+                    const d = e => [((e.lng-o.lng+540)%360-180)*10,(e.lat-o.lat)*10];
+                    const basis = [d(x),d(y)];
+                    if (basis.flat().every(Number.isFinite)) pan_basis = basis;
+                }
+            } catch (_) {}
+        }
         return {zoom:map.getZoom(), pitch:map.getPitch(), center:map.getCenter().toArray(),
+            bearing:typeof map.getBearing === "function" ? map.getBearing() : 0, viewport, pan_basis,
             projection:(map.getProjection()?.type ?? "mercator"), terrain:!!terrain, ready,
+            render_serial:window.geokitRenderSerial ?? 0,
             settled:map.areTilesLoaded() && !map.isMoving(), dem_error:!!window.demError, elevation:Number.isFinite(elevation) ? elevation : null};
     }"""
+
+_NEXT_PAINT_JS = """() => new Promise(resolve => {
+    let timer;
+    function done() { clearTimeout(timer); map.off('render',done); resolve(); }
+    map.on('render',done);
+    timer = setTimeout(done,150);
+    map.triggerRepaint();
+})"""
+
+_CANVAS_JPEG_JS = """() => {
+    const source = map.getCanvas();
+    const target = window.captureCanvas || (window.captureCanvas = document.createElement('canvas'));
+    if(target.width !== source.width || target.height !== source.height) {
+        target.width=source.width; target.height=source.height;
+    }
+    const ctx = target.getContext('2d',{alpha:false});
+    ctx.fillStyle='#050914';ctx.fillRect(0,0,target.width,target.height);
+    ctx.drawImage(source,0,0);
+    return target.toDataURL('image/jpeg',0.82).split(',')[1];
+}"""
+
 
 def _close():
     if _session:
@@ -117,13 +160,19 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     from rasterio.warp import transform_bounds
     from rasterio.transform import from_bounds
     from rasterio.warp import reproject, Resampling
-    left,bottom,right,top = transform_bounds(info["crs"], "EPSG:4326", *info["bounds"])
     h,w = pixels.shape
-    key = (id(pixels), repr(info["transform"]), repr(info["window"]), colors.size, hashlib.blake2b(colors.tobytes(),digest_size=16).digest())
-    if _session.get("source_key") == key and _session.get("pixels") is pixels:
+    key = (repr(info["crs"]), repr(info["transform"]), repr(info["window"]),
+           tuple(info["bounds"]), pixels.shape, colors.size)
+    same_scene = (_session.get("source_key") == key and _session.get("pixels") is pixels
+                  and _session.get("colors") is colors)
+    if same_scene:
         uri, texture_digest = _session["source_data"]
+        left,bottom,right,top = _session["geo_bounds"]
+        ml,mb,mr,mt = _session["mercator_bounds"]
     else:
-        # Image source uses a geographic quadrilateral; warp to geographic grid first.
+        left,bottom,right,top = transform_bounds(info["crs"], "EPSG:4326", *info["bounds"])
+        ml,mb,mr,mt = transform_bounds(info["crs"], "EPSG:3857", *info["bounds"], densify_pts=21)
+        # Reproject only when the scene/palette changes, never during navigation.
         from affine import Affine
         source = Affine(*info["transform"]) * Affine.scale(info["window"][2]/w,info["window"][3]/h)
         rgba = np.asarray(colors.convert("RGBA")).copy()
@@ -135,7 +184,8 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
         Image.fromarray(dest).save(buf,format="PNG")
         uri="data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()
         texture_digest = hashlib.sha256(buf.getvalue()).hexdigest()
-    ml,mb,mr,mt = transform_bounds(info["crs"], "EPSG:3857", *info["bounds"], densify_pts=21)
+    scene = dict(source_key=key,pixels=pixels,colors=colors,source_data=(uri,texture_digest),
+                 geo_bounds=(left,bottom,right,top),mercator_bounds=(ml,mb,mr,mt))
     vw,vh = viewport or (max(320,w),max(240,h))
     size = {"width":max(64,min(1920,int(vw))),"height":max(64,min(1200,int(vh)))}
     camera, projection, percent = camera_for_view(
@@ -145,25 +195,39 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     frame_id = next(_frame_ids)
     corners = [[left,top],[right,top],[right,bottom],[left,bottom]]
     texture = texture_digest, tuple(map(tuple,corners))
+    vector_digest = hashlib.sha256(repr(vectors or {}).encode()).hexdigest()
+    frame_key = (texture, tuple(size.values()), tuple(camera["center"]), camera["zoom"],
+                 camera["pitch"], camera["bearing"], projection, exaggeration, opacity, vector_digest)
     if _session:
         try:
             page = _session["page"]
+            cached = _session["frames"].get(frame_key)
+            if cached is not None and _session.get("frame_key") == frame_key:
+                _session.update(frame_id=frame_id,percent=percent)
+                jpeg, state = cached
+                return _frame_image(jpeg,state,percent,frame_id)
             if page.viewport_size != size:
                 page.set_viewport_size(size)
             page.evaluate(_APPLY_CAMERA_JS, {"camera":camera,"projection":projection,"terrain":terrain_enabled,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
-            _session.update(texture=texture, source_key=key, pixels=pixels, source_data=(uri,texture_digest))
-            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-            _sync_vectors(page, vectors)
-            _session.update(frame_id=frame_id, percent=percent)
-            return _capture(page, percent=percent, frame_id=frame_id, settle=True)
+            if texture != _session["texture"]:
+                _session["frames"].clear()
+            _session.update(texture=texture, **scene)
+            _sync_vectors(page, vectors, vector_digest)
+            _session.update(frame_id=frame_id, percent=percent, frame_key=frame_key, projection=projection)
+            if cached is not None:
+                jpeg, state = cached
+                return _frame_image(jpeg, state, percent, frame_id)
+            page.evaluate(_NEXT_PAINT_JS)
+            return _capture(page, percent=percent, frame_id=frame_id, settle=False,
+                            fast=projection == "mercator")
         except Exception:
             _close()
     p = sync_playwright().start()
     try:
         browser = p.chromium.launch(args=["--enable-webgl","--ignore-gpu-blocklist"])
         page = browser.new_page(viewport=size)
-        _session.update(playwright=p,browser=browser,page=page,texture=texture,source_key=key,pixels=pixels,
-                        source_data=(uri,texture_digest),dem=dem,dem_path=dem_path,resolution=resolution)
+        _session.update(playwright=p,browser=browser,page=page,texture=texture,
+                        dem=dem,dem_path=dem_path,resolution=resolution,frames=RenderFrameCache(),**scene)
         if dem is not None or dem_path is not None:
             tile_source = RasterTerrainTiles(dem_path, resolution) if dem_path else TerrainTiles(dem, info)
             def serve_dem(route):
@@ -211,10 +275,12 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+sky_uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
             page.evaluate(_CREATE_MAP_JS,{"camera":camera,"projection":projection,"terrain":terrain_enabled,"uri":uri,"corners":corners,"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source})
-            page.wait_for_function("window.map && map.isStyleLoaded()",timeout=45000)
-            _sync_vectors(page, vectors)
-            _session.update(frame_id=frame_id, percent=percent)
-            return _capture(page, percent=percent, frame_id=frame_id)
+            page.wait_for_function("window.geokitStyleReady === true",timeout=45000)
+            _sync_vectors(page, vectors, vector_digest)
+            _session.update(frame_id=frame_id, percent=percent, frame_key=frame_key, projection=projection)
+            page.evaluate(_NEXT_PAINT_JS)
+            return _capture(page, percent=percent, frame_id=frame_id, settle=False,
+                            fast=projection == "mercator")
     except Exception:
         if _session:
             _close()
@@ -266,29 +332,54 @@ def refresh_capture(frame_id):
 def _refresh_capture(frame_id):
     if not _session or _session.get("frame_id") != frame_id:
         return None
-    return _capture(_session["page"], settle=False, percent=_session["percent"], frame_id=frame_id)
+    return _capture(_session["page"], settle=False, percent=_session["percent"], frame_id=frame_id,
+                    fast=_session.get("projection") == "mercator")
 
 
-def _capture(page, settle=True, percent=100, frame_id=None):
+def _frame_image(jpeg, state, percent, frame_id):
+    image = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    state = dict(state, percent=percent, frame_id=frame_id)
+    image.info["terrain_camera"] = state
+    image.info["terrain_frame_digest"] = hashlib.blake2b(jpeg,digest_size=12).digest()
+    return image
+
+
+def _capture(page, settle=True, percent=100, frame_id=None, fast=False):
     from playwright.sync_api import TimeoutError
     try:
         if settle:
             page.wait_for_function("map.areTilesLoaded() && !map.isMoving()", timeout=1800)
     except TimeoutError:
         pass
-    image = Image.open(io.BytesIO(page.screenshot(type="jpeg", quality=85, timeout=10000))).convert("RGB")
-    # MapLibre 5.16 reports the rendered camera target elevation, not a DEM
-    # coverage survey. Avoid inventing a range from the full science raster.
+    # In local terrain mode, copy the existing WebGL canvas instead of a
+    # full Chromium page screenshot (which waits on compositor machinery).
+    # Globe mode retains its decorative background; screenshot is a fallback.
     state = page.evaluate(_CAPTURE_STATE_JS)
-    state["percent"] = percent
-    state["frame_id"] = frame_id
-    image.info["terrain_camera"] = state
+    previous = _session.get("last_capture")
+    if (_session.get("page") is page and previous is not None and previous[0] == frame_id
+            and previous[1] == state):
+        return previous[2]
+    jpeg = None
+    if fast:
+        try:
+            jpeg = base64.b64decode(page.evaluate(_CANVAS_JPEG_JS), validate=True)
+        except Exception:
+            pass
+    if jpeg is None:
+        jpeg = page.screenshot(type="jpeg", quality=82, timeout=10000)
+    viewport = page.viewport_size if hasattr(page,"viewport_size") else None
+    if not state.get("viewport") and viewport:
+        state["viewport"] = [viewport["width"],viewport["height"]]
+    image = _frame_image(jpeg, state, percent, frame_id)
+    if _session.get("page") is page and _session.get("frame_id") == frame_id:
+        _session["frames"].put(_session["frame_key"], jpeg, state)
+        _session["last_capture"] = (frame_id,dict(state),image)
     return image
 
 
-def _sync_vectors(page, vectors):
+def _sync_vectors(page, vectors, digest=None):
     vectors = vectors or {}
-    digest = hashlib.sha256(repr(vectors).encode()).hexdigest()
+    digest = digest or hashlib.sha256(repr(vectors).encode()).hexdigest()
     if _session.get("vector_digest") == digest:
         return
     page.evaluate("""items => {

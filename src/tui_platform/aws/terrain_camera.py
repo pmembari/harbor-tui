@@ -53,3 +53,19 @@ def pan_center(center, zoom, viewport, dx, dy, bearing=0):
     lon -= (x*math.cos(a)-y*math.sin(a))*scale
     lat += (x*math.sin(a)+y*math.cos(a))*scale*math.cos(math.radians(lat))
     return [(lon+180)%360-180, max(-85.05112878,min(85.05112878,lat))]
+
+
+def pan_from_frame(center, frame, dx, dy):
+    """Apply incremental pointer motion without a round trip to Chromium.
+
+    Use the last rendered camera's local screen-to-ground derivatives (which
+    include pitch, bearing and projection). The result is a local approximation
+    for drag gestures; exact geographic inspection still uses map.unproject.
+    """
+    basis = frame.get("pan_basis")
+    if basis is None or max(abs(dx),abs(dy)) > .5:
+        return pan_center(center, frame["zoom"], frame["viewport"], dx, dy,
+                          frame.get("bearing",0))
+    lon = center[0] + dx*basis[0][0] + dy*basis[1][0]
+    lat = center[1] + dx*basis[0][1] + dy*basis[1][1]
+    return [(lon+180)%360-180, max(-85.05112878,min(85.05112878,lat))]
