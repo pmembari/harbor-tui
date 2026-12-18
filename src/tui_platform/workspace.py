@@ -724,7 +724,7 @@ class PlatformWorkspace(AwsBrowser):
         browser.styles.height = 9 if editing else "1fr"
         browser.query_one("#stac-body").display = not editing
         browser.query_one("#stac-search").display = False if editing else browser.query_one("#stac-search").display
-        self.query_one("#s3-explorer-section").display = not stac and not code and not jira
+        self.query_one("#s3-explorer-section").display = not stac and not code and not jira and not self.raster_context
         if stac:
             self.query_one("#bottom-panel").styles.height = 8
             self.query_one("#activity-log").display = False
@@ -897,6 +897,8 @@ class PlatformWorkspace(AwsBrowser):
             self.close_raster()
         changed = target != self.active_platform
         if changed:
+            self.close_geokit_menu(restore_focus=False)
+            self.set_geokit_panel(False, restore_focus=False)
             self.pause_terrain_rendering()
             from .context_actions import ContextActions
             for panel in self.query(ContextActions):
@@ -1171,6 +1173,9 @@ class PlatformWorkspace(AwsBrowser):
                 widget.tooltip = descriptions.get(widget.id, str(widget.label))
 
     def _open_context_actions(self):
+        if self.raster_context and self.terrain_visible():
+            self.open_raster_actions()
+            return
         from .context_actions import ContextActions
         self.query_one(JiraAuthPanel).hide()
         self.query_one("#auth-panel").display = False

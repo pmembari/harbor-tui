@@ -1,91 +1,87 @@
 """Reusable STAC inline navigation and results widgets."""
 from __future__ import annotations
 from rich.text import Text
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Static
-from ..chromium_controls import ChromiumControlStrip
 
-class StacHoverMenu(Vertical):
-    """Click-open category; close after two seconds outside the entire menu."""
-    def __init__(self, label, **kwargs):
-        super().__init__(**kwargs)
-        self.menu_label = label
-        self._close_timer = None
-
-    def compose(self):
-        from ..aws.app import TGPImage, SixelImage, native_backend
-        from ..toolbar_icons import toolbar_icon
-        backend = native_backend()
-        image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
-        name = {"◈": "view", "⬠": "aoi", "▤": "items", "⚒": "tools"}.get(self.menu_label)
-        if image_type is not None and name:
-            yield image_type(toolbar_icon(name), classes="stac-menu-art")
-        trigger = Button(self.menu_label + " ▾", classes="stac-menu-trigger")
-        if image_type is not None and name:
-            trigger.display = False
-        yield trigger
+class StacMapMenus(Horizontal):
+    """Fixed left icon rail with one right-opening, scrollable submenu."""
+    GROUPS = (("view", "◈", "Map view"), ("aoi", "⬠", "AOI drawing"),
+              ("items", "▤", "STAC items"), ("tools", "⚒", "Tools"))
 
     def on_mount(self):
-        trigger = self.query_one(".stac-menu-trigger")
-        self.move_child(trigger, before=0)
-        trigger.tooltip = {"◈": "Map view", "⬠": "AOI drawing", "▤": "STAC items", "⚒": "Tools"}.get(self.menu_label, self.menu_label)
-        self._set_open(False)
+        self.open_group = None
+        self.close_menu(restore_focus=False)
 
-    def _cancel_close(self):
-        if self._close_timer is not None:
-            self._close_timer.stop()
-            self._close_timer = None
+    def set_group(self, group):
+        if group == self.open_group:
+            self.close_menu()
+            return
+        self.open_group = group
+        self.styles.width = 32
+        for key, _, _ in self.GROUPS:
+            self.query_one("#stac-menu-" + key).display = key == group
+            self.query_one("#stac-trigger-" + key, Button).set_class(key == group, "active")
 
-    def _set_open(self, opened):
-        self._cancel_close()
-        if opened and self.parent is not None:
-            for sibling in self.parent.children:
-                if isinstance(sibling, StacHoverMenu) and sibling is not self:
-                    sibling._set_open(False)
-        self.set_class(opened, "menu-open")
-        if self.parent is not None:
-            self.parent.styles.width = 16 if any(isinstance(child, StacHoverMenu) and child.has_class("menu-open") for child in self.parent.children) else 6
-        graphic = next((child for child in self.children
-                        if isinstance(child, ChromiumControlStrip)
-                        and child.has_class("chromium-auto-menu")), None)
-        graphical = bool(graphic and graphic.page)
-        for child in self.children:
-            if not child.has_class("stac-menu-trigger") and not child.has_class("stac-menu-art"):
-                child.display = opened and not (
-                    graphical and isinstance(child, Button))
-        self.query_one(".stac-menu-trigger", Button).label = self.menu_label + (" ▴" if opened else " ▾")
+    def close_menu(self, *, restore_focus=True):
+        previous = getattr(self, "open_group", None)
+        self.open_group = None
+        self.styles.width = 6
+        for key, _, _ in self.GROUPS:
+            self.query_one("#stac-menu-" + key).display = False
+            self.query_one("#stac-trigger-" + key, Button).remove_class("active")
+        if previous and restore_focus:
+            self.query_one("#stac-trigger-" + previous, Button).focus()
+        return previous is not None
 
-    def on_enter(self, event):
-        self._cancel_close()
-
-    def on_leave(self, event):
-        if self.has_class("menu-open"):
-            self._cancel_close()
-            self._close_timer = self.set_timer(2.0, self._close_if_outside)
-
-    def _close_if_outside(self):
-        self._close_timer = None
-        mouse = self.app.mouse_position
-        if not self.region.contains(mouse.x, mouse.y):
-            self._set_open(False)
-
-    def on_key(self, event):
-        if event.key == "escape" and self.has_class("menu-open"):
-            event.stop()
-            self._set_open(False)
-            self.query_one(".stac-menu-trigger").focus()
-
-    def on_click(self, event):
-        if event.widget is not None and event.widget.has_class("stac-menu-art"):
-            event.stop()
-            self._set_open(not self.has_class("menu-open"))
+    def contains_pointer(self, x, y):
+        # The transparent area beneath a short flyout remains interactive.
+        rail = self.query_one("#stac-menu-rail")
+        if rail.region.contains(x, y):
+            return True
+        if self.open_group:
+            return self.query_one("#stac-menu-" + self.open_group).region.contains(x, y)
+        return False
 
     def on_button_pressed(self, event):
-        if event.button.has_class("stac-menu-trigger"):
+        control = event.button.id or ""
+        if control.startswith("stac-trigger-"):
             event.stop()
-            self._set_open(not self.has_class("menu-open"))
+            self.set_group(control.removeprefix("stac-trigger-"))
         else:
-            self._set_open(False)
+            self.close_menu()
+
+    def on_key(self, event):
+        focused = self.app.focused
+        if event.key == "escape" and self.open_group:
+            self.close_menu()
+        elif event.key == "right":
+            if focused and (focused.id or "").startswith("stac-trigger-"):
+                group = focused.id.removeprefix("stac-trigger-")
+                if group != self.open_group:
+                    self.set_group(group)
+            if not self.open_group:
+                return
+            for button in self.query_one("#stac-menu-" + self.open_group).query(Button):
+                if not button.disabled:
+                    button.focus()
+                    break
+        elif event.key == "left" and self.open_group:
+            self.close_menu()
+        elif event.key in ("up", "down"):
+            if focused and (focused.id or "").startswith("stac-trigger-"):
+                buttons = list(self.query("#stac-menu-rail Button"))
+            elif self.open_group:
+                buttons = [b for b in self.query_one("#stac-menu-" + self.open_group).query(Button) if not b.disabled]
+            else:
+                return
+            if buttons:
+                i = buttons.index(focused) if focused in buttons else 0
+                buttons[(i + (1 if event.key == "down" else -1)) % len(buttons)].focus()
+        else:
+            return
+        event.stop()
+        event.prevent_default()
 
 
 class StacEntryTable(DataTable):

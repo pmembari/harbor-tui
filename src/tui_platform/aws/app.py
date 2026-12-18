@@ -21,6 +21,7 @@ from .cancellation import invoke, OperationStopped
 from .raster_process import load_isolated
 from .dem_providers import CATALOG, public_dem
 from .terrain_runtime import LatestRenderQueue
+from .geokit_menu import action_groups as geokit_actions, panel_groups as geokit_panels, map_cells, viewport_pixels
 from textual.widgets import Select, Checkbox
 
 from rich.syntax import Syntax
@@ -144,6 +145,9 @@ if TGPImage is not None:
             self.app.clear_aoi_pointer()
 
         def on_mouse_down(self, event):
+            if self.app.close_geokit_menu():
+                event.stop()
+                return
             if event.button not in (1, 2):
                 return
             self._pan_button = event.button == 2
@@ -564,6 +568,9 @@ class RasterCanvas(Static):
         self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
     def on_click(self, event):
+        if event.button != 3 and self.app.close_geokit_menu():
+            event.stop()
+            return
         if event.button == 3:
             event.stop()
             self.app.open_raster_actions()
@@ -667,6 +674,88 @@ class ObjectTable(DataTable):
         self.tooltip = None
 
 
+class GeoKitMenu(Horizontal):
+    """In-place cascading menu. The map stays mounted at the same size."""
+    DEFAULT_CSS = """
+    GeoKitMenu { position: absolute; layer: geokit-overlay; offset: 0 3;
+        width: 100%; max-width: 62; height: 24; max-height: 85%;
+        background: #171d25; border: round #405360; display: none; }
+    GeoKitMenu VerticalScroll { height: 1fr; }
+    GeoKitMenu .geokit-categories { width: 2fr; }
+    GeoKitMenu .geokit-entries { width: 3fr; border-left: solid #405360; }
+    GeoKitMenu Button { width: 100%; min-width: 7; height: 3;
+        background: #202a34; color: #e9f1f5; border: none; padding: 0 1; }
+    GeoKitMenu Button.active, GeoKitMenu Button:hover, GeoKitMenu Button:focus {
+        background: #164e63; color: #5eead4; }
+    """
+    def compose(self):
+        with VerticalScroll(classes="geokit-categories"):
+            for i in range(7):
+                yield Button("", id=f"geokit-category-{i}")
+        with VerticalScroll(classes="geokit-entries"):
+            for i in range(10):
+                yield Button("", id=f"geokit-entry-{i}")
+
+    def open(self, groups, anchor):
+        self.groups, self.anchor = groups, anchor
+        self.display = True
+        for i, button in enumerate(self.query(".geokit-categories Button")):
+            button.display = i < len(groups)
+            if button.display:
+                button.label = groups[i][0] + "  ›"
+        self.select_category(0)
+        self.query_one("#geokit-category-0", Button).focus()
+
+    def select_category(self, index):
+        self.category = index
+        entries = self.groups[index][1]
+        for i, button in enumerate(self.query(".geokit-categories Button")):
+            button.set_class(i == index, "active")
+        for i, button in enumerate(self.query(".geokit-entries Button")):
+            button.display = i < len(entries)
+            if button.display:
+                _, label, enabled = entries[i]
+                button.label = label
+                button.disabled = not enabled
+        self.query_one(".geokit-entries").scroll_home(animate=False)
+
+    def on_button_pressed(self, event: Button.Pressed):
+        event.stop()
+        control = event.button.id
+        if control.startswith("geokit-category-"):
+            self.select_category(int(control.rsplit("-", 1)[1]))
+        elif control.startswith("geokit-entry-"):
+            command, _, enabled = self.groups[self.category][1][int(control.rsplit("-", 1)[1])]
+            if enabled:
+                self.app.close_geokit_menu()
+                self.app.schedule_control(command)
+
+    def on_key(self, event: events.Key):
+        if event.key == "escape":
+            self.app.close_geokit_menu()
+        elif event.key == "right":
+            for button in self.query(".geokit-entries Button"):
+                if button.display and not button.disabled:
+                    button.focus()
+                    break
+        elif event.key == "left":
+            self.query_one(f"#geokit-category-{self.category}", Button).focus()
+        elif event.key in ("up", "down"):
+            focused = self.app.focused
+            column = ".geokit-entries" if (focused and (focused.id or "").startswith("geokit-entry-")) else ".geokit-categories"
+            choices = [b for b in self.query(column + " Button") if b.display and not b.disabled]
+            if choices:
+                i = choices.index(focused) if focused in choices else 0
+                choice = choices[(i + (1 if event.key == "down" else -1)) % len(choices)]
+                choice.focus()
+                if column == ".geokit-categories":
+                    self.select_category(int(choice.id.rsplit("-", 1)[1]))
+        else:
+            return
+        event.stop()
+        event.prevent_default()
+
+
 class AwsBrowser(App):
     TITLE = "TUI Platform | AWS & S3"
     CSS = THEME + """
@@ -680,7 +769,23 @@ class AwsBrowser(App):
     #toolbar Button { min-width: 10; }
     #open-bucket-name { width: 1fr; }
     #open-bucket, #retry-bucket { width: 18; }
-    #explorer-body { height: 1fr; min-height: 5; }
+    #explorer-body { height: 1fr; min-height: 5; layers: base geokit-overlay; }
+    #explorer-body.geokit-open > #unified-sidebar {
+        position: absolute; layer: geokit-overlay; offset: 0 3;
+        width: 44; max-width: 100%; height: 85%; min-width: 0;
+        background: #171d25; border: round #405360; padding: 0 1;
+    }
+    #explorer-body.geokit-open #raster-inspector { padding: 0; }
+    #explorer-body.geokit-open #raster-image { padding: 0; }
+    #editor-tabs #map-pointer { width: 1fr; height: 1; color: #94a3b8; }
+    #editor-tabs #geokit-actions, #editor-tabs #geokit-panels,
+    #editor-tabs #geokit-fit, #editor-tabs #raster-close {
+        width: auto; min-width: 8; height: 3; margin: 0; padding: 0 1;
+        background: #202a34; border: round #405360;
+    }
+    #editor-tabs #geokit-actions.active, #editor-tabs #geokit-panels.active {
+        background: #164e63; color: #5eead4;
+    }
     #split-x { width: 1; height: 1fr; background: #334155; color: #5eead4; content-align: center middle; }
     #split-y { height: 1; background: #334155; color: #5eead4; content-align: center middle; }
     PaneDivider:hover { background: #164e63; }
@@ -715,7 +820,7 @@ class AwsBrowser(App):
     #gis-sidebar { width: 100%; height: auto; display: none; }
     #unified-sidebar Collapsible { padding: 0; border: none; }
     #raster-map-pane { width: 1fr; height: 1fr; min-height: 0; overflow: hidden hidden; layers: base inspector controller; align-horizontal: center; }
-    #map-controller { width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
+    #map-controller { display: none; width: 100%; height: 3; background: #202a34; padding: 0; overflow-x: auto; }
     #map-controller Button { min-width: 5; width: 1fr; height: 3; padding: 0; margin: 0; }
     .map-control-row { height: 1; }
     .map-control-row Static { width: 1fr; }
@@ -818,7 +923,7 @@ class AwsBrowser(App):
                 with Collapsible(title="S3 Explorer", collapsed=False, id="s3-explorer-section"):
                     yield ObjectTable(id="table", cursor_type="row")
                 with Collapsible(title="GeoKit · Raster operations", collapsed=False, id="gis-sidebar"):
-                    yield Button("Close raster", id="raster-close")
+                    yield Button("Hide panel", id="geokit-panel-hide")
                     yield Static("Choose Preview to inspect the raster.", id="raster-status", markup=False)
                     with Collapsible(title="Layers · top to bottom", collapsed=False):
                         with Vertical(id="layer-tree"):
@@ -866,7 +971,7 @@ class AwsBrowser(App):
                                 yield Static("Resampling (only for reprojection)")
                                 yield CopyableInput(value="nearest", placeholder="nearest / bilinear / cubic", id="aoi-resampling")
                     with Vertical(id="raster-properties-pane"):
-                        with Collapsible(title="Layers / XYZ basemap", collapsed=True):
+                        with Collapsible(title="Layers / XYZ basemap", collapsed=True, id="geokit-section-layers"):
                             control = PercentSlider(100, 0, "Opacity", id="raster-opacity-slider")
                             control.tooltip = "Drag to adjust scientific raster opacity; release to apply."
                             yield control
@@ -897,7 +1002,7 @@ class AwsBrowser(App):
                             control.tooltip = "Date for time-dependent satellite imagery, YYYY-MM-DD."
                             yield control
                             yield Static("Basemap off | Raster 100%", id="layer-status", markup=False)
-                        with Collapsible(title="Raster filtering", collapsed=True):
+                        with Collapsible(title="Raster filtering", collapsed=True, id="geokit-section-filter"):
                             with Horizontal(classes="raster-row"):
                                 yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-8", classes="chromium-auto-row")
                                 control = Input(placeholder="Show values greater than…", id="raster-threshold-value")
@@ -913,7 +1018,7 @@ class AwsBrowser(App):
                                 control.tooltip = "Switch the raster between foreground and background."
                                 yield control
                             yield Static("Threshold disabled", id="threshold-status", markup=False)
-                        with Collapsible(title="Terrain / DEM", collapsed=True):
+                        with Collapsible(title="Terrain / DEM", collapsed=True, id="geokit-section-terrain"):
                             control = Select([(name, name) for name in CATALOG], value="Auto", allow_blank=False, id="terrain-provider")
                             control.tooltip = "Choose an elevation data provider or local DEM."
                             yield control
@@ -955,7 +1060,7 @@ class AwsBrowser(App):
                                 control.tooltip = "Reset the Earth camera to its home view."
                                 yield control
                             yield Static("No DEM loaded", id="terrain-status", markup=False)
-                        with Collapsible(title="Display settings", collapsed=True):
+                        with Collapsible(title="Display settings", collapsed=True, id="geokit-section-display"):
                             with Horizontal(classes="raster-row"):
                                 yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-11", classes="chromium-auto-row")
                                 control = Button("Band −", id="raster-band-prev")
@@ -983,7 +1088,7 @@ class AwsBrowser(App):
                                 control = Button("Renderer: Classic", id="raster-renderer")
                                 control.tooltip = "Cycle available terminal graphics renderers."
                                 yield control
-                        with Collapsible(title="Raster information", collapsed=True):
+                        with Collapsible(title="Raster information", collapsed=True, id="geokit-section-info"):
                             yield Static("", id="raster-legend", markup=False)
                             yield Static("", id="raster-pixel", markup=False)
                             yield Static("", id="raster-histogram", markup=False)
@@ -998,22 +1103,15 @@ class AwsBrowser(App):
                     yield Static("", id="file-preview-note", markup=False)
                     yield Static("", id="file-preview-content", markup=False)
                 with Vertical(id="raster-inspector"):
-                    yield Static("RASTER EDITOR  |  GeoKit", id="raster-header")
                     with Horizontal(id="editor-tabs"):
-                        yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-14", classes="chromium-auto-row")
-                        control = Button("Raster", id="editor-raster", classes="active")
-                        control.tooltip = "Raster map and visualization controls."
-                        yield control
-                        control = Button("AOI", id="editor-aoi")
-                        control.tooltip = "Draw, edit and export an area of interest."
-                        yield control
-                        control = Button("Properties", id="editor-properties")
-                        control.tooltip = "Inspect dataset metadata and spatial properties."
-                        yield control
+                        yield Button("Actions ▾", id="geokit-actions")
+                        yield Button("Panels ▾", id="geokit-panels")
+                        yield Button("Fit map", id="geokit-fit")
+                        yield Button("Close", id="raster-close")
+                        yield Static("", id="map-pointer", markup=False)
                     with Horizontal(id="gis-workspace"):
                         with Vertical(id="raster-map-pane"):
                             with Horizontal(id="map-controller"):
-                                yield ChromiumControlStrip(self, group="auto", id="chromium-auto-aws-15", classes="chromium-auto-row")
                                 for label, key, tip in [
                                     ("−","zoom-out","Zoom out"),("+","zoom-in","Zoom in"),
                                     ("←","pan-left","Pan west"),("→","pan-right","Pan east"),
@@ -1022,12 +1120,12 @@ class AwsBrowser(App):
                                     ("Undo","aoi-undo","Remove last vertex"),("Clear","aoi-clear","Clear AOI")]:
                                     control = Button(label, id="raster-"+key)
                                     control.tooltip = tip
-                            yield Static("", id="map-pointer", markup=False)
                             yield RasterCanvas("", id="raster-image", markup=False)
                             if TGPImage is not None:
                                 yield ClickableKitty(id="native-kitty")
                                 yield ClickableSixel(id="native-sixel")
                             yield Static("", id="pixel-inspector", markup=False)
+            yield GeoKitMenu(id="geokit-menu")
 
     def compose_bottom_panel(self) -> ComposeResult:
         """Compose the shared terminal and its resize handle."""
@@ -1506,13 +1604,61 @@ class AwsBrowser(App):
                 await self.resource_operation("CopyObjectWorkflow", bucket + "/" + key + " -> " + dest_bucket + "/" + dest_key, lambda: self.cloud.copy_object_safe(bucket, key, dest_bucket, dest_key))
         self.push_screen(TransferDialog(action, "s3://" + bucket + "/" + (prefix if action == "Upload" else key), prefix if action == "Upload" else ("./" if action == "Download" else "")), confirmed)
 
-    def select_editor(self, tab):
-        # AOI editing keeps the map visible; properties are a separate panel.
+    def close_geokit_menu(self, *, restore_focus=True):
+        menu = self.query_one("#geokit-menu", GeoKitMenu)
+        if not menu.display:
+            return False
+        menu.display = False
+        for name in ("geokit-actions", "geokit-panels"):
+            self.query_one("#" + name, Button).remove_class("active")
+        if restore_focus:
+            self.query_one("#" + menu.anchor, Button).focus()
+        return True
+
+    def set_geokit_panel(self, opened, *, restore_focus=True):
+        sidebar = self.query_one("#unified-sidebar")
+        if not self.raster_context:
+            return False
+        was_open = sidebar.display
+        sidebar.display = opened
+        self.query_one("#geokit-panels", Button).label = "Panels ▴" if opened else "Panels ▾"
+        if not opened and was_open and restore_focus:
+            self.query_one("#geokit-panels", Button).focus()
+        return was_open
+
+    def dismiss_geokit_overlay(self):
+        if self.close_geokit_menu():
+            return True
+        if self.raster_context and self.terrain_visible() and self.query_one("#unified-sidebar").display:
+            self.set_geokit_panel(False)
+            return True
+        return False
+
+    def select_editor(self, tab, *, show_panel=True):
         self.query_one("#raster-map-pane").display = True
         self.query_one("#raster-aoi-pane").display = tab == "aoi"
         self.query_one("#raster-properties-pane").display = tab != "aoi"
-        for name in ("raster", "aoi", "properties"):
-            self.query_one("#editor-" + name).set_class(name == tab, "active")
+        if show_panel:
+            self.set_geokit_panel(True)
+
+    def show_geokit_panel(self, name):
+        self.close_geokit_menu(restore_focus=False)
+        self.select_editor("aoi" if name == "aoi" else "properties")
+        if name != "aoi":
+            section = self.query_one("#geokit-section-" + name, Collapsible)
+            section.collapsed = False
+            self.call_after_refresh(section.scroll_visible, animate=False)
+        self.query_one("#geokit-panel-hide", Button).focus()
+
+    def _open_geokit_menu(self, groups, anchor):
+        menu = self.query_one("#geokit-menu", GeoKitMenu)
+        if menu.display and menu.anchor == anchor:
+            self.close_geokit_menu()
+            return
+        self.close_geokit_menu(restore_focus=False)
+        self.set_geokit_panel(False, restore_focus=False)
+        self.query_one("#" + anchor, Button).add_class("active")
+        menu.open(groups, anchor)
 
     async def load_xyz_layer(self, ctx, result):
         from .xyz import render_osm, PROVIDERS
@@ -1544,6 +1690,13 @@ class AwsBrowser(App):
         self.preview_target = None
         self.query_one("#file-inspector", Vertical).display = False
         self.query_one("#pixel-inspector", Static).display = False
+        self.close_geokit_menu(restore_focus=False)
+        self.query_one("#explorer-body").remove_class("geokit-open")
+        self.query_one("#unified-sidebar").display = True
+        self.query_one("#split-x").display = True
+        self.query_one("#s3-explorer-section").display = getattr(self, "active_platform", "aws") == "aws"
+        self.query_one("#details-title").display = True
+        self.query_one("#geokit-panels", Button).label = "Panels ▾"
         self.raster_context = None
         self.raster_result = None
         for widget in self.query("#native-kitty, #native-sixel"):
@@ -1556,6 +1709,8 @@ class AwsBrowser(App):
         self.query_one("#details-title", Static).update("Details")
         self.query_one("#unified-sidebar").styles.width = 38
         self.query_one("#details", VerticalScroll).styles.width = "1fr"
+        if getattr(self,"active_platform","aws") == "aws":
+            self.query_one("#table").focus()
 
     def update_layer_order(self):
         ctx = self.raster_context or {}
@@ -1583,20 +1738,34 @@ class AwsBrowser(App):
     def _refit_cached_raster(self, ctx, result):
         if self.raster_context is ctx and self.raster_result is result:
             self._render_inline_raster(result, pointer_only=True)
+            if (ctx.get("terrain_mode") == "3D" and ctx.get("dem_path")
+                    and ctx.get("_terrain_viewport_requested") != self._geokit_viewport()):
+                self.request_terrain(ctx, result)
 
-    def _set_native_raster_frame(self, widget, image):
-        # Fit the image into the remaining map area using physical cell aspect.
+    def _geokit_map_cells(self):
         pane = self.query_one("#raster-map-pane")
-        available_w = max(1, pane.content_size.width)
-        available_h = max(1, pane.content_size.height - self.query_one("#map-controller").outer_size.height - (self.query_one("#map-pointer").outer_size.height if self.query_one("#map-pointer").display else 0))
-        cell_ratio = 0.5
+        controller = self.query_one("#map-controller")
+        return map_cells(pane.content_size.width, pane.content_size.height,
+                         controller.outer_size.height if controller.display else 0)
+
+    def _geokit_cell_pixels(self):
         try:
             import fcntl, termios, struct
             rows, cols, pxw, pxh = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\x00"*8))
             if rows and cols and pxw and pxh:
-                cell_ratio = (pxw/cols)/(pxh/rows)
+                return pxw / cols, pxh / rows
         except (OSError, ValueError, ImportError):
             pass
+        return 8, 16
+
+    def _geokit_viewport(self):
+        return viewport_pixels(self._geokit_map_cells(), self._geokit_cell_pixels())
+
+    def _set_native_raster_frame(self, widget, image):
+        # Fit the image into the map area using physical cell aspect.
+        available_w, available_h = self._geokit_map_cells()
+        cell_w, cell_h = self._geokit_cell_pixels()
+        cell_ratio = cell_w / cell_h
         aspect = image.width / max(1, image.height)
         fit_w = min(available_w, max(1, int(available_h*aspect/cell_ratio)))
         fit_h = min(available_h, max(1, round(fit_w*cell_ratio/aspect)))
@@ -1715,6 +1884,7 @@ class AwsBrowser(App):
             self.run_worker(self.load_xyz_layer(ctx, result), group="xyz-layer", exclusive=True)
         self.query_one("#raster-renderer", Button).label = "Renderer: " + mode.title()
         self.query_one("#raster-legend", Static).update(result["legend"])
+        self.query_one("#map-pointer", Static).update(f"{ctx['key'].rsplit('/', 1)[-1]} · Band {info['band']}/{info['bands']}")
         self.query_one("#raster-status", Static).update(
             f"{ctx['key'].rsplit('/', 1)[-1]} | Band {info['band']}/{info['bands']} "
             f"| {ctx['zoom']:g}× | {ctx['colormap']} | {ctx['stretch']}% stretch"
@@ -2068,6 +2238,7 @@ class AwsBrowser(App):
             return
         self.raster_generation += 1
         generation = self.raster_generation
+        self.query_one("#map-pointer", Static).update("Loading raster…")
         self.query_one("#raster-status", Static).update("Downloading full original to temporary disk…" if ctx.get("full") else "Reading requested raster blocks from S3…")
         self.log_event("RasterPreview", "started", scope=ctx["bucket"] + "/" + ctx["key"],
                        band=ctx["band"], zoom=ctx["zoom"])
@@ -2108,6 +2279,7 @@ class AwsBrowser(App):
                 result["cache_hit"] = False
         except OperationStopped:
             if generation == self.raster_generation:
+                self.query_one("#map-pointer", Static).update("Raster operation stopped")
                 self.query_one("#raster-status", Static).update("Raster operation stopped.")
                 self.log_event("RasterPreview", "stopped")
             return
@@ -2115,6 +2287,7 @@ class AwsBrowser(App):
             if generation == self.raster_generation:
                 self.query_one("#raster-status", Static).update(
                     str(exc) if isinstance(exc, ValueError) else "Raster preview failed; inspect activity log.")
+                self.query_one("#map-pointer", Static).update("Raster failed · see Logs")
                 self.log_event("RasterPreview", "failed", error_type=type(exc).__name__,
                                error_code=getattr(exc, "code", ""))
             return
@@ -2159,8 +2332,8 @@ class AwsBrowser(App):
         opacity = ctx.get("opacity",65)/100 if ctx.get("layer_visible",True) else 0
         palette, stretch = ctx["colormap"], ctx["stretch"]
         vectors = dict(ctx.get("vector_layers", {}))
-        pane = self.query_one("#raster-map-pane").content_size
-        viewport = (max(64,pane.width*8),max(64,(pane.height-2-self.query_one("#map-controller").outer_size.height)*16))
+        viewport = self._geokit_viewport()
+        ctx["_terrain_viewport_requested"] = viewport
 
         def build():
             info = result["raster_info"]
@@ -2220,6 +2393,7 @@ class AwsBrowser(App):
         except Exception as exc:
             if self.terrain_visible() and self.raster_context is ctx and ctx.get("_terrain_revision") == revision and ctx.get("dem_path") == path:
                 self.query_one("#terrain-status", Static).update("Terrain failed: " + str(exc))
+                self.query_one("#map-pointer", Static).update("Terrain failed · Panels › Terrain / DEM")
             return
         first_frame_ms = (time.perf_counter()-submitted_at)*1000
         def current():
@@ -2264,6 +2438,7 @@ class AwsBrowser(App):
             ctx["_terrain_result"],ctx["_terrain_image"] = result,image
             if ctx.get("_terrain_status_text") != status:
                 self.query_one("#terrain-status", Static).update(status)
+                self.query_one("#map-pointer", Static).update(f"Terrain · {first_frame_ms:.0f} ms · {camera['percent']:.1f}%" if mode == "3D" else "Terrain · 2D")
                 ctx["_terrain_status_text"] = status
             self._present_terrain_frame(ctx, image)
         if not current():
@@ -2692,10 +2867,15 @@ class AwsBrowser(App):
         self.query_one("#raster-inspector", Vertical).display = True
         self.query_one("#gis-sidebar").display = True
         self.query_one("#details").styles.overflow_y = "hidden"
-        self.select_editor("raster")
+        self.query_one("#explorer-body").add_class("geokit-open")
+        self.query_one("#split-x").display = False
+        self.query_one("#s3-explorer-section").display = False
+        self.query_one("#map-controller").display = False
+        self.query_one("#details-title").display = False
+        self.select_editor("raster", show_panel=False)
+        self.set_geokit_panel(False, restore_focus=False)
         self.query_one("#metadata", Static).display = False
-        self.query_one("#details-title", Static).update("Raster inspector")
-        self.query_one("#unified-sidebar").styles.width = 38
+        self.query_one("#unified-sidebar").styles.width = 44
         self.query_one("#details", VerticalScroll).styles.width = "1fr"
         self.raster_result = None
         await self._load_inline_raster()
@@ -2756,6 +2936,11 @@ class AwsBrowser(App):
         await self.resource_operation("ListObjectVersions", bucket + "/" + key, lambda: {"object": key, "versions": self.cloud.versions(bucket, key), "limit": 100})
 
     async def action_back(self):
+        if self.dismiss_geokit_overlay():
+            return
+        if self.raster_context and self.terrain_visible():
+            self.close_raster()
+            return
         if self.mode == "objects":
             if not self.prefix:
                 await self.show_buckets()
@@ -2865,39 +3050,9 @@ class AwsBrowser(App):
 
     def open_raster_actions(self):
         ctx = self.raster_context
-        if not ctx or not self.raster_result:
+        if not ctx or not self.terrain_visible() or not self.raster_result:
             return
-        polygon = len(set(map(tuple, ctx.get("aoi", [])))) >= 3
-        info = self.raster_result["raster_info"]
-        groups = [
-            ("Download", [
-                ("raster-aoi-export", "Download selected polygon (AOI)", polygon),
-                ("raster-download-original", "Download full GeoTIFF", True),
-            ]),
-            ("Zoom", [
-                ("raster-zoom-in", "Zoom in", ctx["zoom"] < 64),
-                ("raster-zoom-out", "Zoom out", ctx["zoom"] > 1),
-                ("raster-fit", "Fit full image", True),
-            ]),
-            ("Polygon", [
-                ("raster-aoi-draw", "Finish polygon" if ctx.get("drawing") else "Draw polygon", True),
-                ("raster-aoi-undo", "Undo polygon vertex", bool(ctx.get("aoi"))),
-                ("raster-aoi-clear", "Clear polygon", bool(ctx.get("aoi"))),
-            ]),
-            ("Raster operations", [
-                ("raster-band-prev", "Previous band", ctx["band"] > 1),
-                ("raster-band-next", "Next band", ctx["band"] < info["bands"]),
-                ("raster-palette-next", "Next color palette", True),
-                ("raster-palette-prev", "Previous color palette", True),
-                ("raster-stretch-up", "Increase stretch", ctx["stretch"] < 10),
-                ("raster-stretch-down", "Decrease stretch", ctx["stretch"] > 0),
-                ("raster-show-properties", "Raster properties", True),
-            ]),
-        ]
-        def chosen(control):
-            if control and self.raster_context is ctx:
-                self.schedule_control(control)
-        self.push_screen(ExplorerActions("Raster map actions", groups), chosen)
+        self._open_geokit_menu(geokit_actions(ctx, self.raster_result["raster_info"]["bands"]), "geokit-actions")
 
     def open_actions(self, category=None):
         groups = self.action_groups()
@@ -2906,7 +3061,10 @@ class AwsBrowser(App):
         self.push_screen(ExplorerActions(category.title() + " actions" if category else "All explorer actions", groups), self._action_chosen)
 
     def action_explorer_actions(self):
-        self.open_actions()
+        if self.raster_context and self.terrain_visible():
+            self.open_raster_actions()
+        else:
+            self.open_actions()
 
     async def _action_chosen(self, control):
         if control:
@@ -2955,6 +3113,21 @@ class AwsBrowser(App):
 
     async def dispatch_control(self, control):
         self.log_event("button", "clicked", button=control)
+        if control and control.startswith("geokit-"):
+            if not self.raster_context or not self.terrain_visible():
+                return
+            if control == "geokit-actions":
+                self.open_raster_actions()
+            elif control == "geokit-panels":
+                self._open_geokit_menu(geokit_panels(), "geokit-panels")
+            elif control == "geokit-fit":
+                self.close_geokit_menu()
+                await self.raster_action("raster-fit")
+            elif control == "geokit-panel-hide":
+                self.set_geokit_panel(False)
+            elif control.startswith("geokit-panel-"):
+                self.show_geokit_panel(control.removeprefix("geokit-panel-"))
+            return
         if control == "layer-tree-reverse":
             await self.raster_action("raster-stack-toggle")
             return
@@ -2974,7 +3147,7 @@ class AwsBrowser(App):
             self.action_terminal()
             return
         if control == "commands":
-            self.open_actions()
+            self.action_explorer_actions()
             return
         if control in ("editor-raster", "editor-aoi", "editor-properties"):
             self.select_editor(control.removeprefix("editor-"))

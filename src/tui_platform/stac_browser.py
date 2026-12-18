@@ -40,7 +40,7 @@ from .stac.catalog import (DEFAULT_CATALOG, MAX_BYTES, MAX_ROWS, BATCH_SIZE, PAG
 from .stac.tooltips import STAC_TOOLTIPS, STAC_PREREQUISITES, STAC_NEXT_STEPS, stac_tooltip
 from .stac.profiles import StacProfiles
 from .stac.calendar import StacDateCalendar
-from .stac.controls import StacHoverMenu, StacEntryTable, StacZoomSlider
+from .stac.controls import StacMapMenus, StacEntryTable, StacZoomSlider
 from .stac.search_controller import StacSearchController
 from .stac.map_controller import StacMapController
 from .stac.preview_controller import StacPreviewController
@@ -112,13 +112,19 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     #stac-actions Button { width: 1fr; min-width: 8; }
     #stac-toolbar Input { min-width: 12; }
     #stac-toolbar Button { min-width: 6; margin-left: 0; }
-    #stac-map-controls { layer: menus; dock: right; width: 6; height: auto; background: transparent; padding: 0; overflow: hidden hidden; }
-    StacHoverMenu { width: 6; height: auto; align: center top; background: #263238; border: round #46565e; }
-    StacHoverMenu .stac-menu-art { width: 4; height: 2; }
-    StacHoverMenu Button { width: 100%; height: 3; border: none; background: #263238; }
-    StacHoverMenu Button:hover { background: #40515a; }
-    StacHoverMenu.menu-open { width: 16; background: #263238; }
-    #stac-map-controls Button { min-width: 5; width: 1fr; height: 3; margin: 0; padding: 0; }
+    #stac-map-controls { layer: menus; position: absolute; offset: 0 0;
+        width: 6; max-width: 100%; height: auto; max-height: 100%; align: left top;
+        background: transparent; padding: 0; }
+    #stac-menu-rail { width: 6; height: auto; background: transparent; }
+    #stac-menu-rail Button { width: 6; min-width: 6; height: 3; min-height: 3;
+        margin: 0; padding: 0; border: round #405360; background: #202a34; color: #5eead4; }
+    #stac-menu-rail Button.active, #stac-menu-rail Button:hover { background: #164e63; }
+    #stac-map-controls .stac-flyout { width: 1fr; min-width: 7; height: auto;
+        max-height: 18; background: #171d25; border: round #405360; display: none; }
+    #stac-map-controls .stac-flyout Button { width: 100%; height: 3; min-height: 3;
+        min-width: 7; border: none; background: #202a34; color: #e9f1f5; padding: 0 1; }
+    #stac-map-controls .stac-flyout Button:hover, #stac-map-controls .stac-flyout Button:focus {
+        background: #164e63; color: #5eead4; }
     #stac-zoom-label { background: transparent; width: 100%; height: 5; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: auto; max-height: 72%; }
@@ -323,24 +329,25 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                                 yield image_type(id="stac-map-image")
                             else:
                                 yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
-                            with Vertical(id="stac-map-controls"):
-                                with StacHoverMenu("◈", id="stac-menu-view"):
-                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-view-icons", classes="chromium-auto-menu")
+                            with StacMapMenus(id="stac-map-controls"):
+                                with Vertical(id="stac-menu-rail"):
+                                    for key, icon, label in StacMapMenus.GROUPS:
+                                        trigger = Button(icon + " ›", id="stac-trigger-" + key)
+                                        trigger.tooltip = label
+                                        yield trigger
+                                with VerticalScroll(id="stac-menu-view", classes="stac-flyout"):
                                     for label, key in [("2D map","2d"),("3D globe","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
                                         yield Button(label, id="stac-map-"+key)
-                                with StacHoverMenu("⬠", id="stac-menu-aoi"):
-                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-aoi-icons", classes="chromium-auto-menu")
+                                with VerticalScroll(id="stac-menu-aoi", classes="stac-flyout"):
                                     for label,key in [("Draw AOI","draw"),("Undo drawing","undo"),("Clear drawing","clear")]:
                                         yield Button(label,id="stac-map-"+key)
                                     yield Button("AOI / WKT", id="stac-menu-aoi-panel")
-                                with StacHoverMenu("▤", id="stac-menu-items"):
-                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-items-icons", classes="chromium-auto-menu")
+                                with VerticalScroll(id="stac-menu-items", classes="stac-flyout"):
                                     yield Button("Browse items", id="stac-menu-browse")
                                     yield Button("Item details", id="stac-menu-details")
                                     yield Button("Fit selected", id="stac-menu-fit")
                                     yield Button("Clear selection", id="stac-menu-clear")
-                                with StacHoverMenu("⚒", id="stac-menu-tools"):
-                                    yield ChromiumControlStrip(self, group="auto", id="stac-map-tools-icons", classes="chromium-auto-menu")
+                                with VerticalScroll(id="stac-menu-tools", classes="stac-flyout"):
                                     yield Button("Layers / Preview", id="stac-menu-layers")
                                     yield Button("GeoKit", id="stac-menu-geokit")
                                     yield Button("History", id="stac-menu-history")
@@ -645,18 +652,15 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         if control == "stac-menu-layers":
             self.query_one("#stac-inspector").display = True
             self._inspector_tab(False, preview=True)
-            self.call_after_refresh(self._refresh_map_view)
             return
         if control == "stac-inspector-close":
             self.query_one("#stac-inspector").display = False
             self.query_one("#stac-focus-map", Button).label = "Restore"
-            self.call_after_refresh(self._refresh_map_view)
             return
         if control in ("stac-menu-browse", "stac-menu-details", "stac-menu-aoi-panel"):
             self.query_one("#stac-inspector").display = True
             self.query_one("#stac-focus-map", Button).label = "Focus"
             self._inspector_tab(control == "stac-menu-details", aoi=control == "stac-menu-aoi-panel")
-            self.call_after_refresh(self._refresh_map_view)
             return
         if control in ("stac-menu-history", "stac-menu-copy"):
             method = getattr(self.app, "_open_diagnostic_history" if control.endswith("history") else "_copy_diagnostics", None)

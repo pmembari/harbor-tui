@@ -6,7 +6,7 @@ import sys
 from textual.widgets import Button, Input, Static, TextArea, DataTable
 from .calendar import StacDateCalendar
 from .profiles import StacProfiles
-from .controls import StacZoomSlider
+from .controls import StacZoomSlider, StacMapMenus
 from .spatial_search import bbox_feature
 
 class StacMapController:
@@ -99,11 +99,13 @@ class StacMapController:
         # Never route overlay clicks, scrolls or AOI vertices to the map beneath.
         controls = (
             self.query_one("#stac-inspector"),
-            self.query_one("#stac-map-controls"),
             self.query_one("#stac-search"),
             self.query_one(StacProfiles),
             self.query_one(StacDateCalendar),
         )
+        menus = self.query_one(StacMapMenus)
+        if menus.display and menus.visible and menus.contains_pointer(event.screen_x, event.screen_y):
+            return True
         return any(
             control.display and control.visible
             and control.region.contains(event.screen_x, event.screen_y)
@@ -138,6 +140,7 @@ class StacMapController:
             return
         if self._map_controls_contain(event):
             return
+        self.query_one(StacMapMenus).close_menu(restore_focus=False)
         hit = self._nav_hit(event)
         if hit:
             event.stop()
@@ -300,6 +303,8 @@ class StacMapController:
     def on_key(self, event):
         if event.key == "escape":
             event.stop()
+            if self.query_one(StacMapMenus).close_menu():
+                return
             self.action_cancel_workspace()
             return
         if event.key == "ctrl+z" and not isinstance(self.app.focused, (Input, TextArea)):
