@@ -117,12 +117,12 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
         background: transparent; padding: 0; }
     #stac-menu-rail { width: 8; height: auto; background: transparent; }
     #stac-menu-rail Button { width: 8; min-width: 8; height: 3; min-height: 3;
-        margin: 0; padding: 0; line-pad: 0; text-overflow: ellipsis; border: round #405360; background: #202a34; color: #5eead4; }
+        margin: 0; padding: 0; text-overflow: ellipsis; border: round #405360; background: #202a34; color: #5eead4; }
     #stac-menu-rail Button.active, #stac-menu-rail Button:hover { background: #164e63; }
     #stac-map-controls .stac-flyout { width: 1fr; min-width: 7; height: auto;
         max-height: 18; background: #171d25; border: round #405360; display: none; }
     #stac-map-controls .stac-flyout Button { width: 100%; height: 3; min-height: 3;
-        min-width: 9; border: none; background: #202a34; color: #e9f1f5; padding: 0 1; line-pad: 0; text-overflow: ellipsis; }
+        min-width: 9; border: none; background: #202a34; color: #e9f1f5; padding: 0 1; text-overflow: ellipsis; }
     #stac-map-controls .stac-flyout Button:hover, #stac-map-controls .stac-flyout Button:focus {
         background: #164e63; color: #5eead4; }
     #stac-zoom-label { background: transparent; width: 100%; height: 5; content-align: center middle; text-align: center; }

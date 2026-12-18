@@ -686,7 +686,7 @@ class GeoKitMenu(Horizontal):
     GeoKitMenu .geokit-categories { width: 2fr; }
     GeoKitMenu .geokit-entries { width: 3fr; border-left: solid #405360; }
     GeoKitMenu Button { width: 100%; min-width: 7; height: 3;
-        background: #202a34; color: #e9f1f5; border: none; padding: 0 1; line-pad: 0; text-overflow: ellipsis; }
+        background: #202a34; color: #e9f1f5; border: none; padding: 0 1; text-overflow: ellipsis; }
     GeoKitMenu Button.active, GeoKitMenu Button:hover, GeoKitMenu Button:focus {
         background: #164e63; color: #5eead4; }
     """
