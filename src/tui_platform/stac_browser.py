@@ -54,6 +54,17 @@ async def fetch_batch(url, auth=None, limit=BATCH_SIZE, on_progress=None):
         url, auth=auth, limit=limit, on_progress=on_progress, fetcher=fetch_stac)
 
 
+class StacMapFrame(Vertical):
+    """Report split-pane changes even when the outer browser stays the same size."""
+    def __init__(self, browser, **kwargs):
+        super().__init__(**kwargs)
+        self.browser = browser
+
+    def on_resize(self, event):
+        if self.browser.is_mounted:
+            self.browser.on_resize(event)
+
+
 class StacBrowser(StacSearchController, StacMapController, StacPreviewController, StacResultsController, Vertical):
     """Minimal STAC explorer with explicit HTTP loading and no extra dependencies."""
 
@@ -70,7 +81,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     #stac-toolbar Input { width: 1fr; }
     #stac-toolbar Button { width: auto; min-width: 8; margin-left: 1; }
     #stac-current { height: 1; color: #94a3b8; }
-    #stac-body { height: 1fr; min-height: 5; layers: base foreground2; }
+    #stac-body { height: 1fr; min-height: 5; layers: base; }
     #stac-search { height: auto; display: none; }
     #stac-search Horizontal, #stac-map-controls { height: 3; }
     #stac-search Input { width: 1fr; min-width: 0; }
@@ -83,7 +94,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     #stac-map { display: none; }
     
     #stac-map-controls Button { min-width: 4; width: 1fr; }
-    #stac-left { layer: base; width: 100%; height: 1fr; }
+    #stac-left { layer: base; width: 1fr; height: 1fr; }
     #stac-tables { height: 1fr; min-height: 4; }
     #stac-table, #stac-item-tree { width: 1fr; height: 100%; }
     #stac-list-navigation { height: 3; }
@@ -128,7 +139,7 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
     #stac-zoom-label { background: transparent; width: 100%; height: 5; content-align: center middle; text-align: center; }
     #stac-profile-panel { height: 1fr; }
     StacProfiles { height: auto; max-height: 72%; }
-    #stac-inspector { layer: foreground2; dock: right; width: 48%; min-width: 32; height: 100%; margin: 0 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
+    #stac-inspector { layer: base; width: 48%; min-width: 32; height: 100%; margin: 0 1 0 0; border: round #526575; background: #202a34; padding: 0 1; }
     #stac-inspector-tabs { height: 3; }
     #stac-inspector-tabs Button { width: 1fr; min-width: 0; padding: 0; }
     #stac-inspector-tabs #stac-inspector-close { width: 5; min-width: 3; }
@@ -320,50 +331,8 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
             yield StacDateCalendar(id="stac-calendar-panel")
             yield Static("Choose Open to load a STAC catalog. No data downloads.", id="stac-current", markup=False)
             with Horizontal(id="stac-body"):
-                with Vertical(id="stac-left"):
-                    with Vertical(id="stac-map"):
-                        with Vertical(id="stac-map-frame"):
-                            from .aws.app import TGPImage, SixelImage, native_backend
-                            if native_backend() == "kitty":
-                                from .shared.map_kitty import IncrementalKittyMap
-                                image_type = IncrementalKittyMap
-                            else:
-                                image_type = SixelImage if native_backend() == "sixel" else None
-                            if image_type is not None:
-                                yield image_type(id="stac-map-image")
-                            else:
-                                yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
-                            with StacMapMenus(id="stac-map-controls"):
-                                with Vertical(id="stac-menu-rail"):
-                                    for key, icon, label in StacMapMenus.GROUPS:
-                                        trigger = Button(icon + " ›", id="stac-trigger-" + key)
-                                        trigger.tooltip = label
-                                        yield trigger
-                                with VerticalScroll(id="stac-menu-view", classes="stac-flyout"):
-                                    for label, key in [("2D map","2d"),("3D globe","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
-                                        yield Button(label, id="stac-map-"+key)
-                                with VerticalScroll(id="stac-menu-aoi", classes="stac-flyout"):
-                                    for label,key in [("Draw AOI","draw"),("Undo drawing","undo"),("Clear drawing","clear")]:
-                                        yield Button(label,id="stac-map-"+key)
-                                    yield Button("AOI / WKT", id="stac-menu-aoi-panel")
-                                with VerticalScroll(id="stac-menu-items", classes="stac-flyout"):
-                                    yield Button("Browse items", id="stac-menu-browse")
-                                    yield Button("Item details", id="stac-menu-details")
-                                    yield Button("Fit selected", id="stac-menu-fit")
-                                    yield Button("Clear selection", id="stac-menu-clear")
-                                with VerticalScroll(id="stac-menu-tools", classes="stac-flyout"):
-                                    yield Button("Layers / Preview", id="stac-menu-layers")
-                                    yield Button("GeoKit", id="stac-menu-geokit")
-                                    yield Button("History", id="stac-menu-history")
-                                    yield Button("Copy diagnostics", id="stac-menu-copy")
-                            # Navigation is drawn directly onto map pixels, rather
-                            # than using clipped image widgets over the map.
-                            with Vertical(id="stac-navigation-legacy"):
-                                yield Input(value="5", id="stac-pan-step", type="number")
-                                yield StacZoomSlider(id="stac-zoom-label")
-
                 with Vertical(id="stac-inspector"):
-                    yield Static("Foreground 2 · STAC browser", id="stac-foreground-title")
+                    yield Static("STAC browser", id="stac-foreground-title")
                     with Horizontal(id="stac-inspector-tabs"):
                         yield ChromiumControlStrip(self, group="auto", id="stac-inspector-tabs-icons", classes="chromium-auto-row")
                         yield Button("Collections / Items", id="stac-list-tab", variant="primary")
@@ -476,6 +445,45 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                             yield Static("Conversion result")
                             yield TextArea(id="stac-aoi-result")
                             yield Static("Ready. Draw an AOI or open a STAC Item.", id="stac-aoi-message", markup=False)
+
+                with Vertical(id="stac-left"):
+                    with Vertical(id="stac-map"):
+                        with StacMapFrame(self, id="stac-map-frame"):
+                            from .aws.app import TGPImage, SixelImage, native_backend
+                            backend = native_backend()
+                            image_type = TGPImage if backend == "kitty" else SixelImage if backend == "sixel" else None
+                            if image_type is not None:
+                                yield image_type(id="stac-map-image")
+                            else:
+                                yield Static("Map requires Kitty or Sixel.", id="stac-map-image")
+                            with StacMapMenus(id="stac-map-controls"):
+                                with Vertical(id="stac-menu-rail"):
+                                    for key, icon, label in StacMapMenus.GROUPS:
+                                        trigger = Button(icon + " ›", id="stac-trigger-" + key)
+                                        trigger.tooltip = label
+                                        yield trigger
+                                with VerticalScroll(id="stac-menu-view", classes="stac-flyout"):
+                                    for label, key in [("2D map","2d"),("3D globe","3d"),("Rotate","rotate"),("Pitch","pitch"),("Height","height")]:
+                                        yield Button(label, id="stac-map-"+key)
+                                with VerticalScroll(id="stac-menu-aoi", classes="stac-flyout"):
+                                    for label,key in [("Draw AOI","draw"),("Undo drawing","undo"),("Clear drawing","clear")]:
+                                        yield Button(label,id="stac-map-"+key)
+                                    yield Button("AOI / WKT", id="stac-menu-aoi-panel")
+                                with VerticalScroll(id="stac-menu-items", classes="stac-flyout"):
+                                    yield Button("Browse items", id="stac-menu-browse")
+                                    yield Button("Item details", id="stac-menu-details")
+                                    yield Button("Fit selected", id="stac-menu-fit")
+                                    yield Button("Clear selection", id="stac-menu-clear")
+                                with VerticalScroll(id="stac-menu-tools", classes="stac-flyout"):
+                                    yield Button("Layers / Preview", id="stac-menu-layers")
+                                    yield Button("GeoKit", id="stac-menu-geokit")
+                                    yield Button("History", id="stac-menu-history")
+                                    yield Button("Copy diagnostics", id="stac-menu-copy")
+                            # Navigation is drawn directly onto map pixels, rather
+                            # than using clipped image widgets over the map.
+                            with Vertical(id="stac-navigation-legacy"):
+                                yield Input(value="5", id="stac-pan-step", type="number")
+                                yield StacZoomSlider(id="stac-zoom-label")
             yield Static("Preload: idle", id="stac-preload-status", markup=False)
             yield Static("Collections · Items · Assets  |  Enter opens a row", id="stac-status", markup=False)
 

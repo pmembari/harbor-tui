@@ -121,8 +121,6 @@ class PercentSlider(Static):
 
 
 if TGPImage is not None:
-    from ..shared.map_kitty import IncrementalKittyMap
-
     class MapInteraction:
         _drag_start = None
         _dragged = False
@@ -211,7 +209,7 @@ if TGPImage is not None:
             event.stop()
             self.app.queue_wheel_zoom(self, event.x, event.y, -1)
 
-    class ClickableKitty(MapInteraction, IncrementalKittyMap):
+    class ClickableKitty(MapInteraction, TGPImage, Renderable=KittyRenderable):
         pass
 
     class ClickableSixel(MapInteraction, SixelImage, Renderable=SixelRenderable):
@@ -679,16 +677,19 @@ class ObjectTable(DataTable):
 class GeoKitMenu(Horizontal):
     """In-place cascading menu. The map stays mounted at the same size."""
     DEFAULT_CSS = """
-    GeoKitMenu { position: absolute; layer: geokit-overlay; offset: 0 3;
-        width: 100%; max-width: 62; height: 24; max-height: 85%;
+    #geokit-menu { position: absolute; layer: geokit-overlay; offset: 0 3;
+        width: 54; max-width: 100%; height: 19; max-height: 85%;
         background: #171d25; border: round #405360; display: none; }
-    GeoKitMenu VerticalScroll { height: 1fr; }
-    GeoKitMenu .geokit-categories { width: 2fr; }
-    GeoKitMenu .geokit-entries { width: 3fr; border-left: solid #405360; }
-    GeoKitMenu Button { width: 100%; min-width: 7; height: 3;
-        background: #202a34; color: #e9f1f5; border: none; padding: 0 1; text-overflow: ellipsis; }
-    GeoKitMenu Button.active, GeoKitMenu Button:hover, GeoKitMenu Button:focus {
-        background: #164e63; color: #5eead4; }
+    #geokit-menu VerticalScroll { height: 1fr; padding: 0 1; }
+    #geokit-menu .geokit-categories { width: 2fr; }
+    #geokit-menu .geokit-entries { width: 3fr; border-left: solid #405360; }
+    #geokit-menu Button { width: 100%; min-width: 7; height: 2; min-height: 2;
+        margin: 0; background: transparent; color: #e9f1f5; border: none;
+        padding: 0 1; text-overflow: ellipsis; text-align: left;
+        content-align: left middle; text-style: none; }
+    #geokit-menu Button.active, #geokit-menu Button:hover, #geokit-menu Button:focus {
+        border: none; background: #164e63; color: #5eead4; text-style: none; }
+    #geokit-menu Button:disabled { border: none; color: #64748b; background: transparent; }
     """
     def compose(self):
         with VerticalScroll(classes="geokit-categories"):
@@ -697,11 +698,6 @@ class GeoKitMenu(Horizontal):
         with VerticalScroll(classes="geokit-entries"):
             for i in range(10):
                 yield Button("", id=f"geokit-entry-{i}")
-
-    def on_mount(self):
-        for button in self.query(Button):
-            button.styles.line_pad = 0
-            button.styles.text_overflow = "ellipsis"
 
     def open(self, groups, anchor):
         self.groups, self.anchor = groups, anchor
@@ -784,10 +780,10 @@ class AwsBrowser(App):
     }
     #explorer-body.geokit-open #raster-inspector { padding: 0; }
     #explorer-body.geokit-open #raster-image { padding: 0; }
-    #editor-tabs #map-pointer { width: 1fr; height: 1; color: #94a3b8; }
+    #editor-tabs #map-pointer { width: 1fr; height: 3; color: #94a3b8; content-align: left middle; padding: 0 1; text-overflow: ellipsis; }
     #editor-tabs #geokit-actions, #editor-tabs #geokit-panels,
     #editor-tabs #geokit-fit, #editor-tabs #raster-close {
-        width: auto; min-width: 8; height: 3; margin: 0; padding: 0 1;
+        width: auto; min-width: 8; height: 3; margin: 0 1 0 0; padding: 0 1;
         background: #202a34; border: round #405360;
     }
     #editor-tabs #geokit-actions.active, #editor-tabs #geokit-panels.active {
@@ -1112,8 +1108,8 @@ class AwsBrowser(App):
                     yield Static("", id="file-preview-content", markup=False)
                 with Vertical(id="raster-inspector"):
                     with Horizontal(id="editor-tabs"):
-                        yield Button("Actions ▾", id="geokit-actions")
-                        yield Button("Panels ▾", id="geokit-panels")
+                        yield Button("Map tools ▾", id="geokit-actions")
+                        yield Button("Settings ▾", id="geokit-panels")
                         yield Button("Fit map", id="geokit-fit")
                         yield Button("Close", id="raster-close")
                         yield Static("", id="map-pointer", markup=False)
@@ -1629,7 +1625,7 @@ class AwsBrowser(App):
             return False
         was_open = sidebar.display
         sidebar.display = opened
-        self.query_one("#geokit-panels", Button).label = "Panels ▴" if opened else "Panels ▾"
+        self.query_one("#geokit-panels", Button).label = "Settings ▴" if opened else "Settings ▾"
         if not opened and was_open and restore_focus:
             self.query_one("#geokit-panels", Button).focus()
         return was_open
@@ -1704,7 +1700,7 @@ class AwsBrowser(App):
         self.query_one("#split-x").display = True
         self.query_one("#s3-explorer-section").display = getattr(self, "active_platform", "aws") == "aws"
         self.query_one("#details-title").display = True
-        self.query_one("#geokit-panels", Button).label = "Panels ▾"
+        self.query_one("#geokit-panels", Button).label = "Settings ▾"
         self.raster_context = None
         self.raster_result = None
         for widget in self.query("#native-kitty, #native-sixel"):
