@@ -1,0 +1,31 @@
+name: Kitty Docker and Croft smoke
+
+on:
+  push:
+    branches: [develop, 'refactor/modular-architecture']
+    paths:
+      - 'Dockerfile.kitty'
+      - 'Taskfile.yml'
+      - 'src/tui_platform/croft_launcher.py'
+      - 'scripts/install-croft.sh'
+      - '.github/workflows/kitty-docker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Kitty image without preinstalling Croft
+        run: docker build --file Dockerfile.kitty --tag tui-platform:kitty .
+      - name: Verify no Croft or code-server is preinstalled
+        run: |
+          docker run --rm --entrypoint tui-platform tui-platform:kitty --help
+          docker run --rm --entrypoint /bin/sh tui-platform:kitty -ec '! command -v croft && ! command -v code-server'
+      - name: Verify Croft installer is available only through Code Space
+        run: |
+          docker run --rm --entrypoint /opt/venv/bin/python tui-platform:kitty -c 'from tui_platform.croft_launcher import install_croft, croft_executable; assert callable(install_croft); assert croft_executable() is None'

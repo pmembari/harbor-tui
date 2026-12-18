@@ -1,0 +1,3 @@
+# Croft is the default editor. No vulnerability suppressions are required.
+# The historical code-server Markdown false positive no longer ships.
+vulnerabilities: []

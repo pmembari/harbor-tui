@@ -1,0 +1,78 @@
+# syntax=docker/dockerfile:1
+# Rocky Linux 10.2 minimal Kitty TUI; Croft installs on Code Space click.
+ARG ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal
+
+# Build the Python environment outside the runtime image.  Rocky's system
+# python3-pip may bring older setuptools metadata into image layers; keeping
+# that RPM confined to this stage avoids stale scanner findings.
+FROM ${ROCKY_IMAGE} AS python-venv
+RUN microdnf -y update && \
+    microdnf -y install python3 python3-pip ca-certificates libatomic && \
+    microdnf clean all
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+# Resolve Transpiler-Mate and CWL together: separate installs previously
+# downgraded cwl-utils below the version required by cwltool.
+RUN python3.12 -m venv /opt/venv && \
+    /opt/venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' 'setuptools>=84.1.0' && \
+    /opt/venv/bin/python -m pip install --no-cache-dir '.[stac-gui]' 'transpiler-mate' 'semver>=3.1.3,<4' 'uv>=0.13,<1' && \
+    /opt/venv/bin/python -m playwright install --only-shell chromium && \
+    /opt/venv/bin/python -c "from pathlib import Path; p=Path('/ms-playwright'); assert any(p.glob('chromium_headless_shell-*')), 'headless Chromium was not installed'" && \
+    chmod -R a+rX /ms-playwright && \
+    /opt/venv/bin/python -m pip check && \
+    /opt/venv/bin/python -m pip uninstall --yes pip && \
+    /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('pip') is None, 'pip must not ship in runtime'" && \
+    find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + && \
+    find /opt/venv -type f -name '*.pyc' -delete && \
+    rm -rf /root/.cache/pip /root/.cache/ms-playwright
+
+FROM ${ROCKY_IMAGE}
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    TERM=xterm-kitty \
+    COLORTERM=truecolor \
+    TUI_PLATFORM_TERMINAL_READY=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    PATH=/opt/venv/bin:/usr/local/bin:$PATH
+
+# Playwright's install --with-deps is Debian/Ubuntu-oriented. On Rocky Linux,
+# install Chromium's native shared libraries via microdnf instead.
+RUN microdnf -y update && \
+    microdnf -y install \
+      python3 nodejs \
+      ca-certificates curl tar gzip shadow-utils \
+      libatomic libstdc++ \
+      alsa-lib atk at-spi2-atk cairo cups-libs \
+      gtk3 glib2 nss nspr \
+      libX11 libXcomposite libXdamage libXext libXfixes libXrandr \
+      libxcb libxkbcommon libdrm mesa-libgbm \
+      pango fontconfig liberation-fonts && \
+    microdnf clean all
+
+WORKDIR /app
+COPY --from=python-venv /opt/venv/ /opt/venv/
+COPY --from=python-venv /ms-playwright/ /ms-playwright/
+# pip is deliberately removed after dependency verification in python-venv.
+# Runtime smoke checks must not depend on the build-only package manager.
+# Verify the real SVG/Chromium renderer before accepting the runtime image.
+# This catches missing Rocky Linux libraries and broken Playwright downloads.
+RUN /opt/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('pip') is None" && \
+    /opt/venv/bin/python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); page=b.new_page(); page.set_content('<button>Beautiful TUI</button>'); assert page.locator('button').inner_text()=='Beautiful TUI'; assert page.screenshot(type='png').startswith(bytes.fromhex('89504e470d0a1a0a')); b.close(); p.stop()" && \
+    tui-platform --help
+
+# The complete VS Code source tree, code-server and Electron are absent.
+# Node.js runs only a versioned, precompiled terminal renderer. The small
+# release is installed and SHA-256 verified on Code Space click (or a local
+# prebuilt artifact is used). No JS compilation during startup.
+# Legacy Croft Python and Rust remain opt-in via CODE_SPACE_ENGINE.
+RUN useradd --create-home --uid 1000 tui && \
+    mkdir -p /workspace /home/tui/.local/share/tui-platform && \
+    chown -R tui:tui /workspace /home/tui/.local
+USER tui
+ENV HOME=/home/tui
+WORKDIR /workspace
+
+ENTRYPOINT ["tui-platform"]

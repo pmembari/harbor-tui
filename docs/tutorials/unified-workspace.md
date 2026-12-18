@@ -1,6 +1,6 @@
-# Unified Platform TUI workspace
+# Unified TUI Platform workspace
 
-Running `platform-tui`, `ptui`, or `platform-tui aws` now opens the explorer
+Running `tui-platform`, `ptui`, or `tui-platform aws` now opens the explorer
 directly. The toolbar's **Harbor** and **S3 Storage** controls switch views
 without restarting Textual or discarding the other platform's explorer state.
 
@@ -24,6 +24,10 @@ their existing command-line behavior.
 The old `WorkspaceMenu` and `AwsLogin` classes remain importable for
 compatibility with downstream integrations, but are no longer part of the
 default user journey.
+
+## STAC
+
+Select **STAC** in the top toolbar to browse public catalogs and STAC API collections/items in a lightweight, read-only workspace pane. The Harbor and S3 sessions remain unchanged. See [STAC Browser](stac-browser.md).
 
 ## GeoKit
 

@@ -1,6 +1,6 @@
 import asyncio
 import httpx
-from platform_tui.harbor import retry
+from tui_platform.harbor import retry
 
 def test_read_retry(monkeypatch):
     monkeypatch.setattr(retry.time, "sleep", lambda _: None)

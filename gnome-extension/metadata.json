@@ -1,0 +1,8 @@
+{
+  "uuid": "tui-dock@tui-platform",
+  "name": "TUI Platform IDE Dock",
+  "description": "Synchronize an IDE window with Kitty",
+  "shell-version": [
+    "50"
+  ]
+}

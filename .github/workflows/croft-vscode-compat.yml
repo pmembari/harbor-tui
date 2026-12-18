@@ -1,0 +1,32 @@
+name: Croft VS Code Compatibility
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - "src/tui_platform/croft_vscode_compat.py"
+      - "src/tui_platform/croft_code_intelligence.py"
+      - "src/tui_platform/workspace.py"
+      - "tests/test_croft_vscode_compat.py"
+      - ".github/workflows/croft-vscode-compat.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install "pytest>=8,<10"
+      - name: Compile compatibility modules
+        run: python -m compileall -q src/tui_platform/croft_vscode_compat.py src/tui_platform/croft_code_intelligence.py src/tui_platform/workspace.py
+      - name: Validate declarative VSIX imports and completion settings
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q tests/test_croft_vscode_compat.py

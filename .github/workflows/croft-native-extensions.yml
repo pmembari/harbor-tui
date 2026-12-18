@@ -1,0 +1,94 @@
+name: Build Croft Chromium-style Native UI
+
+concurrency:
+  group: croft-chromium-ui-r2
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "src/tui_platform/croft_ui_installer.py"
+      - ".github/workflows/croft-native-extensions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  native-croft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout TUI Platform
+        uses: actions/checkout@v4
+      - name: Checkout versioned Croft fork
+        uses: actions/checkout@v4
+        with:
+          repository: pmembari/croft
+          # Freeze audited Rust source so binary and SHA-256 are reproducible.
+          ref: 79583f094eef163b1663e6203b378df615ac7a10
+          path: croft-src
+          persist-credentials: false
+      - name: Verify native Croft UI and bundled palette
+        run: |
+          grep -q 'pub mod chromium_ui' croft-src/src/widgets/mod.rs
+          grep -q 'chromium_ui::action' croft-src/src/widgets/remote.rs
+          grep -q 'chromium_ui::icon_tile' croft-src/src/widgets/extensions.rs
+          grep -q 'tui-platform-chromium' croft-src/assets/extensions/themes/extension.toml
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: croft-src
+          key: croft-chromium-native-ui-0.2.264-r2
+      - name: Install Zig cross compiler
+        run: |
+          python3 -m pip install ziglang
+          cargo install cargo-zigbuild --locked
+      - name: Test native buttons and icon cards
+        working-directory: croft-src
+        run: |
+          cargo test --locked --bin croft chromium_ui::tests
+          cargo test --locked --bin croft widgets::extensions::tests
+          cargo test --locked --bin croft widgets::remote::tests
+      - name: Build native Croft
+        working-directory: croft-src
+        run: cargo zigbuild --release --locked --bin croft --target x86_64-unknown-linux-musl
+      - name: Package verified Linux binary
+        working-directory: croft-src
+        run: |
+          set -eux
+          bin=target/x86_64-unknown-linux-musl/release/croft
+          test -s "$bin"
+          file "$bin" | grep -qE 'ELF 64-bit LSB.*x86-64'
+          mkdir -p dist/croft-x86_64-unknown-linux-musl
+          cp "$bin" dist/croft-x86_64-unknown-linux-musl/croft
+          tar -czf dist/croft-x86_64-unknown-linux-musl.tar.gz -C dist croft-x86_64-unknown-linux-musl
+          cd dist
+          sha256sum croft-x86_64-unknown-linux-musl.tar.gz > SHA256SUMS
+      - name: Upload compiled Croft
+        uses: actions/upload-artifact@v4
+        with:
+          name: croft-chromium-native-linux-x86_64
+          path: |
+            croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz
+            croft-src/dist/SHA256SUMS
+      - name: Publish for on-demand Code Space installation
+        if: github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="croft-chromium-ui-v0.2.264-r2"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+              --title "Croft native Chromium-style controls v0.2.264-r2" \
+              --notes "Built from pmembari/croft commit 79583f0. Native vector icon tiles, compact buttons, aligned STAC palette. No embedded Chromium runtime."
+          fi
+          gh release upload "$tag" \
+            croft-src/dist/croft-x86_64-unknown-linux-musl.tar.gz \
+            croft-src/dist/SHA256SUMS --clobber

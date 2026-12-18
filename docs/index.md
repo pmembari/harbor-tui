@@ -1,4 +1,4 @@
-# Platform TUI
+# TUI Platform
 
 A unified terminal workspace for Harbor OCI registries, AWS/S3 storage and GeoKit mapping, with a scriptable platform engineering CLI.
 
@@ -9,7 +9,7 @@ A unified terminal workspace for Harbor OCI registries, AWS/S3 storage and GeoKi
 
 - [First session](tutorials/first-session.md): connect, browse and pull.
 - [Artifact workflows](tutorials/artifact-workflows.md): image, CWL and Helm examples.
-- [Platform engineering workflows](tutorials/platform-workflows.md): create, publish, promote, scan and retire artifacts safely.
+- [Platform engineering workflows](tutorials/workflows-platform.md): create, publish, promote, scan and retire artifacts safely.
 - [Installation and usage](operations/local-execution.md): operational setup.
 - [CLI reference](reference/cli.md): interactive arguments and shortcuts.
 - [Management CLI](reference/management-cli.md): commands, write safeguards and JSON output.

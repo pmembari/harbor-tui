@@ -55,3 +55,25 @@ Priority: `HARBOR_USERNAME` / `HARBOR_SECRET`, matching Docker credential entry 
 ## Deliberate scope limits
 
 The command set covers core artifact operations rather than all official Harbor CLI features. Robot account management, webhooks, replication, quotas, vulnerability summaries, labels, policy management, signing, SBOMs and GC are not implemented. Full feature parity with goharbor/harbor-cli is not claimed. For advanced administration use the [official Harbor CLI](https://github.com/goharbor/harbor-cli).
+
+## GNOME IDE docking through `tui-platform`
+
+Use the unified `tui-platform` executable to manage the GNOME Shell dock. Running
+the installer shell script directly is not required. These commands do not
+connect to Harbor or AWS and do not require administrator privileges.
+
+| Command | Action |
+| --- | --- |
+| `tui-platform dock install` | Install the packaged extension in the current user's GNOME extension directory and enable it |
+| `tui-platform dock status` | Show installation, version synchronization, and GNOME registration state as JSON |
+| `tui-platform dock reload` | Disable and re-enable the installed extension after a change |
+| `tui-platform dock uninstall` | Disable the dock and remove its owned files, preserving unrelated files |
+
+Launch the workspace with `tui-platform` after setup. Run the install command
+from a GNOME desktop session with `gnome-extensions` available. On a freshly
+installed GNOME extension, GNOME may require logging out and back in once before
+the extension can be enabled; in that case run `tui-platform dock reload`
+after logging back in.
+
+The extension's source JavaScript and metadata ship inside the Python package,
+so the command works with both editable installs and regular wheels.

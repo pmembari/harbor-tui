@@ -1,0 +1,63 @@
+name: Rocky container vulnerability gate
+
+on:
+  push:
+    branches: [develop, 'refactor/modular-architecture']
+    paths:
+      - 'Dockerfile'
+      - 'Dockerfile.kitty'
+      - 'Taskfile.yml'
+      - 'pyproject.toml'
+      - '.trivyignore.yaml'
+      - 'scripts/scan-image.sh'
+      - 'src/**'
+      - '.github/workflows/container-security.yml'
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - 'Dockerfile.kitty'
+      - 'Taskfile.yml'
+      - 'pyproject.toml'
+      - '.trivyignore.yaml'
+      - 'scripts/scan-image.sh'
+      - 'src/**'
+      - '.github/workflows/container-security.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Build and scan ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: headless
+            dockerfile: Dockerfile
+            image: tui-platform:headless-scan
+          - name: kitty
+            dockerfile: Dockerfile.kitty
+            image: tui-platform:kitty-scan
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Rocky Linux 10.2 image
+        run: docker build --pull --build-arg ROCKY_IMAGE=rockylinux/rockylinux:10.2-minimal -f "${{ matrix.dockerfile }}" -t "${{ matrix.image }}" .
+      - name: Check Croft is deferred until first Code Space click
+        if: matrix.name == 'kitty'
+        run: |
+          docker run --rm --entrypoint /bin/sh "${{ matrix.image }}" -ec '! command -v croft && ! command -v code-server'
+          docker run --rm --entrypoint tui-platform "${{ matrix.image }}" --help
+      - name: Trivy strict zero-vulnerability gate (all severities)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}
+          scan-type: image
+          scanners: vuln
+          format: table
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          exit-code: '1'

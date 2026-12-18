@@ -1,4 +1,4 @@
-# Your first Harbor TUI session
+# Your first TUI Platform session
 
 ## Goal
 
@@ -11,7 +11,7 @@ Python 3.10+, access to a Harbor registry, and at least one compatible pull clie
 ## Install
 
 ```bash
-git clone https://github.com/pmembari/harbor-tui.git
+git clone https://github.com/pmembari/tui-platform.git
 cd harbor-tui
 python -m venv .venv
 source .venv/bin/activate
@@ -56,4 +56,4 @@ For an image, the destination is the selected engine's image store, not a folder
 
 ## What you learned
 
-A Harbor project contains repositories, repositories contain artifacts, and tags are human-readable references to digests. The same digest may have multiple tags. Harbor TUI separates browsing from downloading.
+A Harbor project contains repositories, repositories contain artifacts, and tags are human-readable references to digests. The same digest may have multiple tags. TUI Platform separates browsing from downloading.
