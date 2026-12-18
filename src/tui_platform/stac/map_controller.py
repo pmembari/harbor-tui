@@ -87,7 +87,7 @@ class StacMapController:
             self.map_fit = False
         self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
         if panel.display:
-            self._refresh_map_view()
+            self._refresh_map_view(navigation=self.map_mode == "3D" and action in ("plus","minus","rotate","pitch","height","left","right","up","down"))
 
     def on_mouse_scroll_up(self, event):
         self._wheel_zoom(event, 1)
@@ -124,6 +124,10 @@ class StacMapController:
         self._remember()
         self.map_percent = max(1, min(100, self.map_percent + 10 * steps))
         self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
+        if self.map_mode == "3D":
+            self.map_fit = False
+            self._refresh_map_view(navigation=True)
+            return
         timer = getattr(self, "_wheel_timer", None)
         if timer is not None:
             timer.stop()
@@ -161,6 +165,8 @@ class StacMapController:
         if not widget.region.contains(event.screen_x, event.screen_y):
             return
         self._map_drag = (event.screen_x, event.screen_y)
+        self._map_drag_last = self._map_drag
+        self._map_drag_moved = False
         self.capture_mouse()
         event.stop()
 
@@ -177,7 +183,7 @@ class StacMapController:
                 if y is not None:
                     self.map_percent = slider_percent(y)
                 self.query_one("#stac-zoom-label", StacZoomSlider).sync(self.map_percent)
-                self._refresh_map_view()
+                self._refresh_map_view(navigation=self.map_mode == "3D")
             elif self._nav_hit(event) and self._nav_hit(event)[0] == selected:
                 self._remember()
                 self._map_action(selected)
@@ -187,6 +193,12 @@ class StacMapController:
             return
         self._map_drag = None
         self.release_mouse()
+        if self.map_mode == "3D":
+            self._drag_3d_to(event.screen_x,event.screen_y)
+            if getattr(self,"_map_drag_moved",False):
+                self._refresh_map_view()
+            event.stop()
+            return
         widget = self.query_one("#stac-map-image")
         dx, dy = event.screen_x-start[0], event.screen_y-start[1]
         if not (dx or dy):
@@ -267,6 +279,34 @@ class StacMapController:
                 self.map_percent = slider_percent(hit_y)
                 self._paint_aoi()
             event.stop()
+            return
+        if self.map_mode == "3D" and getattr(self,"_map_drag",None) is not None:
+            self._drag_3d_to(event.screen_x,event.screen_y)
+            event.stop()
+
+    def _drag_3d_to(self, x, y):
+        previous = getattr(self,"_map_drag_last",None)
+        if previous is None:
+            return
+        self._map_drag_last = (x,y)
+        dx,dy = x-previous[0],y-previous[1]
+        if not (dx or dy):
+            return
+        if not getattr(self,"_map_drag_moved",False):
+            self._remember()
+            self._map_drag_moved = True
+        widget = self.query_one("#stac-map-image")
+        camera = getattr(self,"_map_base_image",None)
+        frame = camera.info.get("terrain_camera") if camera is not None else None
+        from ..aws.terrain_camera import pan_from_frame, pan_center
+        nx,ny = dx/max(1,widget.region.width),dy/max(1,widget.region.height)
+        if frame and frame.get("viewport"):
+            self.map_center = pan_from_frame(self.map_center,frame,nx,ny)
+        else:
+            self.map_center = pan_center(self.map_center,self.map_zoom,
+                (max(1,widget.region.width)*8,max(1,widget.region.height)*16),nx,ny,self.map_bearing)
+        self.map_fit = False
+        self._refresh_map_view(navigation=True)
 
     def _nav_hit_slider_y(self, event):
         widget = self.query_one("#stac-map-image")
@@ -388,31 +428,70 @@ class StacMapController:
         else:
             self._refresh_map_view()
 
-    def _refresh_map_view(self):
-        if not self.display or not self.query_one("#stac-map").display:
+    def _refresh_map_view(self, *, navigation=False):
+        self._map_needs_refresh = True
+        if getattr(self,"_map_paused",False) or not self.display or not self.query_one("#stac-map").display:
             return
+        self._map_preview_requested = navigation and self.map_mode == "3D"
         self._map_render_generation = getattr(self,"_map_render_generation",0)+1
+        quality = getattr(self,"_map_quality_timer",None)
+        if quality is not None:
+            quality.stop()
+            self._map_quality_timer = None
+        if self._map_preview_requested:
+            from ..shared.map_frame import SETTLE_SECONDS
+            self._map_quality_timer = self.set_timer(SETTLE_SECONDS, self._finish_map_navigation)
         timer = getattr(self,"_map_render_timer",None)
         if timer is not None:
+            if navigation:
+                return  # throttle, rather than endlessly postponing a moving preview
             timer.stop()
-        self._map_render_timer=self.set_timer(.08,self._start_latest_map)
+        self._map_render_timer=self.set_timer(.035 if navigation else .08,self._start_latest_map)
+
+    def _finish_map_navigation(self):
+        self._map_quality_timer = None
+        if not getattr(self,"_map_paused",False):
+            self._refresh_map_view()
+
+    def pause_map_rendering(self):
+        self._map_paused = True
+        self._map_render_generation = getattr(self,"_map_render_generation",0)+1
+        for name in ("_map_render_timer","_map_quality_timer","_wheel_timer"):
+            timer=getattr(self,name,None)
+            if timer is not None:
+                timer.stop()
+                setattr(self,name,None)
+        self._map_preview_requested = False
+        self._map_needs_refresh = True
+
+    def resume_map_rendering(self):
+        self._map_paused = False
+        if getattr(self,"_map_needs_refresh",False) and self.query_one("#stac-map").display:
+            self._refresh_map_view()
 
     def _start_latest_map(self):
-        if getattr(self,"_map_render_running",False) or not self.is_mounted or not self.display:
+        self._map_render_timer = None
+        if (getattr(self,"_map_render_running",False) or getattr(self,"_map_paused",False)
+                or not self.is_mounted or not self.display):
             return
+        if getattr(self,"_map_started_generation",-1) == self._map_render_generation:
+            return
+        self._map_started_generation = self._map_render_generation
         self._map_render_running=True
         self.run_worker(self._render_latest_map(), group="stac-map", exclusive=False)
 
     async def _render_latest_map(self):
         generation=self._map_render_generation
+        preview=getattr(self,"_map_preview_requested",False)
         try:
-            await self._render_map(generation)
+            await self._render_map(generation, preview=preview)
         finally:
             self._map_render_running=False
-            if (self.is_mounted and self.display and generation != self._map_render_generation):
+            if (self.is_mounted and self.display and not getattr(self,"_map_paused",False)
+                    and generation != self._map_render_generation):
                 self._start_latest_map()
 
-    async def _render_map(self,generation=None):
+    async def _render_map(self,generation=None, *, preview=False):
         widget = self.query_one("#stac-map-image")
         if not hasattr(widget,"image"):
             return
@@ -440,6 +519,7 @@ class StacMapController:
             nav_rows = math.ceil((HEIGHT + OFFSET[1]) * h / max(1, size[1]))
             self.query_one(StacMapMenus).styles.offset = (0, max(0, min(nav_rows, h - 12)))
             geometry = self._selection_geometry()
+            doc_identity = (id(self.document), id(self.map_doc))
             layers = [layer for layer in self._preview_layers if layer.get("visible", True)]
             scene = None
             if self.map_mode == "2D":
@@ -482,9 +562,18 @@ class StacMapController:
                 image = await asyncio.to_thread(render, geometry, self.map_mode, self.map_zoom,
                     self.map_bearing, list(self.map_center), size, self.map_fit,
                     self.map_percent / 100, self.map_pitch, self.map_height, [], texture,
-                    self._basemap_position, self._basemap_opacity)
-            if generation is not None and generation != self._map_render_generation:
+                    self._basemap_position, self._basemap_opacity, preview=preview)
+            if getattr(self,"_map_paused",False) or not self.display:
                 return
+            stale = generation is not None and generation != self._map_render_generation
+            if stale:
+                if (not preview or self.map_mode != "3D" or not getattr(self,"_map_preview_requested",False)
+                        or doc_identity != (id(self.document), id(self.map_doc))
+                        or generation <= getattr(self,"_map_painted_generation",-1)
+                        or not image.info.get("terrain_camera")):
+                    return
+            if generation is not None:
+                self._map_painted_generation = generation
             aspect = image.width / max(1,image.height)
             fit_w = min(w,max(1,int(h*aspect/ratio)))
             fit_h = min(h,max(1,round(fit_w*ratio/aspect)))
@@ -492,7 +581,7 @@ class StacMapController:
             # geographic bounds changes the camera, never the pane geometry.
             widget.styles.width = w
             widget.styles.height = h
-            if image.info.get("camera_center") is not None:
+            if not stale and image.info.get("camera_center") is not None:
                 self.map_center = image.info["camera_center"]
                 self.map_zoom = image.info["camera_zoom"]
                 if self.map_mode == "3D" and "camera_percent" in image.info:
@@ -509,7 +598,9 @@ class StacMapController:
             self._paint_aoi()
             self._update_map_render_status(status, image, len(geometry["features"]))
             camera = image.info.get("terrain_camera")
-            if camera and not camera["settled"]:
+            if not stale and not preview:
+                self._map_needs_refresh = False
+            if camera and not preview and not stale and not camera["settled"]:
                 self.run_worker(self._refine_3d_map(generation, camera, len(geometry["features"])),
                                 group="stac-terrain-refine", exclusive=True, exit_on_error=False)
         except Exception as exc:
@@ -533,14 +624,14 @@ class StacMapController:
                 relief = "Measured terrain"
                 if camera["elevation"] is not None:
                     relief += f" · {camera['elevation']:.0f} m"
-            status.update(f"STAC · {count} footprints · 3D · {self.map_percent}% (z{camera['zoom']:.1f}) · {relief}")
+            status.update(f"STAC · {count} footprints · 3D · {'preview' if image.info.get('map_preview') else 'full'} · {self.map_percent}% (z{camera['zoom']:.1f}) · {relief}")
         else:
             status.update(f"STAC footprints: {count} · {self.map_mode} · {self.map_percent}%")
 
     async def _refine_3d_map(self, generation, camera, count):
         from .map import refresh_capture
         def current():
-            return (self.is_mounted and self.display and self.map_mode == "3D"
+            return (self.is_mounted and self.display and not getattr(self,"_map_paused",False) and self.map_mode == "3D"
                     and self.query_one("#stac-map").display
                     and generation == getattr(self, "_map_render_generation", None))
         for delay in (.25, .6, 1.3, 2.5, 4., 6.):

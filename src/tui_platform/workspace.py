@@ -723,6 +723,11 @@ class PlatformWorkspace(AwsBrowser):
         browser = self.query_one(StacBrowser)
         browser.styles.height = 9 if editing else "1fr"
         browser.query_one("#stac-body").display = not editing
+        if stac and not editing:
+            if getattr(browser,"_map_paused",False):
+                self.call_after_refresh(browser.resume_map_rendering)
+        elif not getattr(browser,"_map_paused",False):
+            browser.pause_map_rendering()
         browser.query_one("#stac-search").display = False if editing else browser.query_one("#stac-search").display
         self.query_one("#s3-explorer-section").display = not stac and not code and not jira and not self.raster_context
         if stac:

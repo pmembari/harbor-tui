@@ -17,6 +17,7 @@ from .terrain import TerrainTiles, RasterTerrainTiles
 from .terrain_camera import camera_for_view, pan_center, PUBLIC_DEM_MAXZOOM
 from .terrain_runtime import RenderFrameCache
 from .public_terrain import terrain_origin, public_source
+from ..shared.map_frame import PREVIEW_RATIO, presentation_image
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maplibre")
 _session = {}
@@ -27,6 +28,9 @@ _frame_ids = count(1)
 # Explicitly initialise the style and interpret missing metadata as Mercator.
 _APPLY_CAMERA_JS = """a => {
                 window.demError = false;
+                if (typeof map.setPixelRatio === 'function' && window.mapPixelRatio !== a.pixelRatio) {
+                    map.setPixelRatio(a.pixelRatio); window.mapPixelRatio = a.pixelRatio;
+                }
                 const terrain = map.getTerrain();
                 if (!a.terrain && terrain) map.setTerrain(null);
                 if ((map.getProjection()?.type ?? "mercator") !== a.projection) map.setProjection({type:a.projection});
@@ -45,7 +49,8 @@ _CREATE_MAP_JS = """a => {
               window.geokitStyleReady = false;
               window.geokitOpacity = a.opacity;
               window.geokitRenderSerial = 0;
-              window.map = new maplibregl.Map({container:'map',minZoom:-2,maxPitch:75,maxTileCacheSize:128,maxTileCacheZoomLevels:5,fadeDuration:0,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
+              window.mapPixelRatio = a.pixelRatio;
+              window.map = new maplibregl.Map({container:'map',pixelRatio:a.pixelRatio,minZoom:-2,maxPitch:75,maxTileCacheSize:128,maxTileCacheZoomLevels:5,fadeDuration:0,center:a.camera.center,zoom:a.camera.zoom,pitch:a.camera.pitch,bearing:a.camera.bearing,canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
                 satellite:{type:'raster',tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'],tileSize:256,maxzoom:14,attribution:'Sentinel-2 cloudless 2020 by EOX'},
                 dem:a.demSource,
                 relief:a.demSource,
@@ -79,6 +84,7 @@ _CAPTURE_STATE_JS = """() => {
             } catch (_) {}
         }
         return {zoom:map.getZoom(), pitch:map.getPitch(), center:map.getCenter().toArray(),
+            pixel_ratio:window.mapPixelRatio ?? 1,
             bearing:typeof map.getBearing === "function" ? map.getBearing() : 0, viewport, pan_basis,
             projection:(map.getProjection()?.type ?? "mercator"), terrain:!!terrain, ready,
             render_serial:window.geokitRenderSerial ?? 0,
@@ -147,10 +153,11 @@ def ensure_runtime():
         if not present:
             install("playwright", "install", "chromium")
 
-def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None, vectors=None, exaggeration=2, dem=None, *, dem_path=None, resolution="Adaptive", fit=False):
-    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem, dem_path, resolution, fit).result()
+def render(info, pixels, colors, mode="earth", pitch=70, bearing=0, opacity=.65, zoom_offset=0, center=None, viewport=None, vectors=None, exaggeration=2, dem=None, *, dem_path=None, resolution="Adaptive", fit=False, preview=False):
+    return _executor.submit(_render, info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem, dem_path, resolution, fit, preview).result()
 
-def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem, dem_path=None, resolution="Adaptive", fit=False):
+def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, center, viewport, vectors, exaggeration, dem, dem_path=None, resolution="Adaptive", fit=False, preview=False):
+    pixel_ratio = PREVIEW_RATIO if preview else 1.
     exaggeration = max(1, min(8, float(exaggeration)))
     if _session and (_session.get("dem") is not dem or _session.get("dem_path") != dem_path or _session.get("resolution") != resolution):
         # Keep a reusable browser while rotating/panning. Replace the source
@@ -199,7 +206,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
     texture = texture_digest, tuple(map(tuple,corners))
     vector_digest = hashlib.sha256(repr(vectors or {}).encode()).hexdigest()
     frame_key = (texture, tuple(size.values()), tuple(camera["center"]), camera["zoom"],
-                 camera["pitch"], camera["bearing"], projection, exaggeration, opacity, vector_digest)
+                 camera["pitch"], camera["bearing"], projection, exaggeration, opacity, vector_digest, pixel_ratio)
     if _session:
         try:
             page = _session["page"]
@@ -210,7 +217,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
                 return _frame_image(jpeg,state,percent,frame_id)
             if page.viewport_size != size:
                 page.set_viewport_size(size)
-            page.evaluate(_APPLY_CAMERA_JS, {"camera":camera,"projection":projection,"terrain":terrain_enabled,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
+            page.evaluate(_APPLY_CAMERA_JS, {"camera":camera,"projection":projection,"terrain":terrain_enabled,"pixelRatio":pixel_ratio,"exaggeration":exaggeration,"opacity":opacity,"changed":texture != _session["texture"],"uri":uri if texture != _session["texture"] else "", "corners":corners})
             if texture != _session["texture"]:
                 _session["frames"].clear()
             _session.update(texture=texture, **scene)
@@ -277,7 +284,7 @@ def _render(info, pixels, colors, mode, pitch, bearing, opacity, zoom_offset, ce
             sky_uri = base64.b64encode(background.getvalue()).decode()
             page.set_content('<style>body{margin:0;background:#050914 url(data:image/png;base64,'+sky_uri+') center/cover no-repeat}#map{width:100vw;height:100vh;background:transparent}canvas{background:transparent!important}</style><div id="map"></div>')
             page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
-            page.evaluate(_CREATE_MAP_JS,{"camera":camera,"projection":projection,"terrain":terrain_enabled,"uri":uri,"corners":corners,"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source})
+            page.evaluate(_CREATE_MAP_JS,{"camera":camera,"projection":projection,"terrain":terrain_enabled,"uri":uri,"corners":corners,"opacity":opacity,"exaggeration":exaggeration,"demSource":dem_source,"pixelRatio":pixel_ratio})
             page.wait_for_function("window.geokitStyleReady === true",timeout=45000)
             _sync_vectors(page, vectors, vector_digest)
             _session.update(frame_id=frame_id, percent=percent, frame_key=frame_key, projection=projection)
@@ -344,7 +351,9 @@ def _frame_image(jpeg, state, percent, frame_id):
     state = dict(state, percent=percent, frame_id=frame_id)
     image.info["terrain_camera"] = state
     image.info["terrain_frame_digest"] = hashlib.blake2b(jpeg,digest_size=12).digest()
-    return image
+    preview = state.get("pixel_ratio",1) < 1
+    viewport = state.get("viewport") or image.size
+    return presentation_image(image, viewport, preview)
 
 
 def _capture(page, settle=True, percent=100, frame_id=None, fast=False):
@@ -375,7 +384,8 @@ def _capture(page, settle=True, percent=100, frame_id=None, fast=False):
         state["viewport"] = [viewport["width"],viewport["height"]]
     image = _frame_image(jpeg, state, percent, frame_id)
     if _session.get("page") is page and _session.get("frame_id") == frame_id:
-        _session["frames"].put(_session["frame_key"], jpeg, state)
+        if state.get("pixel_ratio",1) >= 1:
+            _session["frames"].put(_session["frame_key"], jpeg, state)
         _session["last_capture"] = (frame_id,dict(state),image)
     return image
 

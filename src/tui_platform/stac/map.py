@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..aws import maplibre_view
 from ..aws.public_terrain import terrain_origin, public_source
 from ..aws.terrain_camera import stac_terrain_camera
+from ..shared.map_frame import PREVIEW_RATIO, presentation_image
 
 
 def footprints(doc):
@@ -43,14 +44,14 @@ def footprints(doc):
     return {"type":"FeatureCollection","features":result}
 
 
-def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None, texture=None, basemap_position="below", basemap_opacity=1.0):
+def render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0, pitch=55, exaggeration=2, aoi=None, texture=None, basemap_position="below", basemap_opacity=1.0, preview=False):
     # Keep the OSM context visible for polar items; Web Mercator ends at 85.05 degrees.
     points = coordinates(data)
     try:
         if mode == "2D":
             from ..stac_tiles import render as render_tiles
             return render_tiles(data, zoom, bearing, center, size, fit, fraction, points)
-        args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi, texture, basemap_position, basemap_opacity)
+        args = (data, mode, zoom, bearing, center, size, fit, fraction, pitch, exaggeration, aoi, texture, basemap_position, basemap_opacity, preview)
         return _cached_render(*args)
     except Exception as exc:
         image = local_footprint(data, size, zoom, fit, center, fraction)
@@ -93,17 +94,18 @@ def _shutdown():
 
 
 def _cached_render(data, mode, zoom, bearing, center, size, fit, fraction, pitch,
-                   exaggeration, aoi, texture=None, basemap_position="below", basemap_opacity=1.0):
+                   exaggeration, aoi, texture=None, basemap_position="below", basemap_opacity=1.0, preview=False):
     # No screenshot or private band pixels written to the disk cache.
     return _executor.submit(_render, data, mode, zoom, bearing, center, size, fit,
-        fraction, pitch, exaggeration, aoi, texture, basemap_position, basemap_opacity).result()
+        fraction, pitch, exaggeration, aoi, texture, basemap_position, basemap_opacity, preview).result()
 
 
 _INIT = """a => {
  window.demError=false;
  window.geokitRenderSerial=0;
+ window.mapPixelRatio=a.pixelRatio;
  window.stacReady=false;
- window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,
+ window.map = new maplibregl.Map({container:'map',renderWorldCopies:false,pixelRatio:a.pixelRatio,
    ...a.camera,minZoom:-2,maxPitch:75,maxTileCacheSize:128,maxTileCacheZoomLevels:5,fadeDuration:0,
    canvasContextAttributes:{preserveDrawingBuffer:true},style:{version:8,projection:{type:a.projection},sources:{
     dem:a.dem,relief:a.dem,
@@ -130,8 +132,14 @@ _INIT = """a => {
 
 _UPDATE = """a => {
  const key=JSON.stringify([a.camera,a.projection,a.terrain,a.height]);
+ if(typeof map.setPixelRatio==='function' && window.mapPixelRatio!==a.pixelRatio){
+   map.setPixelRatio(a.pixelRatio);window.mapPixelRatio=a.pixelRatio;
+ }
  const cameraChanged=key!==window.cameraKey || a.resized;
- map.getSource('foot').setData(a.data);
+ const footprintKey=JSON.stringify(a.data);
+ if(window.footprintKey!==footprintKey){
+   map.getSource('foot').setData(a.data);window.footprintKey=footprintKey;
+ }
  if(cameraChanged){
    window.demError=false;
    const terrain=map.getTerrain();
@@ -171,8 +179,9 @@ _UPDATE = """a => {
 
 def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
             pitch=55, exaggeration=2, aoi=None, texture=None, basemap_position="below",
-            basemap_opacity=1.0):
+            basemap_opacity=1.0, preview=False):
     global _session, _frame_sequence, _frame_state
+    pixel_ratio = PREVIEW_RATIO if preview else 1.
     camera, projection, percent = stac_terrain_camera(
         coordinates(data), size, fraction * 100, pitch, bearing, center, fit)
     terrain = projection == "mercator"
@@ -192,7 +201,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
                 page.add_style_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css")
                 page.add_script_tag(url="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js")
                 page.evaluate(_INIT, {"camera":camera,"projection":projection,"terrain":terrain,
-                                     "height":exaggeration,"dem":public_source(origin)})
+                                     "height":exaggeration,"dem":public_source(origin),"pixelRatio":pixel_ratio})
                 page.wait_for_function("window.stacReady",timeout=15000)
                 _session = (driver,browser,page)
             except Exception:
@@ -210,7 +219,7 @@ def _render(data, mode, zoom, bearing, center, size, fit=False, fraction=1.0,
             textures = [{**textures, "id":"stac-raster", "opacity":textures.get("opacity", .8)}]
         payload = [t if t["id"] not in _loaded_textures else {"id":t["id"], "opacity":t["opacity"]} for t in textures]
         page.evaluate(_UPDATE, {"data":data,"camera":camera,"projection":projection,
-            "terrain":terrain,"height":exaggeration,"resized":resized,"textures":payload,
+            "terrain":terrain,"height":exaggeration,"resized":resized,"textures":payload,"pixelRatio":pixel_ratio,
             "position":basemap_position,"opacity":basemap_opacity})
         _loaded_textures.clear()
         _loaded_textures.update(t["id"] for t in textures)
@@ -236,7 +245,7 @@ def _capture_frame(page, frame_id, percent, projection):
     state.update(frame_id=frame_id, percent=percent)
     image.info.update(camera_center=state["center"], camera_zoom=state["zoom"],
                       camera_percent=percent, terrain_camera=state)
-    return image
+    return presentation_image(image, state.get("viewport") or image.size, state.get("pixel_ratio",1) < 1)
 
 
 def refresh_capture(frame_id):

@@ -324,7 +324,11 @@ class StacBrowser(StacSearchController, StacMapController, StacPreviewController
                     with Vertical(id="stac-map"):
                         with Vertical(id="stac-map-frame"):
                             from .aws.app import TGPImage, SixelImage, native_backend
-                            image_type = TGPImage if native_backend()=="kitty" else SixelImage if native_backend()=="sixel" else None
+                            if native_backend() == "kitty":
+                                from .shared.map_kitty import IncrementalKittyMap
+                                image_type = IncrementalKittyMap
+                            else:
+                                image_type = SixelImage if native_backend() == "sixel" else None
                             if image_type is not None:
                                 yield image_type(id="stac-map-image")
                             else:
